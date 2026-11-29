@@ -23,16 +23,25 @@ class MasterLocationController extends Controller
         return ['isExport' => $isExport, 'routePrefix' => $isExport ? 'export.locations' : 'locations'];
     }
 
-    public function index()
+    public function index(Request $request)
     {
+        $filters = $request->validate(['q' => ['nullable', 'string', 'max:255']]);
+        $search = trim($filters['q'] ?? '');
         $model = $this->modelClass();
         $query = $model::with('currentPallet');
         if ($model === ExportMasterLocation::class) {
             $query->with('reservation.pallet', 'reservation.palletPlan.deliveryPlan', 'stockPallet')->withExists(['plannedPallets', 'stockPalletHistory']);
         }
+        if ($search !== '') {
+            $pattern = strtr(mb_strtolower($search), ['!' => '!!', '%' => '!%', '_' => '!_']);
+            $query->whereRaw("LOWER(master_locations.code) LIKE ? ESCAPE '!'", ['%'.$pattern.'%']);
+        }
         $locations = $query->orderBy('code')->paginate(10);
+        if ($search !== '') {
+            $locations->appends(['q' => $search]);
+        }
 
-        return view('admin.locations.index', $this->context() + compact('locations'));
+        return view('admin.locations.index', $this->context() + compact('locations', 'search'));
     }
 
     public function edit(string $location)

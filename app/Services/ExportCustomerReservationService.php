@@ -71,25 +71,39 @@ class ExportCustomerReservationService
         $ids = array_map('intval', array_keys($data['boxes'])); sort($ids);
         return $this->request($data['request_token'], 'reservation', $data, $actor, function () use ($data, $actor, $ids) {
             $customerId = ! empty($data['customer_id']) ? (int) $data['customer_id'] : null;
-            if ($customerId) app(ExportCustomerService::class)->active($customerId);
+            $customer = $customerId ? app(ExportCustomerService::class)->active($customerId) : null;
             $reason = trim($data['reason'] ?? '');
             if ($reason === '') throw ValidationException::withMessages(['reason' => 'Alasan perubahan reservasi wajib diisi.']);
             $boxes = ExportStockBox::with('currentPallet')->whereIn('id', $ids)->orderBy('id')->lockForUpdate()->get();
             if ($boxes->count() !== count($ids)) throw ValidationException::withMessages(['boxes' => 'Daftar box tidak lengkap. Muat ulang stok.']);
+            $changed = 0;
             foreach ($boxes as $box) {
                 $this->assertEditable($box);
                 if ($box->revision !== (int) $data['boxes'][$box->id]) throw ValidationException::withMessages(['boxes' => 'Box '.$box->box_number.' berubah, pilih ulang stok.']);
                 $reservation = ExportBoxCustomerReservation::with('customer')->where('export_stock_box_id', $box->id)->first();
-                if ($customerId && $reservation) throw ValidationException::withMessages(['boxes' => 'Tetapkan customer hanya untuk stok umum. Gunakan pengecualian delivery untuk stok customer lain.']);
-                if ($customerId) $this->attach($box, $customerId, $actor, $reason);
-                elseif ($reservation) {
+                if ($customerId && $reservation && ($data['reservation_action'] ?? 'assign') !== 'change') {
+                    throw ValidationException::withMessages(['boxes' => 'Box sudah memiliki pemilik. Gunakan Ubah Pemilik Stok.']);
+                }
+                if (($reservation ? (int) $reservation->export_customer_id : null) === $customerId) {
+                    continue;
+                }
+                if ($customerId && ! $reservation) {
+                    $this->attach($box, $customerId, $actor, $reason);
+                } else {
                     $before = ['customer_id' => $reservation->export_customer_id, 'customer_name' => $reservation->customer->name];
-                    $reservation->delete();
-                    $this->event($box, 'released', $actor->id, $before, ['customer_id' => null], $reason);
+                    if ($customer) {
+                        $reservation->update(['export_customer_id' => $customer->id, 'changed_by' => $actor->id, 'reason' => $reason]);
+                        $this->event($box, 'owner_changed', $actor->id, $before,
+                            ['customer_id' => $customer->id, 'customer_name' => $customer->name], $reason);
+                    } else {
+                        $reservation->delete();
+                        $this->event($box, 'released', $actor->id, $before, ['customer_id' => null], $reason);
+                    }
                 }
                 $box->increment('revision');
+                $changed++;
             }
-            return ['count' => $boxes->count()];
+            return ['count' => $changed];
         });
     }
 }

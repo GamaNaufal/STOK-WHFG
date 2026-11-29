@@ -98,6 +98,8 @@ Route::middleware(['auth', 'active', 'features'])->group(function () {
         Route::get('customers/options', [\App\Http\Controllers\ExportCustomerController::class, 'options'])->name('customers.options');
         Route::resource('customers', \App\Http\Controllers\ExportCustomerController::class)->except(['show', 'destroy']);
         Route::post('stock/customer-reservations', [\App\Http\Controllers\ExportCustomerStockController::class, 'change'])->name('stock.customer-reservations');
+        Route::get('stock/legacy-allocations', [\App\Http\Controllers\ExportCustomerStockController::class, 'legacyReview'])->name('stock.legacy-review');
+        Route::post('stock/legacy-allocations/{commitment}', [\App\Http\Controllers\ExportCustomerStockController::class, 'resolveLegacy'])->whereNumber('commitment')->name('stock.resolve-legacy');
         Route::post('fulfillment/{deliveryPlan}/customer', [\App\Http\Controllers\ExportCustomerStockController::class, 'link'])->whereNumber('deliveryPlan')->name('customer-delivery.link');
         Route::get('fulfillment/{deliveryPlan}/customer-exceptions', [\App\Http\Controllers\ExportCustomerStockController::class, 'exception'])->whereNumber('deliveryPlan')->name('customer-exceptions.preview');
         Route::post('fulfillment/{deliveryPlan}/customer-exceptions', [\App\Http\Controllers\ExportCustomerStockController::class, 'createException'])->whereNumber('deliveryPlan')->name('customer-exceptions.store');

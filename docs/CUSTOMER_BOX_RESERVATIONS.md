@@ -51,15 +51,15 @@ penerapan: [Perbaikan pencocokan customer](EXPORT_CUSTOMER_MATCHING_FIX_2026-11-
    Kosong berarti Umum. Customer disimpan per baris draft di tabel tambahan;
    mengganti pilihan hanya berlaku untuk scan berikutnya. Proses penerimaan
    menyimpan pemilik sebelum alokasi otomatis. Draft lama tetap Umum.
-3. Stok Ekspor > Reservasi customer menyediakan pencarian, filter pemilik/status,
-   pilihan box per halaman serta Tetapkan customer dan Lepas reservasi. Penetapan
-   hanya untuk stok umum. Alasan wajib; pilihan diperiksa ulang secara atomik
-  terhadap revisi dan penguncian proses. Lokasi, PCS dan tanggal FIFO tetap.
+3. Stok Ekspor > Reservasi Customer menyediakan pencarian, filter pemilik/status
+   dan Ubah Pemilik Stok untuk box cadangan bebas. Pilih customer baru atau Umum
+   serta isi alasan. Sistem memeriksa kembali revisi dan penguncian semua box.
+   Box tetap memakai lokasi, PCS, dan tanggal FIFO yang tercatat.
 4. Form rencana delivery menghubungkan nama/alias ke master melalui pemilih yang
-   dapat diketik. Impor Excel tetap menerima format lama, satu customer per file.
-   Nama/kode/alias yang cocok memilih ID master; konflik atau nama tidak dikenal
-   perlu dikoreksi di preview. Metadata Kode Customer bersifat opsional. Preview,
-   undo impor dan perubahan nama/pilihan menjaga ID dan nama sumber tetap selaras.
+   dapat diketik. Impor Excel menerima satu customer per file. Nama/kode/alias
+   yang cocok memilih ID master. Nama di luar master disimpan sesuai isian
+   setelah operator mengonfirmasi penggunaan stok Umum. Konflik dan master
+   nonaktif memerlukan koreksi.
 5. Delivery Schedule > detail delivery > Stok customer lain membuka tinjauan
    kekurangan per item pallet. Pilih customer sumber, box FIFO yang sesuai dan
    alasan. Pemilik sumber tetap, pengecualian hanya untuk delivery/item tersebut.
@@ -74,9 +74,14 @@ penerapan: [Perbaikan pencocokan customer](EXPORT_CUSTOMER_MATCHING_FIX_2026-11-
 
 **Aturan inventory**
 
-- FIFO customer tujuan didahulukan, lalu FIFO Umum. `first_received_at` dan prioritas
-  tenggat/ID delivery serta urutan pallet tetap dipakai; stok B tidak masuk alokasi
-  otomatis A. Komitmen yang sudah ada tidak diseimbangkan ulang.
+- Alokasi otomatis menggunakan satu kelompok stok per delivery. Customer master
+  mengambil stok miliknya dan delivery Umum mengambil stok Umum. Urutan tenggat,
+  ID delivery, posisi pallet, tanggal penerimaan dan ID box tetap berlaku.
+- Reservasi Customer menampilkan penanda jika ada box Umum yang masih terikat
+  delivery customer master. Box tetap tertahan sampai petugas berizin memilih
+  mempertahankan alokasi dengan menetapkan pemilik sesuai delivery, atau melepas
+  alokasi ke Umum. Picking atau penempatan yang sudah dimulai memerlukan
+  konfirmasi pengembalian fisik. Setiap keputusan tercatat di audit.
 - Pengecualian mengambil kekurangan yang masih ada setelah allocator memeriksa
   ulang stok normal di bawah mutex inventory. Box yang terikat delivery lain,
   issue, penyiapan Not Full atau pallet sumber dalam picking tidak dipinjamkan.
@@ -99,8 +104,8 @@ penerapan: [Perbaikan pencocokan customer](EXPORT_CUSTOMER_MATCHING_FIX_2026-11-
   permintaan, Not Full, mulai/cari/scan picking, placement, Siap dan completion.
 - Kesiapan Customer memakai identitas master untuk delivery yang sudah dipetakan,
   dengan fallback nama pada data historis. Stok customer lain dikeluarkan dari
-  ketersediaan. Stok umum tetap merupakan ketersediaan bersama, bukan janji baru
-  kepada setiap customer. Komitmen final dibuat oleh allocator dalam transaksi.
+  ketersediaan. Ketersediaan customer master dihitung dari stok bebas miliknya.
+  Komitmen final dibuat oleh allocator dalam transaksi.
 - Lokal tidak mendapat perubahan aturan reservasi/alokasi.
 
 **Hak akses**

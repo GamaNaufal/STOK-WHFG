@@ -42,11 +42,11 @@ class ExportCustomerReservationTest extends TestCase
         return $box->fresh();
     }
 
-    private function plan(ExportCustomer $customer, int $quantity = 3, string $deadline = '2026-11-20'): ExportDeliveryPlan
+    private function plan(?ExportCustomer $customer, int $quantity = 3, string $deadline = '2026-11-20'): ExportDeliveryPlan
     {
         $code = 'CS-PLAN-'.++$this->sequence;
-        $delivery = app(ExportDeliveryPlanService::class)->save(['plan_code' => $code, 'customer_name' => $customer->name,
-            'customer_id' => $customer->id, 'delivery_deadline' => $deadline, 'source_type' => 'manual',
+        $delivery = app(ExportDeliveryPlanService::class)->save(['plan_code' => $code, 'customer_name' => $customer?->name ?? 'Customer Eksternal',
+            'customer_id' => $customer?->id, 'delivery_deadline' => $deadline, 'source_type' => 'manual',
             'items' => [['part_number' => $this->part->part_number, 'pcs_quantity' => 10 * $quantity]]], $this->admin);
         $location = ExportMasterLocation::create(['code' => $code]);
         app(ExportPalletPlanningService::class)->save($delivery->id, ['revision' => 0, 'delivery_revision' => 1, 'action' => 'finalize',
@@ -74,13 +74,17 @@ class ExportCustomerReservationTest extends TestCase
         $this->assertDatabaseCount('export_fulfillment_boxes', 0);
     }
 
-    public function test_own_stock_precedes_older_general_and_other_customers_are_never_automatically_taken(): void
+    public function test_master_and_general_deliveries_allocate_only_their_own_pool(): void
     {
         $beta = $this->stock($this->b, '2026-06-01');
         $common = $this->stock(null, '2026-07-01');
         $alpha = $this->stock($this->a, '2026-10-01');
         $delivery = $this->plan($this->a);
-        $this->assertSame([$alpha->id, $common->id], ExportFulfillmentBox::orderBy('id')->pluck('export_stock_box_id')->all());
+        $this->assertSame([$alpha->id], ExportFulfillmentBox::orderBy('id')->pluck('export_stock_box_id')->all());
+        $this->assertNull($common->fresh()->fulfillment);
+        $this->assertNull($beta->fresh()->fulfillment);
+        $general = $this->plan(null);
+        $this->assertSame($general->palletPlan->pallets->first()->items->first()->id, $common->fresh()->fulfillment->export_planned_pallet_item_id);
         $this->assertNull($beta->fresh()->fulfillment);
         $this->assertSame('2026-10-01', $alpha->fresh()->first_received_at->toDateString());
         $this->expectException(ValidationException::class);
@@ -104,14 +108,14 @@ class ExportCustomerReservationTest extends TestCase
         $this->assertSame($this->b->id, app(ExportCustomerStockPolicy::class)->ownerId($beta));
         $this->assertNotNull($beta->fresh()->fulfillment);
         $this->getJson(route('export.stock.index', ['customer' => 'customer:'.$this->a->id]))->assertOk()
-            ->assertJsonPath('count', 3)->assertJsonPath('stockCounts.with_delivery', 3);
+            ->assertJsonPath('count', 2)->assertJsonPath('stockCounts.with_delivery', 2);
         $this->getJson(route('export.stock.index', ['customer' => 'customer:'.$this->b->id]))->assertOk()
             ->assertJsonPath('count', 1)->assertJsonPath('stockCounts.with_delivery', 1);
         $service->cancel($delivery->id, $exception->id, ['request_token' => (string) Str::uuid(), 'revision' => $exception->revision], $this->admin);
         $this->assertSame('cancelled', $exception->fresh()->status);
         $this->assertNull($beta->fresh()->fulfillment);
         $this->assertSame($this->b->id, app(ExportCustomerStockPolicy::class)->ownerId($beta));
-        $this->assertSame(2, ExportFulfillmentBox::count());
+        $this->assertSame(1, ExportFulfillmentBox::count());
         $this->getJson(route('export.stock.index', ['customer' => 'customer:'.$this->b->id, 'delivery_status' => 'without_delivery']))->assertOk()
             ->assertJsonPath('count', 1)->assertJsonPath('stockCounts.with_delivery', 0);
     }
@@ -153,6 +157,93 @@ class ExportCustomerReservationTest extends TestCase
         $this->assertDatabaseCount('export_customer_stock_events', 0);
         $this->assertDatabaseCount('export_customer_stock_requests', 0);
         $this->assertSame($first->revision, $first->fresh()->revision);
+    }
+
+    public function test_selected_boxes_can_change_owner_in_either_direction_without_changing_physical_stock(): void
+    {
+        $first = $this->stock($this->a);
+        $second = $this->stock();
+        $route = route('export.stock.customer-reservations');
+        $fields = ['current_pallet_id', 'pcs_quantity', 'first_received_at'];
+        $before = $first->only($fields);
+        $change = ['reservation_action' => 'change', 'request_token' => (string) Str::uuid(),
+            'boxes' => [$first->id => $first->revision, $second->id => $second->revision], 'reason' => 'Kebutuhan Beta.'];
+        $this->postJson($route, $change)->assertUnprocessable()->assertJsonValidationErrors('customer_id');
+        $this->postJson($route, $change + ['customer_id' => $this->b->id])->assertRedirect();
+        $this->assertSame($this->b->id, $first->fresh()->customerReservation->export_customer_id);
+        $this->assertSame($this->b->id, $second->fresh()->customerReservation->export_customer_id);
+        $this->assertEquals($before, $first->fresh()->only($fields));
+        $this->postJson($route, array_replace($change, ['customer_id' => 'general', 'request_token' => (string) Str::uuid(),
+            'boxes' => [$first->id => $first->fresh()->revision]]))->assertRedirect();
+        $this->assertNull($first->fresh()->customerReservation);
+        $this->assertDatabaseHas('export_customer_stock_events', ['stock_box_id' => $first->id, 'action' => 'owner_changed']);
+    }
+
+    public function test_legacy_general_allocations_are_held_until_retained_or_physically_returned(): void
+    {
+        $keep = $this->stock();
+        $release = $this->stock();
+        $delivery = $this->plan(null, 2);
+        $plan = $delivery->palletPlan;
+        $pallet = $plan->pallets->first();
+        $notice = \App\Models\ExportStockAllocationNotice::where('export_pallet_plan_id', $plan->id)->firstOrFail();
+        app(\App\Services\ExportStockAllocationNoticeService::class)->acknowledge($delivery->id, $notice->id, $plan->revision, $this->admin);
+        $picking = app(\App\Services\ExportPickingService::class);
+        $rows = $picking->rows($pallet->id, $notice->id, recommendationsOnly: true);
+        $picking->start($pallet->id, $notice->id, $picking->startFingerprint($rows), $this->admin);
+        $release = app(ExportStockReceivingService::class)->place($release->id, [
+            'revision' => $release->fresh()->revision, 'request_token' => (string) Str::uuid(),
+        ], $this->admin);
+        // Simulate stock allocated and physically picked before the new rules.
+        $delivery->customerLink()->create(['export_customer_id' => $this->a->id, 'source_name' => $delivery->customer_name]);
+
+        $reservations = route('export.stock.index', ['customer_view' => 'reservations']);
+        $this->get($reservations)->assertOk()->assertSee('Alokasi Lama Perlu Ditinjau');
+        $this->get(route('export.stock.legacy-review'))->assertOk()->assertSee($keep->box_number)->assertSee($release->box_number);
+        try {
+            app(ExportCustomerStockPolicy::class)->assertCommitment($keep->fresh()->fulfillment);
+            $this->fail('An unresolved allocation was allowed to proceed.');
+        } catch (ValidationException $error) {
+            $this->assertArrayHasKey('customer', $error->errors());
+        }
+        $payload = fn ($box, $decision) => ['request_token' => (string) Str::uuid(), 'decision' => $decision,
+            'reason' => 'Tinjauan stok produksi.', 'box_revision' => $box->fresh()->revision,
+            'pallet_revision' => $pallet->fresh()->fulfillment_revision];
+        $keepRoute = route('export.stock.resolve-legacy', $keep->fresh()->fulfillment);
+        $retain = $payload($keep, 'keep');
+        $this->postJson($keepRoute, $retain)->assertRedirect();
+        $this->postJson($keepRoute, $retain)->assertRedirect();
+        $this->assertSame($this->a->id, $keep->fresh()->customerReservation->export_customer_id);
+        app(ExportCustomerStockPolicy::class)->assertCommitment($keep->fresh()->fulfillment);
+        $releaseRoute = route('export.stock.resolve-legacy', $release->fulfillment);
+        $location = ExportMasterLocation::create(['code' => 'CS-RETURN']);
+        $return = $payload($release, 'return') + ['destination' => 'location:'.$location->id];
+        $this->postJson($releaseRoute, $return)->assertUnprocessable()->assertJsonValidationErrors('destination');
+        $this->assertNotNull($release->fresh()->fulfillment);
+        $this->postJson($releaseRoute, $return + ['return_confirmed' => '1'])->assertRedirect();
+        $this->assertNull($release->fresh()->fulfillment);
+        $this->assertNull($release->fresh()->customerReservation);
+        $this->assertSame('CS-RETURN', $release->fresh()->currentPallet->location_code);
+        $this->assertSame(2, $pallet->items()->first()->box_quantity);
+        $this->get($reservations)->assertOk()->assertDontSee('Alokasi Lama Perlu Ditinjau');
+    }
+
+    public function test_unlisted_customer_keeps_name_and_requires_confirmation_before_saving(): void
+    {
+        $route = route('export.delivery-plans.store');
+        $payload = ['request_token' => (string) Str::uuid(), 'plan_code' => 'CS-EXTERNAL', 'customer_name' => 'Penerima Eksternal',
+            'customer_reference_version' => 1, 'delivery_deadline' => '2026-11-20', 'source_type' => 'manual',
+            'items' => [['part_number' => $this->part->part_number, 'pcs_quantity' => 10]]];
+        $this->postJson($route, $payload)->assertUnprocessable()->assertJsonValidationErrors('general_customer_name');
+        $this->postJson($route, $payload + ['general_customer_name' => 'Nama lain'])->assertUnprocessable();
+        $this->assertDatabaseCount('export_delivery_plans', 0);
+        $this->postJson($route, $payload + ['general_customer_name' => $payload['customer_name']])->assertRedirect();
+        $delivery = ExportDeliveryPlan::sole();
+        $this->assertSame('Penerima Eksternal', $delivery->customer_name);
+        $this->assertNull($delivery->customerLink);
+        $this->postJson($route, array_replace($payload, ['request_token' => (string) Str::uuid(),
+            'plan_code' => 'CS-MASTER', 'customer_name' => 'ALPHA', 'general_customer_name' => 'ALPHA']))
+            ->assertUnprocessable()->assertJsonValidationErrors('customer_id');
     }
 
     public function test_customer_matching_is_exact_with_aliases_and_reports_code_name_conflicts(): void
@@ -239,7 +330,7 @@ class ExportCustomerReservationTest extends TestCase
         catch (ValidationException) { $this->assertSame('PT Beta',$this->b->fresh()->name); }
         app(ExportCustomerService::class)->save(['code'=>'C-A','name'=>'PT Alpha','aliases'=>'ALPHA','revision'=>1,'is_active'=>false],$this->admin,$this->a->id);
         $this->assertSame($this->a->id,app(ExportCustomerStockPolicy::class)->ownerId($box));
-        $this->assertSame('unmatched',app(ExportCustomerService::class)->resolve('ALPHA')['status']);
+        $this->assertSame('inactive',app(ExportCustomerService::class)->resolve('ALPHA')['status']);
     }
 
     public function test_existing_commitment_cannot_be_reassigned_by_ownership_management(): void

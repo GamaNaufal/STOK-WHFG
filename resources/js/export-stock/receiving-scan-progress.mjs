@@ -24,12 +24,12 @@ export function receivingScanProgress(userId, windowRef = globalThis.window) {
                 return null;
             }
 
-            const box = typeof saved.box === 'string' && /^[0-9]{1,8}$/.test(saved.box) ? saved.box : '';
+            const box = typeof saved.box === 'string' ? saved.box : '';
             const alreadyScanned = box && batch.items.some(item => item.box_number === box);
             const restored = {
                 box: alreadyScanned ? '' : box,
                 part: !alreadyScanned && typeof saved.part === 'string' ? saved.part.slice(0, 256) : '',
-                checked: !alreadyScanned && box.length === 8 && saved.checked === true,
+                checked: !alreadyScanned && /^[0-9]{8}$/.test(box) && saved.checked === true,
                 inputDate: typeof saved.inputDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(saved.inputDate) ? saved.inputDate : '',
             };
             if (alreadyScanned || saved.batchId !== batch.id) save(batch, restored);

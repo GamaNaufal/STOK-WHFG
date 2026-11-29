@@ -67,9 +67,10 @@
                     @if($customerReady)
                         <datalist id="plan-customer-options">@foreach($masterCustomers as $mc)<option value="{{ $mc->name }}">{{ $mc->code }}{{ $mc->is_active ? '' : ', riwayat nonaktif' }}</option>@endforeach</datalist>
                         <input type="hidden" name="customer_reference_version" value="1">
+                        <input type="hidden" name="general_customer_name" id="plan-general-customer-name">
                         <input type="hidden" name="customer_id" id="plan-customer-id" value="{{ old('customer_id', $customerId) }}" data-required="{{ !$plan || $customerId ? '1' : '0' }}" data-legacy-name="{{ $plan && !$customerId ? $plan->customer_name : '' }}">
                         <input type="hidden" name="customer_source_name" id="plan-customer-source" value="{{ old('customer_source_name', $plan?->customerLink?->source_name) }}">
-                        <p class="plan-help" id="plan-customer-match" role="status" aria-live="polite">Nama/alias Excel yang cocok terhubung otomatis. Pilih customer master jika belum cocok.</p>
+                        <p class="plan-help" id="plan-customer-match" role="status" aria-live="polite">Pilih customer master atau masukkan nama customer Umum.</p>
                     @endif
                 </div>
                 <div><label class="form-label" for="plan-deadline">Batas tanggal pengiriman</label>

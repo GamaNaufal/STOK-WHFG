@@ -38,6 +38,14 @@ test('a pending first scan can follow creation of an empty draft but not a diffe
     assert.equal(progress.restore(draft(14)), null);
 });
 
+test('an invalid box ID is restored verbatim for validation and cannot resume as checked', () => {
+    const progress = receivingScanProgress(7, browser());
+    for (const box of ['000012345', '0000-1234', '0000123A', '0000 1234']) {
+        progress.save(draft(13), {...fields, box});
+        assert.deepEqual(progress.restore(draft(13)), {...fields, box, checked: false});
+    }
+});
+
 test('processing or clearing a draft prevents its unfinished inputs from reappearing', () => {
     const progress = receivingScanProgress(7, browser());
     progress.save(draft(13), fields);

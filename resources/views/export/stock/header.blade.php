@@ -1,5 +1,5 @@
 <header class="plan-header stock-header export-stock-view-header">
-    <div><span class="plan-eyebrow">Pengiriman ekspor</span><h1>Stok ekspor</h1><p>Pantau stok yang tersedia dan kesiapan delivery per customer.</p></div>
+    <div><span class="plan-eyebrow">Pengiriman ekspor</span><h1>Stok Ekspor</h1><p>Pantau stok yang tersedia dan kesiapan delivery per customer.</p></div>
     <div class="plan-inline-actions">
         @if(auth()->user()->canAccess('export_stock_manage'))
             <a class="btn btn-outline-primary" href="{{ route('export.stock.box-history') }}"><i class="bi bi-clock-history" aria-hidden="true"></i> Riwayat box</a>

@@ -10,6 +10,7 @@ if(page) {
     const form=byId('delivery-plan-form'),body=byId('plan-items'),template=byId('plan-row-template');
     const planCode=byId('plan-code'),customer=byId('plan-customer'),deadline=byId('plan-deadline'),sourceType=byId('plan-source-type'),sourceName=byId('plan-source-name');
     const customerId=byId('plan-customer-id'),customerSource=byId('plan-customer-source');
+    const generalName=byId('plan-general-customer-name');
     const customerCatalog=JSON.parse(byId('plan-customer-bootstrap')?.textContent ?? '[]');
     const customerReference=createCustomerReference({input:customer,idInput:customerId,sourceInput:customerSource,
         status:byId('plan-customer-match'),catalog:customerCatalog,onChange:()=>refresh(),
@@ -26,7 +27,7 @@ if(page) {
     let importMotion=false;
     document.addEventListener('keydown',()=>{importMotion=false;},true);
     const format=n=>Number(n).toLocaleString('id-ID');
-    let busy=false,undo=null,dirty=false,submitting=false;
+    let busy=false,undo=null,dirty=false,submitting=false,confirmingGeneral=false;
     const rows=()=>[...body.querySelectorAll('tr')].map(tr=>({
         part_number:tr.querySelector('.plan-part').value.trim(),
         pcs_quantity:tr.querySelector('.plan-quantity').value,
@@ -67,8 +68,8 @@ if(page) {
         byId('plan-total-pcs').textContent=data.valid ? format(data.totalPcs) : '—';
         byId('plan-total-boxes').textContent=data.valid ? format(data.totalBoxes) : '—';
         reviewPanel.hidden=sourceType.value==='manual';reviewed.required=sourceType.value!=='manual';
-        const needsCustomer=customerId&&(customerId.dataset.required==='1'||customer.value!==customerId.dataset.legacyName);
-        save.disabled=submitting || busy || !data.valid || !planCode.value.trim() || (needsCustomer&&!customerId.value) || (reviewed.required && !reviewed.checked);
+        const customerCanSave=['master','legacy','general'].includes(customerReference.stockScope);
+        save.disabled=submitting || busy || !data.valid || !planCode.value.trim() || !customerCanSave || (reviewed.required && !reviewed.checked);
         if(!submitting)save.textContent='Simpan rencana';
         byId('plan-add-item').disabled=busy || data.rows.length>=500;
     };
@@ -117,7 +118,10 @@ if(page) {
         addRow();dirty=true;reviewed.checked=false;refresh();body.lastElementChild.querySelector('.plan-part').focus();
     });
     [planCode,customer,deadline].forEach(input=>input.addEventListener('input',()=>{dirty=true;if(sourceType.value!=='manual')reviewed.checked=false;refresh();}));
-    customer.addEventListener('input',()=>customerReference.sync({edited:true,lookupMissing:true}));
+    customer.addEventListener('input',()=>{
+        if(generalName)generalName.value='';
+        customerReference.sync({edited:true,lookupMissing:true});
+    });
     customer.addEventListener('change',()=>customerReference.sync({edited:true,lookupMissing:true,immediate:true}));
     reviewed.addEventListener('change',refresh);
     byId('plan-undo-import').addEventListener('click',()=>{
@@ -152,10 +156,33 @@ if(page) {
         } catch(error){announce(error.message || 'File Excel belum dapat dibaca.',true);}
         finally{setBusy(false);}
     });
-    form.addEventListener('submit',event=>{
-        if(submitting){event.preventDefault();return;}
-        customerReference.sync({lookupMissing:true,immediate:true});
+    form.addEventListener('submit',async event=>{
+        if(submitting || confirmingGeneral){event.preventDefault();return;}
+        customerReference.sync();
         refresh();if(save.disabled || !form.reportValidity()){event.preventDefault();return;}
+        const customerName=customer.value.trim();
+        if(generalName && customerReference.stockScope==='general' && generalName.value!==customerName){
+            event.preventDefault();
+            confirmingGeneral=true;
+            try {
+                const result=await Swal.fire({
+                    title:'Gunakan Stok Umum?',
+                    text:'Nama “'+customerName+'” belum terdaftar di Master Customer. Nama penerima akan tetap disimpan dan delivery ini mengambil box dari stok Umum.',
+                    icon:'warning',showCancelButton:true,focusCancel:true,confirmButtonColor:'#0C7779',
+                    confirmButtonText:'Lanjutkan Sebagai Customer Umum',cancelButtonText:'Periksa Nama',
+                });
+                if(result.isConfirmed && customer.value.trim()===customerName && customerReference.stockScope==='general'){
+                    generalName.value=customerName;
+                }else{
+                    customer.focus();
+                }
+            }finally{
+                confirmingGeneral=false;
+            }
+            if(generalName.value===customerName)form.requestSubmit();
+            return;
+        }
+        if(generalName && customerReference.stockScope!=='general')generalName.value='';
         submitting=true;save.disabled=true;save.textContent='Menyimpan…';form.setAttribute('aria-busy','true');
     });
     window.addEventListener('pageshow',()=>{submitting=false;save.textContent='Simpan rencana';form.setAttribute('aria-busy',String(busy));customerReference.sync({lookupMissing:true,immediate:true});refresh();});

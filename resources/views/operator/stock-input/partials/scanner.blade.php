@@ -28,11 +28,9 @@
                    id="barcodeInput" aria-describedby="barcodeHint barcode-error-text"
                    class="form-control"
                    placeholder="Scan/ketik ID Box..."
-                     minlength="8"
-                     maxlength="8"
-                     inputmode="numeric"
-                     pattern="[0-9]{8}"
-                     autocomplete="off"
+                   autocomplete="off"
+                   autocapitalize="off"
+                   spellcheck="false"
                    style="font-size: 16px;
                           border: 2px solid #0C7779;
                           border-radius: 0;
@@ -46,7 +44,7 @@
         </div>
 
         <small id="barcodeHint" class="form-text text-muted mt-3 d-block" style="font-size: 14px;">
-            <i class="bi bi-info-circle"></i> ID Box wajib 8 angka (tanpa huruf). Scan ID Box terlebih dahulu, lalu scan No Part
+            <i class="bi bi-info-circle"></i> ID Box harus tepat 8 angka. Scan ID Box terlebih dahulu, lalu scan No Part.
         </small>
 
 <!-- Barcode Result -->

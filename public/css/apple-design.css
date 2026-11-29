@@ -237,3 +237,11 @@
         .warehouse-app .top-navbar { backdrop-filter: none; background: #fff; }
     }
 }
+@media screen {
+    .warehouse-app :is(h1, h2, h3, h4, h5, h6, [role="heading"], .app-section-heading, .card-title, .modal-title, .swal2-title),
+    .warehouse-app :is(button, .btn, [role="button"], input[type="button"], input[type="submit"], input[type="reset"]),
+    .warehouse-app :is(.sidebar .nav-link, .nav-tabs .nav-link, .nav-pills .nav-link, .warehouse-scope-switch a, .export-stock-view-switch a, .announcement-status-switch a),
+    .login-apple :is(h1, h2, h3, h4, h5, h6, button, .btn, [role="button"]) {
+        text-transform: capitalize;
+    }
+}

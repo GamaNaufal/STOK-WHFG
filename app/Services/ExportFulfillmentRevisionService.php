@@ -3,11 +3,13 @@
 namespace App\Services;
 
 use App\Models\ExportDeliveryPlan;
+use App\Models\ExportFulfillmentBox;
 use App\Models\ExportMasterLocation;
 use App\Models\ExportPalletLocationReservation;
 use App\Models\ExportPickingIssue;
 use App\Models\ExportPlannedPallet;
 use App\Models\ExportStockAllocationNotice;
+use App\Models\ExportStockBox;
 use App\Models\ExportStockPallet;
 use App\Models\PartSetting;
 use App\Models\User;
@@ -137,7 +139,7 @@ class ExportFulfillmentRevisionService
         }
 
         // A verified pick may already be in the operator's hands even before placement.
-        $returns = $selected->filter(fn ($f) => $f->placed_at || $f->picking_started_at || $f->picking_verified_at || $f->merge_pending_verification)->values();
+        $returns = $selected->filter($this->requiresReturn(...))->values();
         $returnedIds = $returns->pluck('id')->flip();
         $released = $selected->reject(fn ($f) => $returnedIds->has($f->id))->values();
         $state = [$pallet->id, $quantities,
@@ -153,6 +155,41 @@ class ExportFulfillmentRevisionService
 
         return compact('physical', 'items', 'selected', 'returns', 'released', 'fingerprint', 'quantities', 'additions',
             'changes', 'difference', 'added', 'recommended', 'total');
+    }
+
+    public function requiresReturn(ExportFulfillmentBox $commitment): bool
+    {
+        return (bool) ($commitment->placed_at || $commitment->picking_started_at
+            || $commitment->picking_verified_at || $commitment->merge_pending_verification
+            || $commitment->stockBox?->currentPallet?->export_planned_pallet_id);
+    }
+
+    /** Caller validates the confirmation, holds the inventory mutex and updates pallet readiness. */
+    public function releaseBox(ExportFulfillmentBox $commitment, ?string $destination, User $actor, array &$reusable): ExportStockBox
+    {
+        $box = $commitment->stockBox;
+        $target = $destination === null ? null : explode(':', $destination, 2);
+        if ($target && (! in_array($target[0], ['pallet', 'location'], true) || ! ctype_digit($target[1] ?? ''))) {
+            $this->fail('Pilih pallet cadangan atau lokasi kosong untuk pengembalian.');
+        }
+        if ($target && $target[0] === 'pallet' && ExportStockPallet::whereKey((int) $target[1])->whereNotNull('export_planned_pallet_id')->exists()) {
+            $this->fail('Pilih pallet stok cadangan untuk pengembalian box.');
+        }
+        $commitment->delete();
+        if (! $target || (! $commitment->placed_at && $target[0] === 'pallet' && (int) $target[1] === (int) $box->current_pallet_id)) {
+            if ($target) app(ExportFulfillmentCompletionService::class)->assertPalletUnlocked($box->currentPallet);
+            $box->increment('revision');
+
+            return $box;
+        }
+
+        $placement = ['revision' => $box->revision, 'request_token' => (string) Str::uuid(), $target[0].'_id' => (int) $target[1]];
+        $moved = app(ExportStockReceivingService::class)->place($box->id, $placement, $actor, $reusable, allowExpiredReturn: true);
+        if ($target[0] === 'location') {
+            $reusable[(int) $target[1]] = $moved->current_pallet_id;
+        }
+
+        return $moved;
     }
 
     private function partIds(array $values): array
@@ -230,23 +267,11 @@ class ExportFulfillmentRevisionService
             $row = ['box_number' => $box->box_number, 'part_number' => $box->part_number, 'pcs_quantity' => $box->pcs_quantity,
                 'first_received_at' => $box->first_received_at->toDateTimeString(),
                 'from_location' => $box->currentPallet?->location_code, 'pallet_number' => $pallet->position];
-            $f->delete();
             if ($preview['returns']->contains('id', $f->id)) {
-                if (! $f->placed_at && $dest[0] === 'pallet' && (int) $dest[1] === (int) $box->current_pallet_id) {
-                    // The stored position is still the source while a picked box is in transit.
-                    app(ExportFulfillmentCompletionService::class)->assertPalletUnlocked($box->currentPallet);
-                    $box->increment('revision');
-                    $moved = $box->fresh('currentPallet');
-                } else {
-                    $placement = ['revision' => $box->revision, 'request_token' => (string) Str::uuid(), $dest[0].'_id' => (int) $dest[1]];
-                    $moved = app(ExportStockReceivingService::class)->place($box->id, $placement, $actor, $reusable, allowExpiredReturn: true);
-                }
-                if ($dest[0] === 'location') {
-                    $reusable[(int) $dest[1]] = $moved->current_pallet_id;
-                }
+                $moved = $this->releaseBox($f, $destination, $actor, $reusable);
                 $returned[] = $row + ['warehouse_location' => $moved->currentPallet->location_code];
             } else {
-                $box->increment('revision');
+                $this->releaseBox($f, null, $actor, $reusable);
                 $released[] = $row + ['warehouse_location' => $box->currentPallet?->location_code];
             }
         }

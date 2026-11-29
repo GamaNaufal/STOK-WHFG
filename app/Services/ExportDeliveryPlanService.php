@@ -14,6 +14,9 @@ class ExportDeliveryPlanService
     {
         $identity = array_key_exists('customer_id', $data) ? ['customer_id' => ! empty($data['customer_id']) ? (int) $data['customer_id'] : null,
             'customer_source_name' => $data['customer_source_name'] ?? null] : [];
+        if (! empty($data['general_customer_name'])) {
+            $identity['general_customer_name'] = $data['general_customer_name'];
+        }
         return hash('sha256', json_encode([
             'actor' => $actor->id, 'target' => $id, 'revision' => $id ? (int) $data['revision'] : null,
             'plan_code' => trim((string) ($data['plan_code'] ?? '')),
@@ -65,27 +68,33 @@ class ExportDeliveryPlanService
             $customerReady = app(ExportCustomerStockPolicy::class)->ready();
             $customerId = ! empty($data['customer_id']) ? (int) $data['customer_id'] : null;
             $previousCustomerId = $id ? app(ExportCustomerStockPolicy::class)->customerId($plan) : null;
-            $requiresMaster = $customerReady && (int) ($data['customer_reference_version'] ?? 0) === 1
-                && (! $id || $previousCustomerId || trim($data['customer_name']) !== $plan->customer_name);
-            $nameMatch = null;
-            if (! $customerId && $requiresMaster) {
-                // Resolve the submitted name/alias on the server as well. A restored
-                // form or an older browser bundle may not have filled its hidden ID.
-                $nameMatch = $previousCustomerId && trim($data['customer_name']) === $plan->customer_name
+            $customerName = trim($data['customer_name']);
+            $usesCustomerForm = $customerReady && (int) ($data['customer_reference_version'] ?? 0) === 1;
+            $reviewIdentity = $usesCustomerForm
+                && (! $id || $previousCustomerId || $customerId !== null || $customerName !== $plan->customer_name);
+            $confirmedGeneralName = trim($data['general_customer_name'] ?? '');
+            if ($reviewIdentity) {
+                $unchangedLink = $previousCustomerId && $customerName === $plan->customer_name
+                    && ($customerId === null || $customerId === $previousCustomerId);
+                $nameMatch = $unchangedLink
                     ? ['status' => 'matched', 'customer_id' => $previousCustomerId]
-                    : app(ExportCustomerService::class)->resolve($data['customer_name']);
-                if ($nameMatch['status'] !== 'matched') {
-                    throw ValidationException::withMessages(['customer_id' => 'Nama, kode atau alias customer belum cocok dengan master aktif. Pilih customer master sebelum menyimpan rencana.']);
+                    : app(ExportCustomerService::class)->resolve($customerName);
+                if ($nameMatch['status'] === 'matched') {
+                    if ($customerId && $customerId !== (int) $nameMatch['customer_id']) {
+                        throw ValidationException::withMessages(['customer_id' => 'Nama atau alias customer tidak sesuai dengan pilihan master. Pilih ulang customer sebelum menyimpan.']);
+                    }
+                    if ($confirmedGeneralName !== '') {
+                        throw ValidationException::withMessages(['customer_id' => 'Nama customer sudah terdaftar. Periksa kembali Master Customer sebelum menyimpan.']);
+                    }
+                    $customerId = (int) $nameMatch['customer_id'];
+                } elseif ($nameMatch['status'] === 'unmatched' && $customerId === null) {
+                    if ($confirmedGeneralName !== $customerName) {
+                        throw ValidationException::withMessages(['general_customer_name' => 'Konfirmasikan bahwa delivery ini akan memakai stok Umum.']);
+                    }
+                } else {
+                    throw ValidationException::withMessages(['customer_id' => $nameMatch['message'] ?? 'Periksa kembali nama customer dan pilihan Master Customer.']);
                 }
-                $customerId = (int) $nameMatch['customer_id'];
                 $data['customer_id'] = $customerId;
-            }
-            if ($customerId && $customerReady && (int) ($data['customer_reference_version'] ?? 0) === 1
-                && ! ($id && $previousCustomerId === $customerId && trim($data['customer_name']) === $plan->customer_name)) {
-                $nameMatch ??= app(ExportCustomerService::class)->resolve($data['customer_name']);
-                if ($nameMatch['status'] === 'matched' && (int) $nameMatch['customer_id'] !== $customerId) {
-                    throw ValidationException::withMessages(['customer_id' => 'Nama atau alias customer tidak sesuai dengan pilihan master. Pilih ulang customer sebelum menyimpan.']);
-                }
             }
             if (! array_key_exists('customer_id', $data) && $previousCustomerId) {
                 $customerId = $previousCustomerId;
@@ -95,8 +104,6 @@ class ExportDeliveryPlanService
             if ($customerId) {
                 if (! $customerReady) throw ValidationException::withMessages(['customer_id' => 'Master customer belum tersedia.']);
                 $masterCustomer = $customerId === $previousCustomerId ? \App\Models\ExportCustomer::findOrFail($customerId) : app(ExportCustomerService::class)->active($customerId);
-            } elseif ($requiresMaster) {
-                throw ValidationException::withMessages(['customer_id' => 'Pilih customer master sebelum menyimpan rencana.']);
             }
             if ($id && $previousCustomerId !== $customerId && \App\Models\ExportFulfillmentBox::whereHas('plannedItem.pallet.palletPlan', fn ($q) => $q->where('export_delivery_plan_id', $plan->id))->exists()) {
                 throw ValidationException::withMessages(['customer_id' => 'Customer delivery berkomitmen tidak boleh diganti sebelum komitmen dilepas.']);
@@ -167,8 +174,8 @@ class ExportDeliveryPlanService
             if ($customerReady && array_key_exists('customer_id', $data)) {
                 if ($customerId) $plan->customerLink()->updateOrCreate([], ['export_customer_id' => $customerId,
                     'source_name' => trim($data['customer_source_name'] ?? '') !== '' ? $data['customer_source_name'] : trim($data['customer_name'])]);
-                elseif (! $previousCustomerId) { /* Legacy unlinked plans remain unlinked. */ }
-                else throw ValidationException::withMessages(['customer_id' => 'Hubungan customer tidak boleh dihapus dari rencana yang sudah dipetakan.']);
+                elseif ($previousCustomerId && $usesCustomerForm) $plan->customerLink()->delete();
+                elseif ($previousCustomerId) throw ValidationException::withMessages(['customer_id' => 'Konfirmasikan perubahan customer melalui formulir rencana delivery.']);
             }
             $plan->items()->whereNotIn('part_setting_id', array_column($items, 'part_setting_id'))->delete();
             foreach ($items as $item) {

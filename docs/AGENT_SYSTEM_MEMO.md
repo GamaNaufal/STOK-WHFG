@@ -1,6 +1,41 @@
 # Memo Sistem STOK WHFG untuk Agent
 
-Terakhir diverifikasi dari source code: 27 November 2026 (pembaruan inkremental).
+Terakhir diverifikasi dari source code: 30 November 2026 (pembaruan inkremental).
+
+Alokasi dan kepemilikan stok customer Ekspor, 30 November 2026:
+
+- Alokasi otomatis mengikuti FIFO di dalam kelompok pemilik. Delivery Master
+  Customer hanya mendapat stok miliknya. Nama di luar master dapat disimpan
+  sesuai penulisan operator dengan konfirmasi Customer Umum dan mendapat stok
+  Umum. Customer nonaktif dan konflik kode impor tetap perlu diperiksa.
+  Pengecualian stok customer lain tetap terbatas pada delivery/item yang disetujui.
+- Stok Ekspor > Reservasi Customer menampilkan penanda hanya jika ada box Umum
+  dengan komitmen aktif untuk delivery Master Customer. Box tetap tertahan
+  sampai operator mengembalikan ke Umum atau menetapkan pemiliknya ke customer
+  delivery. Pengembalian dari proses picking/penempatan mengikuti izin dan
+  konfirmasi fisik yang sudah ada. Keputusan tercatat di audit.
+- Ubah Pemilik Stok mengubah satu atau beberapa box bebas antara customer dan
+  Umum, dengan satu pemilik per box, alasan wajib, dan pemeriksaan revisi.
+  Pembaruan memakai tabel yang sudah ada tanpa migrasi atau backfill.
+- Kapital awal kata diterapkan pada tampilan tombol, sidebar, tab, dan judul
+  di antarmuka Lokal dan Ekspor melalui stylesheet bersama.
+- Build Vite dan 183 tes frontend lulus. Browser dengan SQLite uji memeriksa
+  perubahan pemilik, penanda alokasi lama, konfirmasi Customer Umum, dan
+  kapitalisasi Lokal/Ekspor. Dari 240 tes terkait, satu tes pengarsipan Master
+  Part dengan alokasi pallet draft juga gagal pada commit b860635.
+
+Validasi ID Box saat scan penerimaan Lokal dan Ekspor, 30 November 2026:
+
+- Stock Input dan Penerimaan Transfer Box Ekspor memeriksa isi asli kolom ID
+  Box saat operator menekan Enter atau tombol proses/cek. Huruf, simbol, spasi,
+  serta ID kurang atau lebih dari delapan digit menghasilkan NG sebelum
+  permintaan dikirim. Kolom dikosongkan dan siap untuk scan berikutnya.
+- ID delapan digit tetap dikirim sebagai teks agar nol di depan terjaga.
+  Draft Ekspor memulihkan input mentah, tetapi hanya ID valid yang bisa
+  dipulihkan dalam keadaan sudah dicek.
+- Seluruh 181 tes frontend dan build Vite lulus. Browser dengan SQLite uji
+  memverifikasi pemicu NG, fokus ulang, ID valid dengan nol di depan, dan
+  penambahan draft Ekspor pada viewport 390 px. Uji memakai input browser.
 
 Kompatibilitas ID Box legacy pada Stock Opname, 27 November 2026:
 
@@ -284,7 +319,7 @@ Nomor part dokumen dan rincian Stock Opname, 18 November 2026:
   Excel asli memverifikasi ID berawalan nol serta baris keterangan yang membungkus.
   Rincian: docs/STOCK_OPNAME_DOCUMENT_PARTS.md.
 
-Reservasi box customer Ekspor, 16 November 2026:
+Reservasi box customer Ekspor, 16 November 2026 (aturan alokasi awal, diperbarui 30 November 2026):
 
 - Master Customer menjadi menu baru Master Data Ekspor. Kode/nama/alias menunjuk
   satu ID, pilihan form dan hasil Excel terhubung bila cocok pasti. Rencana lama

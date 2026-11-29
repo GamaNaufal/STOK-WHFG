@@ -92,6 +92,7 @@ class ExportDeliveryPlanController extends Controller
             'plan_code' => 'required|string|max:100',
             'customer_name' => 'required|string|max:255',
             'customer_id' => 'nullable|integer|min:1', 'customer_reference_version' => 'nullable|in:1', 'customer_source_name' => 'nullable|string|max:255',
+            'general_customer_name' => 'nullable|string|max:255',
             'delivery_deadline' => 'required|date_format:Y-m-d',
             'source_type' => 'required|in:'.implode(',', $sources),
             'source_name' => 'nullable|string|max:255',

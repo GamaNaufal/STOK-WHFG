@@ -97,6 +97,35 @@ class ExportMasterDataTest extends TestCase
         $this->assertDatabaseCount('master_locations', 2);
     }
 
+    public function test_master_location_search_filters_the_whole_list_within_each_warehouse(): void
+    {
+        $this->withoutVite();
+        $this->actingAs(User::factory()->create(['role' => 'admin']));
+        foreach (range(1, 11) as $number) {
+            MasterLocation::create(['code' => sprintf('RACK-L-%02d', $number)]);
+            ExportMasterLocation::create(['code' => sprintf('RACK-E-%02d', $number)]);
+        }
+        MasterLocation::create(['code' => 'LOCAL-OTHER']);
+        ExportMasterLocation::create(['code' => 'EXPORT-OTHER']);
+        MasterLocation::create(['code' => 'LOCAL_ONLY']);
+        ExportMasterLocation::create(['code' => 'EXPORT_ONLY']);
+        foreach (['locations.index' => ['L', 'E', 'LOCAL'], 'export.locations.index' => ['E', 'L', 'EXPORT']] as $route => [$own, $other, $label]) {
+            $this->get(route($route, ['q' => ' ack- ']))->assertOk()
+                ->assertSee('name="q" value="ack-"', false)
+                ->assertSee("RACK-$own-01")->assertDontSee("RACK-$own-11")
+                ->assertDontSee("RACK-$other-01")->assertDontSee("$label-OTHER")
+                ->assertSee(route($route, ['q' => 'ack-', 'page' => 2]));
+
+            $this->get(route($route, ['q' => 'ack-', 'page' => 2]))->assertOk()
+                ->assertSee("RACK-$own-11")->assertDontSee("RACK-$other-11");
+
+            $this->get(route($route, ['q' => '_']))->assertOk()
+                ->assertSee($label.'_ONLY')->assertDontSee("RACK-$own-01");
+            $this->get(route($route, ['q' => 'missing']))->assertOk()
+                ->assertSee('Lokasi Tidak Ditemukan')->assertSee('Reset Pencarian');
+        }
+    }
+
     public function test_domestic_scan_uses_the_same_master_capacity(): void
     {
         PartSetting::create(['part_number' => 'COMMON', 'qty_box' => 20]);

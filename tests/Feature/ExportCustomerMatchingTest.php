@@ -128,7 +128,7 @@ class ExportCustomerMatchingTest extends TestCase
     public function test_unknown_or_inactive_customer_cannot_be_silently_saved_as_general_stock(): void
     {
         $this->postJson(route('export.delivery-plans.store'), $this->payload('Unknown customer'))
-            ->assertUnprocessable()->assertJsonValidationErrors('customer_id');
+            ->assertUnprocessable()->assertJsonValidationErrors('general_customer_name');
         $this->customer->update(['is_active' => false]);
         $this->postJson(route('export.delivery-plans.store'), $this->payload('ALPHA EXCEL'))
             ->assertUnprocessable()->assertJsonValidationErrors('customer_id');

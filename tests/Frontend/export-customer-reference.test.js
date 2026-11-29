@@ -114,3 +114,29 @@ test('a failed lookup leaves text intact and the customer unresolved for a delib
     assert.equal(ui.idInput.value,'');
     assert.match(ui.status.textContent,/belum dapat diperiksa/);
 });
+
+test('only an unmatched name opts into general stock, and a later edit clears that decision', async () => {
+    const ui=setup({name:'Outside Master',lookup:async name=>({status:name==='Inactive'?'inactive':'unmatched'})});
+    await ui.reference.sync({lookupMissing:true,immediate:true});
+    assert.equal(ui.reference.stockScope,'general');
+    assert.equal(ui.idInput.value,'');
+    assert.match(ui.status.textContent,/stok Umum/);
+    ui.reference.sync();
+    assert.equal(ui.reference.stockScope,'general');
+
+    ui.input.value='Inactive';
+    await ui.reference.sync({edited:true,lookupMissing:true,immediate:true});
+    assert.equal(ui.reference.stockScope,'blocked');
+    ui.input.value='PT Alpha';
+    ui.reference.sync({edited:true});
+    assert.equal(ui.reference.stockScope,'master');
+    assert.equal(ui.idInput.value,'1');
+});
+
+test('an unknown Excel name stays available for confirmation as general stock', () => {
+    const ui=setup();
+    ui.reference.applyImport({customer_name:'External Recipient',customer_match:{status:'unmatched'}});
+    assert.equal(ui.reference.stockScope,'general');
+    assert.equal(ui.input.value,'External Recipient');
+    assert.equal(ui.idInput.value,'');
+});

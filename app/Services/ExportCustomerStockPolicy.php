@@ -22,26 +22,29 @@ class ExportCustomerStockPolicy
         return $this->ready() ? ExportDeliveryCustomerLink::where('export_delivery_plan_id', $delivery->id)->value('export_customer_id') : null;
     }
 
-    /** Retain callers' expiry/position/issue filters; select own stock before general FIFO. */
-    public function candidates(Builder $query, ?int $customerId, bool $prioritize = true): Builder
+    public function candidates(Builder $query, ?int $customerId): Builder
     {
         if (! $this->ready()) return $query;
-        $query->where(fn ($q) => $q->whereDoesntHave('customerReservation')
-            ->when($customerId, fn ($q) => $q->orWhereHas('customerReservation', fn ($r) => $r->where('export_customer_id', $customerId))));
-        if ($customerId && $prioritize) {
-            $query->reorder()->orderByRaw('CASE WHEN EXISTS (SELECT 1 FROM export_box_customer_reservations cr WHERE cr.export_stock_box_id = export_stock_boxes.id AND cr.export_customer_id = ?) THEN 0 ELSE 1 END', [$customerId])
-                ->orderBy('first_received_at')->orderBy('id');
-        }
-        return $query;
+
+        return $customerId === null
+            ? $query->whereDoesntHave('customerReservation')
+            : $query->whereHas('customerReservation', fn ($r) => $r->where('export_customer_id', $customerId));
     }
 
     public function assertForItem(ExportStockBox $box, ExportPlannedPalletItem $item, ?int $fulfillmentId = null): void
     {
+        if (! $this->ready()) return;
         $owner = $this->ownerId($box);
-        if (! $owner) return;
         $item->loadMissing('pallet.palletPlan.deliveryPlan');
         $delivery = $item->pallet->palletPlan->deliveryPlan;
-        if ($owner === $this->customerId($delivery)) return;
+        $customerId = $this->customerId($delivery);
+        if ($owner === $customerId) return;
+        if ($owner === null) {
+            throw ValidationException::withMessages(['customer' => 'Box '.$box->box_number.' masih berstatus Umum. Tinjau alokasi di Stok Ekspor, Reservasi Customer.']);
+        }
+        if ($customerId === null) {
+            throw ValidationException::withMessages(['customer' => 'Delivery customer Umum hanya dapat memakai stok Umum.']);
+        }
         $exception = ExportCustomerStockException::where('export_stock_box_id', $box->id)
             ->where('export_customer_id', $owner)->where('export_delivery_plan_id', $delivery->id)
             ->where('export_planned_pallet_item_id', $item->id)->where('identity_cycle', $box->identity_cycle)

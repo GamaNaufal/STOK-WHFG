@@ -47,15 +47,8 @@
     let isScanning = false;
     let isClearing = false;
 
-    function normalizeBarcodeInput(rawValue) {
-        return String(rawValue || "")
-            .replace(/[\u0000-\u001F\u007F\s]+/g, "")
-            .trim();
-    }
-
-    function validateBarcodeInput(rawValue) {
+    function validateBarcodeInput(barcode) {
         if (isScanning) return null;
-        const barcode = normalizeBarcodeInput(rawValue);
 
         if (!barcode) {
             showBarcodeError("Scan atau ketik ID Box terlebih dahulu.");
@@ -63,17 +56,8 @@
             return null;
         }
 
-        if (!/^\d+$/.test(barcode)) {
-            const message = "Input ID Box tidak boleh karakter, harus angka.";
-            showBarcodeError(message);
-            barcodeInput.value = "";
-            barcodeInput.focus();
-            return null;
-        }
-
-        if (barcode.length !== 8) {
-            const message = "ID Box harus 8 angka.";
-            showBarcodeError(message);
+        if (!/^[0-9]{8}$/.test(barcode)) {
+            showBarcodeError("ID Box harus tepat 8 angka.");
             barcodeInput.value = "";
             barcodeInput.focus();
             return null;
@@ -773,24 +757,9 @@
         }
     });
 
-    barcodeInput.addEventListener("input", function () {
+    barcodeInput.addEventListener("input", () => {
         barcodeInput.removeAttribute("aria-invalid");
-        const currentValue = normalizeBarcodeInput(this.value);
-
-        if (!currentValue) {
-            const errorEl = document.getElementById("barcode-error");
-            if (errorEl) {
-                errorEl.style.display = "none";
-            }
-            return;
-        }
-
-        if (currentValue.length > 0) {
-            const errorEl = document.getElementById("barcode-error");
-            if (errorEl) {
-                errorEl.style.display = "none";
-            }
-        }
+        document.getElementById("barcode-error").style.display = "none";
     });
 
     partInput.addEventListener("input", () => {

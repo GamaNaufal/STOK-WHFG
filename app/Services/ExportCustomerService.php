@@ -30,11 +30,12 @@ class ExportCustomerService
         if (! app(ExportCustomerStockPolicy::class)->ready()) return ['status' => 'unavailable', 'customer_id' => null];
         $byName = ExportCustomerAlias::with('customer')->where('normalized', self::normalize($name))->first();
         $byCode = $code !== '' ? ExportCustomerAlias::with('customer')->where('normalized', self::normalize($code))->where('kind', 'code')->first() : null;
-        if (($code !== '' && ! $byCode) || ($byCode && $byName && $byCode->export_customer_id !== $byName->export_customer_id)) {
+        if (($code !== '' && ! $byCode && $byName) || ($byCode && $byName && $byCode->export_customer_id !== $byName->export_customer_id)) {
             return ['status' => 'conflict', 'customer_id' => null, 'message' => 'Kode dan nama customer perlu diperiksa.'];
         }
         $match = $byCode ?? $byName;
-        if (! $match || ! $match->customer->is_active) return ['status' => 'unmatched', 'customer_id' => null, 'message' => 'Pilih customer master yang aktif sebelum menyimpan.'];
+        if (! $match) return ['status' => 'unmatched', 'customer_id' => null, 'message' => 'Nama belum terdaftar. Rencana ini dapat memakai stok Umum setelah dikonfirmasi.'];
+        if (! $match->customer->is_active) return ['status' => 'inactive', 'customer_id' => null, 'message' => 'Nama ini terdaftar sebagai customer nonaktif. Pilih customer aktif atau masukkan nama di luar Master Customer.'];
         return ['status' => 'matched', 'customer_id' => $match->export_customer_id, 'customer_name' => $match->customer->name];
     }
 

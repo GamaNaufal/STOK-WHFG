@@ -74,7 +74,7 @@ $config = [
 ];
 
 $config['features']['export_stock_view'] = ['label' => 'Lihat stok ekspor', 'group' => 'Pengiriman Ekspor',
-    'icon' => 'boxes', 'route' => 'export.stock.index', 'routes' => ['export.stock.index', 'export.stock.show', 'export.stock.pallet-boxes'],
+    'icon' => 'boxes', 'route' => 'export.stock.index', 'routes' => ['export.stock.index', 'export.stock.show', 'export.stock.pallet-boxes', 'export.stock.legacy-review'],
     'roles' => ['export_operator', 'admin_warehouse', 'supervisi'], 'legacy_sources' => ['export_stock_input', 'export_stock_manage']];
 unset($config['features']['export_stock_manage']['route']);
 $config['features']['export_stock_manage']['label'] = 'Akses pengelolaan stok ekspor';
@@ -141,8 +141,8 @@ $config['features']['export_customers_manage'] = ['label' => 'Kelola master cust
     'routes' => ['export.customers.create', 'export.customers.edit', 'export.customers.store', 'export.customers.update'],
     'roles' => [], 'requires' => ['export_customers'], 'description' => 'Menambah atau memperbarui kode, nama, alias dan status customer.'];
 $config['features']['export_stock_customer_manage'] = ['label' => 'Kelola reservasi customer Ekspor', 'group' => 'Pengiriman Ekspor',
-    'routes' => ['export.stock.customer-reservations', 'export.customer-delivery.link'], 'roles' => [], 'requires' => ['export_stock_view'],
-    'description' => 'Menetapkan/melepas pemilik box yang bebas dan memetakan customer delivery lama, dengan alasan dan audit.'];
+    'routes' => ['export.stock.customer-reservations', 'export.stock.resolve-legacy', 'export.customer-delivery.link'], 'roles' => [], 'requires' => ['export_stock_view'],
+    'description' => 'Mengubah pemilik stok, meninjau alokasi lama dan memetakan customer delivery, dengan alasan dan audit.'];
 $config['features']['export_stock_customer_exception'] = ['label' => 'Gunakan stok customer lain', 'group' => 'Pengiriman Ekspor',
     'routes' => ['export.customer-exceptions.*'], 'roles' => [], 'requires' => ['export_fulfillment'],
     'description' => 'Mengizinkan box customer sumber untuk satu delivery, dengan alasan wajib tanpa mengubah pemilik.'];

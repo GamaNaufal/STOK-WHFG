@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\{ExportDeliveryCustomerLink, ExportDeliveryPlan, ExportFulfillmentBox, ExportStockBox};
 use App\Services\{AuditService, ExportCustomerReservationService, ExportCustomerService, ExportCustomerStockExceptionService, ExportCustomerStockPolicy, ExportInventoryService};
+use App\Services\{ExportFulfillmentRevisionService, ExportLegacyGeneralAllocationService, ExportStockViewService};
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
 
@@ -32,15 +33,22 @@ class ExportCustomerStockController extends Controller
             catch (ValidationException) { $box->customer_editable = false; }
         }
         return view('export.stock.customer-reservations', compact('boxes', 'q', 'owner', 'process') + ['masterCustomers' => app(ExportCustomerService::class)->options(),
-            'ownerCustomers' => \App\Models\ExportCustomer::orderBy('name')->get()]);
+            'ownerCustomers' => \App\Models\ExportCustomer::orderBy('name')->get(),
+            'legacyAllocationCount' => app(ExportLegacyGeneralAllocationService::class)->pending()->count()]);
     }
 
     public function change(Request $request, ExportCustomerReservationService $service)
     {
         $data = $request->validate(['request_token' => 'required|uuid', 'boxes' => 'required|array|min:1|max:100', 'boxes.*' => 'required|integer|min:1',
-            'reservation_action' => 'required|in:assign,release', 'customer_id' => 'nullable|integer|min:1', 'reason' => 'required|string|max:1000']);
-        if ($data['reservation_action'] === 'assign' && empty($data['customer_id'])) throw ValidationException::withMessages(['customer_id' => 'Pilih customer tujuan.']);
-        if ($data['reservation_action'] === 'release') $data['customer_id'] = null;
+            'reservation_action' => 'required|in:assign,release,change',
+            'customer_id' => ['required_if:reservation_action,assign,change', 'nullable', 'regex:/^(general|[1-9][0-9]*)$/D'],
+            'reason' => 'required|string|max:1000']);
+        if ($data['reservation_action'] === 'assign' && ($data['customer_id'] ?? null) === 'general') {
+            throw ValidationException::withMessages(['customer_id' => 'Pilih customer tujuan.']);
+        }
+        if ($data['reservation_action'] === 'release' || ($data['customer_id'] ?? null) === 'general') {
+            $data['customer_id'] = null;
+        }
         $result = $service->change($data, $request->user());
         return redirect()->route('export.stock.index', ['customer_view' => 'reservations'])->with('success', $result['count'].' box diperbarui, lokasi, PCS dan tanggal FIFO tetap.');
     }
@@ -50,6 +58,33 @@ class ExportCustomerStockController extends Controller
         abort_unless(app(ExportCustomerStockPolicy::class)->ready(), 503);
         $data = $request->validate(['item_id' => 'required|integer|min:1', 'source_customer_id' => 'nullable|integer|min:1']);
         return view('export.fulfillment.customer-exception', $service->preview($deliveryPlan->id, (int) $data['item_id'], isset($data['source_customer_id']) ? (int) $data['source_customer_id'] : null));
+    }
+
+    public function legacyReview(Request $request, ExportLegacyGeneralAllocationService $service)
+    {
+        abort_unless(app(ExportCustomerStockPolicy::class)->ready(), 503);
+        $data = $request->validate(['commitment' => 'nullable|integer|min:1']);
+        $query = $service->pending()->with(['stockBox.currentPallet', 'plannedItem.pallet.palletPlan.deliveryPlan']);
+        $selected = isset($data['commitment']) ? (clone $query)->findOrFail($data['commitment']) : null;
+        $allocations = $selected ? null : $query->orderBy('id')->paginate(20);
+        $requiresReturn = $selected && app(ExportFulfillmentRevisionService::class)->requiresReturn($selected);
+        $canMove = $request->user()->canAccess('export_fulfillment_revise');
+        $destinations = $requiresReturn && $canMove ? app(ExportStockViewService::class)->choices() : ['pallets' => collect(), 'locations' => collect()];
+
+        return view('export.stock.legacy-allocation-review', compact('selected', 'allocations', 'requiresReturn', 'canMove') + $destinations);
+    }
+
+    public function resolveLegacy(Request $request, int $commitment, ExportLegacyGeneralAllocationService $service)
+    {
+        $data = $request->validate(['request_token' => 'required|uuid', 'decision' => 'required|in:return,keep',
+            'box_revision' => 'required|integer|min:1', 'pallet_revision' => 'required|integer|min:1',
+            'reason' => 'required|string|max:1000', 'destination' => ['nullable', 'regex:/^(pallet|location):[1-9][0-9]*$/D'],
+            'return_confirmed' => 'sometimes|accepted']);
+        $result = $service->resolve($commitment, $data, $request->user());
+
+        return redirect()->route('export.stock.legacy-review')->with('success',
+            $result['decision'] === 'keep' ? 'Pemilik box '.$result['box_number'].' sudah ditetapkan sesuai delivery.'
+                : 'Alokasi box '.$result['box_number'].' dilepas dan box kembali ke stok Umum.');
     }
 
     public function createException(Request $request, ExportDeliveryPlan $deliveryPlan, ExportCustomerStockExceptionService $service)
@@ -78,7 +113,7 @@ class ExportCustomerStockController extends Controller
             $boxes = ExportFulfillmentBox::whereHas('plannedItem.pallet.palletPlan', fn ($q) => $q->where('export_delivery_plan_id', $delivery->id))->with('stockBox')->get();
             foreach ($boxes as $f) {
                 $owner = $f->stockBox ? app(ExportCustomerStockPolicy::class)->ownerId($f->stockBox) : null;
-                if ($owner && $owner !== $customer->id) throw ValidationException::withMessages(['customer_id' => 'Komitmen existing bertentangan dengan customer pilihan.']);
+                if ($f->stockBox && $owner !== $customer->id) throw ValidationException::withMessages(['customer_id' => 'Lepas alokasi box yang bukan milik customer pilihan sebelum memetakan delivery.']);
             }
             ExportDeliveryCustomerLink::create(['export_delivery_plan_id' => $delivery->id, 'export_customer_id' => $customer->id, 'source_name' => $delivery->customer_name]);
             AuditService::record('export_customer', 'delivery_linked', 'ExportDeliveryPlan', $delivery->id, $request->user()->id, [], ['customer_id' => $customer->id, 'customer_name' => $customer->name], $data['reason']);

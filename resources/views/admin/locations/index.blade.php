@@ -7,7 +7,7 @@
 @section('title', 'Kelola Lokasi Penyimpanan')
 
 @section('styles')
-<link rel="stylesheet" href="{{ asset('css/pages/master-locations.css') }}">
+<link rel="stylesheet" href="{{ asset('css/pages/master-locations.css') }}?v={{ filemtime(public_path('css/pages/master-locations.css')) }}">
 @endsection
 
 @section('content')
@@ -64,6 +64,24 @@
                 </div>
                 <span class="location-list-count">{{ number_format($locations->total(), 0, ',', '.') }} lokasi</span>
             </div>
+            <form action="{{ route($routePrefix.'.index') }}" method="GET" class="location-list-search" role="search" aria-label="Pencarian lokasi penyimpanan">
+                <label for="location-search" class="form-label">Cari Kode Lokasi</label>
+                <div class="location-list-search-controls">
+                    <input type="search" id="location-search" name="q" value="{{ $search }}"
+                        class="form-control @error('q') is-invalid @enderror" placeholder="Contoh A-1" maxlength="255"
+                        @error('q') aria-invalid="true" aria-describedby="location-search-error" @enderror>
+                    <button type="submit" class="btn btn-outline-primary">
+                        <i class="bi bi-search" aria-hidden="true"></i> Cari
+                    </button>
+                    @if($search !== '')
+                        <a class="btn btn-outline-secondary" href="{{ route($routePrefix.'.index') }}">Reset Pencarian</a>
+                    @endif
+                </div>
+                @error('q')
+                    <p id="location-search-error" class="invalid-feedback d-block" role="alert">{{ $message }}</p>
+                @enderror
+            </form>
+            @if($locations->isNotEmpty())
             <div class="table-responsive location-list-scroll" tabindex="0" role="region" aria-label="Daftar lokasi penyimpanan, geser untuk melihat seluruh kolom">
                 <table class="table table-hover align-middle location-list-table">
                     <thead>
@@ -75,7 +93,7 @@
                         </tr>
                     </thead>
                     <tbody>
-                        @forelse($locations as $location)
+                        @foreach($locations as $location)
                             @php
                                 $isOccupied = (bool) $location->is_occupied;
                                 $isReserved = $isExport && $location->reservation;
@@ -130,29 +148,29 @@
                                     </div>
                                 </td>
                             </tr>
-                        @empty
-                            <tr>
-                                <td colspan="4" class="location-list-empty">
-                                    <i class="bi bi-geo-alt" aria-hidden="true"></i>
-                                    @if($locations->total() > 0)
-                                        <strong>Halaman ini kosong</strong>
-                                        <span>Lokasi tersedia di halaman sebelumnya.</span>
-                                        <a href="{{ route($routePrefix.'.index') }}">Kembali ke halaman pertama</a>
-                                    @else
-                                        <strong>Belum ada lokasi</strong>
-                                        <span>Tambahkan kode lokasi melalui formulir Tambah Lokasi Baru.</span>
-                                    @endif
-                                </td>
-                            </tr>
-                        @endforelse
+                        @endforeach
                     </tbody>
                 </table>
             </div>
-            @if($locations->count() > 0)
                 <div class="location-list-footer">
                     <p>Menampilkan {{ $locations->firstItem() }}–{{ $locations->lastItem() }} dari {{ $locations->total() }} lokasi</p>
                     @if($locations->hasPages())
                         {{ $locations->onEachSide(1)->links('pagination::bootstrap-5') }}
+                    @endif
+                </div>
+            @else
+                <div class="location-list-empty">
+                    @if($locations->total() > 0)
+                        <strong>Halaman Ini Kosong</strong>
+                        <a href="{{ $locations->url(1) }}">Kembali ke halaman pertama</a>
+                    @elseif($search !== '')
+                        <i class="bi bi-search" aria-hidden="true"></i>
+                        <strong>Lokasi Tidak Ditemukan</strong>
+                        <span>Coba masukkan bagian lain dari kode lokasi.</span>
+                    @else
+                        <i class="bi bi-geo-alt" aria-hidden="true"></i>
+                        <strong>Belum Ada Lokasi</strong>
+                        <span>Tambahkan kode lokasi melalui formulir Tambah Lokasi.</span>
                     @endif
                 </div>
             @endif
@@ -164,6 +182,7 @@
 @endsection
 
 @push('scripts')
+@if(!request()->has('q') && !$errors->has('q'))
 <script>
     document.addEventListener('DOMContentLoaded', function () {
         const codeInput = document.getElementById('code');
@@ -172,6 +191,7 @@
         }
     });
 </script>
+@endif
 @endpush
 
 @section('scripts')
