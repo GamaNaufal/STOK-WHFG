@@ -96,6 +96,23 @@ class MovePalletFlowTest extends TestCase
             ->assertSee('Belum ada pemindahan');
     }
 
+    public function test_local_move_list_includes_pallets_after_the_first_hundred(): void
+    {
+        $this->withoutVite();
+        $user = User::factory()->create(['role' => 'warehouse_operator']);
+        foreach (range(1, 101) as $number) {
+            $this->createPallet($user, sprintf('PLT-MOVE-%03d', $number), sprintf('L-%03d', $number));
+        }
+        [$inactive] = $this->createPallet($user, 'PLT-MOVE-102', 'L-102');
+        $inactive->boxes()->sole()->update(['is_withdrawn' => true]);
+
+        $this->actingAs($user)->get(route('move-pallet.index'))->assertOk()
+            ->assertSee('101 pallet')->assertSee('data-pallet-number="PLT-MOVE-101"', false)
+            ->assertDontSee('data-pallet-number="PLT-MOVE-102"', false)
+            ->assertViewHas('pallets', fn ($pallets) => $pallets->count() === 101
+                && (int) $pallets->last()->boxes_count === 1 && (int) $pallets->last()->boxes_sum_pcs_quantity === 100);
+    }
+
     public function test_move_rejects_occupied_target_and_keeps_source(): void
     {
         $user = User::factory()->create(['role' => 'warehouse_operator']);

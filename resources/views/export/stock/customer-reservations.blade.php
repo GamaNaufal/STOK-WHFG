@@ -3,8 +3,7 @@
 @section('styles')
 <link rel="stylesheet" href="{{ asset('css/pages/export-delivery-plans.css') }}">
 <link rel="stylesheet" href="{{ asset('css/pages/export-customer-stock.css') }}?v={{ filemtime(public_path('css/pages/export-customer-stock.css')) }}">
-<link rel="stylesheet" href="{{ asset('css/pages/export-stock-view-switch.css') }}?v={{ filemtime(public_path('css/pages/export-stock-view-switch.css')) }}">
-<script src="{{ asset('js/pages/export-stock-view-switch.js') }}?v={{ filemtime(public_path('js/pages/export-stock-view-switch.js')) }}"></script>
+@include('shared.partials.segmented-navigation-assets')
 @endsection
 @section('content')
 <div class="delivery-plan-page customer-stock-page">

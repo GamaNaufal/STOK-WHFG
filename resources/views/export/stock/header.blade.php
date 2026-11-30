@@ -10,9 +10,9 @@
     </div>
 </header>
 @if(app(\App\Services\ExportCustomerStockPolicy::class)->ready())
-    <nav class="export-stock-view-switch" data-stock-view="{{ $stockView }}" aria-label="Tampilan stok ekspor">
-        <span class="export-stock-view-thumb" aria-hidden="true"></span>
-        <a href="{{ route('export.stock.index') }}" data-stock-view-link="stock" @if($stockView === 'stock') aria-current="page" @endif>Daftar stok</a>
-        <a href="{{ route('export.stock.index', ['customer_view' => 'reservations']) }}" data-stock-view-link="reservations" @if($stockView === 'reservations') aria-current="page" @endif>Reservasi customer</a>
+    <nav class="segmented-navigation export-stock-view-switch" data-view-switch="{{ $stockView === 'reservations' ? 'end' : 'start' }}" data-view-param="customer_view" data-stay-on-current-view aria-label="Tampilan stok ekspor">
+        <span class="segmented-navigation-thumb" aria-hidden="true"></span>
+        <a href="{{ route('export.stock.index') }}" data-view-link="start" @if($stockView === 'stock') aria-current="page" @endif>Daftar stok</a>
+        <a href="{{ route('export.stock.index', ['customer_view' => 'reservations']) }}" data-view-link="end" @if($stockView === 'reservations') aria-current="page" @endif>Reservasi customer</a>
     </nav>
 @endif

@@ -7,11 +7,11 @@
     border-bottom: 0;
 }
 
-.export-stock-view-switch {
+.segmented-navigation {
     position: relative;
     display: inline-grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    width: 24rem;
+    width: 16rem;
     max-width: 100%;
     margin-bottom: 1.25rem;
     padding: .25rem;
@@ -21,7 +21,9 @@
     isolation: isolate;
 }
 
-.export-stock-view-thumb {
+.export-stock-view-switch { width: 24rem; }
+
+.segmented-navigation-thumb {
     position: absolute;
     inset-block: .25rem;
     inset-inline-start: .25rem;
@@ -30,12 +32,13 @@
     border-radius: .5rem;
     background: var(--ui-soft, #e8f3f1);
     box-shadow: var(--ui-shadow, 0 1px 3px rgb(20 25 32 / 5%));
+    pointer-events: none;
 }
 
-.export-stock-view-switch[data-stock-view="reservations"]:not([data-pending-view]) .export-stock-view-thumb,
-.export-stock-view-switch[data-pending-view="reservations"] .export-stock-view-thumb { transform: translateX(100%); }
+.segmented-navigation[data-view-switch="end"]:not([data-pending-view]) .segmented-navigation-thumb,
+.segmented-navigation[data-pending-view="end"] .segmented-navigation-thumb { transform: translateX(100%); }
 
-.export-stock-view-switch a {
+.segmented-navigation a {
     position: relative;
     display: flex;
     align-items: center;
@@ -54,14 +57,14 @@
     touch-action: manipulation;
 }
 
-.export-stock-view-switch:not([data-pending-view]) a[aria-current="page"],
-.export-stock-view-switch[data-pending-view="stock"] [data-stock-view-link="stock"],
-.export-stock-view-switch[data-pending-view="reservations"] [data-stock-view-link="reservations"] { color: var(--ui-accent, #0b7072); }
-.export-stock-view-switch a:active { background: rgb(11 112 114 / 6%); }
-.export-stock-view-switch a:focus-visible { outline: 2px solid var(--ui-accent, #0b7072); outline-offset: -3px; }
+.segmented-navigation:not([data-pending-view]) a[aria-current="page"],
+.segmented-navigation[data-pending-view="start"] [data-view-link="start"],
+.segmented-navigation[data-pending-view="end"] [data-view-link="end"] { color: var(--ui-accent, #0b7072); }
+.segmented-navigation a:active { background: rgb(11 112 114 / 6%); }
+.segmented-navigation a:focus-visible { outline: 2px solid var(--ui-accent, #0b7072); outline-offset: -3px; }
 
 @media (hover: hover) and (pointer: fine) {
-    .export-stock-view-switch a:hover { color: var(--ui-accent, #0b7072); }
+    .segmented-navigation a:hover { color: var(--ui-accent, #0b7072); }
 }
 
 @media (max-width: 767.98px) {
@@ -72,33 +75,33 @@
 ::view-transition { pointer-events: none; }
 
 @media (prefers-reduced-motion: no-preference) {
-    .export-stock-view-thumb {
+    .segmented-navigation-thumb {
         transition: transform 200ms var(--ui-ease-out, cubic-bezier(.23, 1, .32, 1));
-        view-transition-name: export-stock-view-thumb;
+        view-transition-name: segmented-navigation-thumb;
     }
-    .export-stock-view-switch [data-stock-view-link="stock"] { view-transition-name: export-stock-view-label; }
-    .export-stock-view-switch [data-stock-view-link="reservations"] { view-transition-name: export-reservations-view-label; }
-    ::view-transition-group(export-stock-view-thumb),
-    ::view-transition-group(export-stock-view-label),
-    ::view-transition-group(export-reservations-view-label) {
+    .segmented-navigation [data-view-link="start"] { view-transition-name: segmented-start-label; }
+    .segmented-navigation [data-view-link="end"] { view-transition-name: segmented-end-label; }
+    ::view-transition-group(segmented-navigation-thumb),
+    ::view-transition-group(segmented-start-label),
+    ::view-transition-group(segmented-end-label) {
         animation-duration: 200ms;
         animation-timing-function: var(--ui-ease-out, cubic-bezier(.23, 1, .32, 1));
     }
     /* Keep the data stationary, only soften the document change. */
     ::view-transition-group(root) { animation: none; }
     ::view-transition-old(root), ::view-transition-new(root) { animation-duration: 120ms; }
-    .export-stock-view-switch[data-motion="false"] .export-stock-view-thumb { transition: none; }
+    .segmented-navigation[data-motion="false"] .segmented-navigation-thumb { transition: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-    .export-stock-view-thumb { transition: none; }
+    .segmented-navigation-thumb { transition: none; }
     ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation-duration: 0s; }
 }
 
 @media (prefers-contrast: more) {
-    .export-stock-view-switch, .export-stock-view-thumb { border-color: currentColor; }
+    .segmented-navigation, .segmented-navigation-thumb { border-color: currentColor; }
 }
 @media (forced-colors: active) {
-    .export-stock-view-thumb { border: 2px solid Highlight; }
-    .export-stock-view-switch a[aria-current="page"] { text-decoration: underline; }
+    .segmented-navigation-thumb { border: 2px solid Highlight; }
+    .segmented-navigation a[aria-current="page"] { text-decoration: underline; }
 }

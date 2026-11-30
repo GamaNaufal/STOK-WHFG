@@ -48,6 +48,20 @@ class ExportPalletLoadTest extends TestCase
         return $service->process($batch->id,$batch->revision,$this->operator);
     }
 
+    public function test_export_move_list_includes_pallets_after_the_first_hundred(): void
+    {
+        foreach (range(1, 100) as $number) {
+            $this->pallet(1);
+        }
+        $last = $this->pallet(1);
+        $retired = $this->pallet(1);
+        $retired->update(['retired_at' => now()]);
+
+        $this->get(route('export.move-pallet.index'))->assertOk()
+            ->assertSee('101 pallet')->assertSee('data-pallet-number="'.$last->number.'"', false)
+            ->assertDontSee('data-pallet-number="'.$retired->number.'"', false);
+    }
+
     public function test_mixed_part_planning_labels_36_and_72_without_blocking_finalization(): void
     {
         $b = PartSetting::create(['part_number' => 'LOAD-B', 'qty_box' => 20]);

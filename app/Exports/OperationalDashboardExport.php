@@ -4,6 +4,7 @@ namespace App\Exports;
 
 use App\Exports\Sheets\DashboardChartSheet;
 use App\Exports\Sheets\DashboardDataSheet;
+use App\Models\ExportStockPallet;
 use App\Services\OperationalDashboardService;
 use App\Services\WarehouseReportService;
 use App\Support\AuditLogPresenter;
@@ -17,7 +18,12 @@ class OperationalDashboardExport implements WithMultipleSheets
     {
         $d = $this->data;
         $label = fn ($scope) => OperationalDashboardService::SCOPES[$scope] ?? 'Umum';
-        $pallet = fn ($row) => $row->scope === 'export' ? ($row->pallet_number ? 'Pallet '.$row->pallet_number : ($row->pallet_id ? 'Pallet cadangan' : 'Belum ditempatkan')) : ($row->pallet_number ?? '—');
+        $pallet = fn ($row) => match (true) {
+            $row->scope !== 'export' => $row->pallet_number ?? '—',
+            (bool) $row->pallet_number => 'Pallet '.$row->pallet_number,
+            $row->pallet_id !== null => ExportStockPallet::formatNumber((int) $row->pallet_id),
+            default => 'Belum ditempatkan',
+        };
         $stock = collect($d['stockTotals'])->map(function ($row, $scope) use ($d, $label) {
             $domain = $d['domains'][$scope];
             $orders = $d['orders']->where('scope', $scope);

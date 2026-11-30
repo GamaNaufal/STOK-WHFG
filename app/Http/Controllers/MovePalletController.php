@@ -19,15 +19,6 @@ class MovePalletController extends Controller
     ) {
     }
 
-    private function activeBoxes(Pallet $pallet)
-    {
-        return $pallet->boxes()
-            ->where('boxes.is_withdrawn', false)
-            ->where(function ($query) {
-                \App\Models\Box::applyUsableExpiryFilter($query, 'boxes');
-            });
-    }
-
     private function validatePalletCanMove(Pallet $pallet, bool $lockRows = false): array
     {
         $stockLocation = $pallet->stockLocation;
@@ -41,7 +32,7 @@ class MovePalletController extends Controller
             throw new \RuntimeException('Lokasi pallet tidak lagi berstatus terisi. Muat ulang data pallet.');
         }
 
-        $activeBoxQuery = $this->activeBoxes($pallet);
+        $activeBoxQuery = $pallet->activeBoxes();
         $activeBoxes = ($lockRows ? $activeBoxQuery->lockForUpdate() : $activeBoxQuery)->get();
         if ($activeBoxes->isEmpty()) {
             throw new \RuntimeException('Pallet tidak memiliki box aktif dan tidak dapat dipindahkan.');
@@ -59,19 +50,12 @@ class MovePalletController extends Controller
 
     public function index()
     {
-        $activeBoxFilter = function ($query) {
-            $query->where('boxes.is_withdrawn', false)
-                ->where(function ($query) {
-                    \App\Models\Box::applyUsableExpiryFilter($query, 'boxes');
-                });
-        };
-
         $lockedStatuses = PalletDeliveryLockService::BLOCKING_SESSION_STATUSES;
         $pallets = Pallet::query()
             ->whereHas('stockLocation.masterLocation', function ($query) {
                 $query->where('is_occupied', true);
             })
-            ->whereHas('boxes', $activeBoxFilter)
+            ->whereHas('activeBoxes')
             ->whereDoesntHave('boxes', function ($query) use ($lockedStatuses) {
                 $query->whereHas('deliveryPickItems', function ($query) use ($lockedStatuses) {
                     $query->whereHas('session', function ($query) use ($lockedStatuses) {
@@ -79,10 +63,10 @@ class MovePalletController extends Controller
                     });
                 });
             })
-            ->with(['stockLocation', 'boxes' => $activeBoxFilter])
-            ->withCount(['boxes' => $activeBoxFilter])
+            ->with('stockLocation')
+            ->withCount('activeBoxes as boxes_count')
+            ->withSum('activeBoxes as boxes_sum_pcs_quantity', 'pcs_quantity')
             ->orderBy('pallet_number')
-            ->limit(100)
             ->get();
         $availableLocations = MasterLocation::query()
             ->where('is_occupied', false)

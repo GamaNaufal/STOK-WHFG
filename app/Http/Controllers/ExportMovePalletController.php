@@ -14,7 +14,7 @@ class ExportMovePalletController extends Controller
     {
         $pallets = ExportStockPallet::whereNull('retired_at')->whereHas('boxes')
             ->with('plannedPallet')->withCount('boxes')->withSum('boxes', 'pcs_quantity')
-            ->orderBy('id')->limit(100)->get();
+            ->orderBy('id')->get();
         $availableLocations = $service->locations()->orderBy('code')->limit(200)->get(['id', 'code']);
         $moveHistory = AuditLog::where('type', 'export_pallet_location_moved')->with('user')->latest()->limit(20)->get();
 

@@ -72,7 +72,6 @@
                                 @php
                                     $palletNumber = $exportMove ? $availablePallet->number : $availablePallet->pallet_number;
                                     $palletLocation = $exportMove ? $availablePallet->location_code : $availablePallet->stockLocation?->warehouse_location;
-                                    $palletPcs = $exportMove ? $availablePallet->boxes_sum_pcs_quantity : $availablePallet->boxes->sum('pcs_quantity');
                                 @endphp
                                 <button type="button"
                                     class="list-group-item list-group-item-action text-start available-pallet"
@@ -85,7 +84,7 @@
                                     <span class="move-pallet-option-meta">
                                         <span><i class="bi bi-geo-alt" aria-hidden="true"></i> {{ $palletLocation ?? '-' }}</span>
                                         <span>{{ $availablePallet->boxes_count }} Box</span>
-                                        <span>{{ number_format($palletPcs) }} PCS</span>
+                                        <span>{{ number_format($availablePallet->boxes_sum_pcs_quantity) }} PCS</span>
                                     </span>
                                 </button>
                             @empty

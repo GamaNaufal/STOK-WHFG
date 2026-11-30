@@ -189,8 +189,10 @@ class DeliveryAnnouncementTest extends TestCase
         $supervisor = User::factory()->create(['role' => 'supervisi']);
         $this->actingAs($supervisor)->get(route('delivery-announcements.create'))->assertOk()->assertSee('Jumlah delivery');
         $this->get(route('delivery-announcements.edit', $rule))->assertOk()->assertSee('Tempelkan stiker hijau');
-        $this->get($activeList)->assertOk()->assertSee($rule->message)->assertSee('Kuota teralokasi');
-        $this->get($inactiveList)->assertOk()->assertSee('Belum ada pengumuman nonaktif')->assertDontSee($rule->message);
+        $this->get($activeList)->assertOk()->assertSee($rule->message)->assertSee('Kuota teralokasi')
+            ->assertSee('data-view-switch="start"', false)->assertSee('js/segmented-navigation.js', false);
+        $this->get($inactiveList)->assertOk()->assertSee('Belum ada pengumuman nonaktif')->assertDontSee($rule->message)
+            ->assertSee('data-view-switch="end"', false);
         $this->patch(route('delivery-announcements.status', $rule), ['enabled' => 0])->assertRedirect();
         $this->assertFalse($rule->fresh()->enabled);
         $warehouse = User::factory()->create(['role' => 'warehouse_operator']);

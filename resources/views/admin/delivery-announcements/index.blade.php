@@ -1,13 +1,17 @@
 @extends('admin.delivery-announcements.layout')
 @section('title', 'Pengumuman Delivery')
+@section('announcement-styles')
+@include('shared.partials.segmented-navigation-assets')
+@endsection
 @section('announcement-content')
 <header class="plan-header">
     <div><span class="plan-eyebrow">Lokal dan Ekspor</span><h1>Pengumuman Delivery</h1><p>Instruksi untuk customer dan nomor part tertentu. Satu kuota berlaku di kedua lingkup.</p></div>
     <a href="{{ route('delivery-announcements.create') }}" class="btn btn-primary"><i class="bi bi-plus-lg" aria-hidden="true"></i> Buat pengumuman</a>
 </header>
-<nav class="announcement-status-switch" aria-label="Status pengumuman">
-    <a href="{{ route('delivery-announcements.index') }}" @if(!$showInactive) aria-current="page" @endif>Aktif</a>
-    <a href="{{ route('delivery-announcements.index', ['status' => 'inactive']) }}" @if($showInactive) aria-current="page" @endif>Nonaktif</a>
+<nav class="segmented-navigation announcement-status-switch" data-view-switch="{{ $showInactive ? 'end' : 'start' }}" data-view-param="status" aria-label="Status pengumuman">
+    <span class="segmented-navigation-thumb" aria-hidden="true"></span>
+    <a href="{{ route('delivery-announcements.index') }}" data-view-link="start" @if(!$showInactive) aria-current="page" @endif>Aktif</a>
+    <a href="{{ route('delivery-announcements.index', ['status' => 'inactive']) }}" data-view-link="end" @if($showInactive) aria-current="page" @endif>Nonaktif</a>
 </nav>
 <section class="announcement-grid" aria-label="{{ $showInactive ? 'Pengumuman nonaktif' : 'Pengumuman aktif' }}">
     @forelse($announcements as $announcement)

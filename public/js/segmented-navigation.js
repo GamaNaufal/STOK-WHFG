@@ -1,7 +1,7 @@
 // Native links keep server authorization, forms, history and per-page scripts intact.
 // Loaded in the head so pagereveal can run before the first rendered frame.
 (() => {
-    const nav = () => document.querySelector('[data-stock-view]');
+    const nav = () => document.querySelector('[data-view-switch]');
     const reduce = window.matchMedia('(prefers-reduced-motion: reduce)');
     let keyboard = false;
     const reset = () => {
@@ -13,24 +13,26 @@
         keyboard = false;
     };
     const isViewChange = (from, to) => {
-        const link = nav()?.querySelector('[data-stock-view-link="stock"]');
-        if (!link || !from || !to) return false;
-        try {
-            const a = new URL(from), b = new URL(to), stock = new URL(link.href);
-            const view = url => url.searchParams.get('customer_view') === 'reservations' ? 'reservations' : 'stock';
-            return a.origin === stock.origin && b.origin === stock.origin
-                && a.pathname === stock.pathname && b.pathname === stock.pathname && view(a) !== view(b);
-        } catch (_) { return false; }
+        const control = nav();
+        if (!control || !from || !to) return false;
+        const base = new URL(control.querySelector('[data-view-link="start"]').href);
+        const alternate = new URL(control.querySelector('[data-view-link="end"]').href);
+        const key = control.dataset.viewParam;
+        const alternateValue = alternate.searchParams.get(key);
+        const previous = new URL(from), next = new URL(to);
+        const matchesPage = url => url.origin === base.origin && url.pathname === base.pathname;
+        const isAlternate = url => url.searchParams.get(key) === alternateValue;
+        return matchesPage(previous) && matchesPage(next) && isAlternate(previous) !== isAlternate(next);
     };
     document.addEventListener('click', event => {
-        const link = event.target.closest?.('[data-stock-view-link]');
+        const link = event.target.closest?.('[data-view-link]');
         if (!link || event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey
             || event.shiftKey || event.altKey || link.hasAttribute('download') || link.target && link.target !== '_self') return;
-        const control = link.closest('[data-stock-view]');
+        const control = link.closest('[data-view-switch]');
         if (!control) return;
-        const target = link.dataset.stockViewLink;
-        if (target === control.dataset.stockView && !control.dataset.pendingView) {
-            event.preventDefault();
+        const target = link.dataset.viewLink;
+        if (target === control.dataset.viewSwitch && !control.dataset.pendingView) {
+            if (control.hasAttribute('data-stay-on-current-view')) event.preventDefault();
             return;
         }
         keyboard = event.detail === 0;

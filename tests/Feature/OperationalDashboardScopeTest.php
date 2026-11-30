@@ -29,6 +29,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Str;
 use Maatwebsite\Excel\Facades\Excel;
+use PhpOffice\PhpSpreadsheet\IOFactory;
 use Tests\TestCase;
 
 class OperationalDashboardScopeTest extends TestCase
@@ -328,6 +329,38 @@ class OperationalDashboardScopeTest extends TestCase
         $this->assertSame(205, (int) $d['stockTotals']['export']->unplaced);
         $export = new OperationalDashboardExport($this->data(['scope' => 'export'], true));
         $this->assertCount(205, $export->sheets()[2]->array());
+    }
+
+    public function test_dashboard_excel_uses_the_existing_physical_code_for_export_spare_pallets(): void
+    {
+        $this->domestic();
+        $this->plan([1]);
+        $planned = $this->receive();
+        $spare = $this->receive(false);
+        $location = ExportMasterLocation::create(['code' => 'DASH-SPARE']);
+        $spare = app(ExportStockReceivingService::class)->place($spare->id, [
+            'revision' => $spare->revision,
+            'request_token' => (string) Str::uuid(),
+            'location_id' => $location->id,
+        ], $this->operator);
+        $unplaced = $this->receive(false);
+        $spareNumber = $spare->currentPallet->number;
+
+        $response = $this->get(route('reports.operational.export', ['scope' => 'all', 'period' => 'today']))
+            ->assertOk()->assertDownload('dashboard_all_20261030_100000.xlsx');
+        $path = $response->baseResponse->getFile()->getPathname();
+        try {
+            $workbook = IOFactory::load($path);
+            $stockPallets = array_column($workbook->getSheetByName('Stok')->toArray(), 5, 1);
+            $palletsByLocation = array_column($workbook->getSheetByName('Pallet')->toArray(), 1, 2);
+            $this->assertSame($spareNumber, $stockPallets[$spare->box_number]);
+            $this->assertSame($spareNumber, $palletsByLocation[$location->code]);
+            $this->assertSame('Pallet 1', $stockPallets[$planned->box_number]);
+            $this->assertSame('PLT-DOM', $palletsByLocation['DOM-A']);
+            $this->assertSame('Belum ditempatkan', $stockPallets[$unplaced->box_number]);
+        } finally {
+            unlink($path);
+        }
     }
 
     public function test_domestic_shared_positions_and_legacy_stock_do_not_double_count_box_totals(): void
