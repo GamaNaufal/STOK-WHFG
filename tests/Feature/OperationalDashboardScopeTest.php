@@ -6,8 +6,10 @@ use App\Exports\OperationalDashboardExport;
 use App\Models\AuditLog;
 use App\Models\Box;
 use App\Models\DeliveryOrder;
+use App\Models\DeliveryPickSession;
 use App\Models\ExportDeliveryPlan;
 use App\Models\ExportMasterLocation;
+use App\Models\ExportPickingIssue;
 use App\Models\PartSetting;
 use App\Models\ExportStockAllocationNotice;
 use App\Models\ExportStockBox;
@@ -18,6 +20,7 @@ use App\Models\StockInput;
 use App\Models\StockLocation;
 use App\Models\StockWithdrawal;
 use App\Models\User;
+use App\Services\ExportCustomerService;
 use App\Services\ExportDeliveryPlanService;
 use App\Services\ExportFulfillmentCompletionService;
 use App\Services\ExportPalletPlanningService;
@@ -137,6 +140,86 @@ class OperationalDashboardScopeTest extends TestCase
             ->assertSee('Lokal dalam PCS. Ekspor dalam box.')->assertSee('data-unit="PCS"', false)->assertSee('data-unit="box"', false);
     }
 
+    public function test_domestic_filters_use_only_matching_lines_and_linked_customer_records(): void
+    {
+        $order = $this->domestic();
+        $order->items()->create(['part_number' => 'SAME-PART', 'quantity' => 200, 'fulfilled_quantity' => 0]);
+        $session = DeliveryPickSession::create(['delivery_order_id' => $order->id, 'created_by' => $this->monitor->id,
+            'status' => 'scanning', 'started_at' => now()]);
+        $box = Box::sole();
+        $box->update(['assigned_delivery_order_id' => $order->id]);
+        $session->issues()->create(['box_id' => $box->id, 'scanned_code' => $box->box_number, 'issue_type' => 'scan_mismatch', 'status' => 'pending']);
+        StockWithdrawal::sole()->update(['pick_session_id' => $session->id]);
+
+        $other = Box::create(['box_number' => '00000002', 'part_number' => 'SAME-PART', 'pcs_quantity' => 50,
+            'qty_box' => 50, 'qr_code' => 'DOM-2', 'user_id' => $this->monitor->id, 'expired_status' => 'active']);
+        $receipt = StockInput::sole();
+        $receipt->update(['pcs_quantity' => 150, 'box_quantity' => 2, 'part_numbers' => ['DOM-PART', 'SAME-PART']]);
+        $receipt->boxes()->attach([$box->id, $other->id]);
+        StockInput::create(['pallet_id' => $receipt->pallet_id, 'user_id' => $this->monitor->id, 'warehouse_location' => 'DOM-A',
+            'pcs_quantity' => 25, 'box_quantity' => 1, 'stored_at' => now(), 'part_numbers' => ['DOM-PART']]);
+
+        $part = $this->data(['scope' => 'domestic', 'part_number' => 'DOM-P']);
+        $this->assertSame(125, (int) $part['domains']['domestic']['inbound']->pcs);
+        $this->assertSame(100, (int) $part['orders']->sole()->required);
+        $this->assertSame(40, (int) $part['orders']->sole()->fulfilled);
+
+        $filters = ['scope' => 'domestic', 'period' => 'today', 'part_number' => 'DOM-P', 'customer_name' => 'dom customer'];
+        $both = $this->data($filters);
+        $this->assertSame(1, (int) $both['stockTotals']['domestic']->boxes);
+        $this->assertSame(0, (int) $both['domains']['domestic']['inbound']->pcs);
+        $this->assertSame(30, (int) $both['domains']['domestic']['outbound']->pcs);
+        $this->assertSame($order->id, $both['orders']->sole()->record_id);
+        $this->assertCount(1, $both['issues']);
+        $this->assertCount(1, $both['processing']);
+        $this->assertCount(0, $this->data(['scope' => 'domestic', 'part_number' => 'dom-p'])['orders']);
+
+        $html = $this->getJson(route('dashboard.details', $filters))->assertOk()->json('html');
+        $this->assertStringContainsString('name="part_number" value="DOM-P"', $html);
+        $this->assertStringContainsString('name="customer_name" value="dom customer"', $html);
+    }
+
+    public function test_export_filters_follow_stock_ownership_and_partial_pallet_requirements(): void
+    {
+        $customer = app(ExportCustomerService::class)->save(['code' => 'DASH-A', 'name' => 'PT Dash Alpha', 'is_active' => true], $this->monitor);
+        $otherPart = PartSetting::create(['part_number' => 'OTHER-PART', 'qty_box' => 25]);
+        $delivery = app(ExportDeliveryPlanService::class)->save(['plan_code' => 'DASH-FILTER', 'customer_name' => $customer->name,
+            'customer_id' => $customer->id, 'delivery_deadline' => '2026-10-30', 'source_type' => 'manual',
+            'items' => [['part_number' => $this->part->part_number, 'pcs_quantity' => 10], ['part_number' => $otherPart->part_number, 'pcs_quantity' => 50]]], $this->operator);
+        $plan = app(ExportPalletPlanningService::class)->save($delivery->id, ['revision' => 0, 'delivery_revision' => 1, 'action' => 'finalize',
+            'pallets' => [
+                ['master_location_id' => ExportMasterLocation::create(['code' => 'DASH-A1'])->id, 'items' => [['part_setting_id' => $this->part->id, 'box_quantity' => 1]]],
+                ['master_location_id' => ExportMasterLocation::create(['code' => 'DASH-B1'])->id, 'items' => [['part_setting_id' => $otherPart->id, 'box_quantity' => 2]]],
+            ]], $this->operator);
+        $receiving = app(ExportStockReceivingService::class);
+        $box = $receiving->receive(['box_number' => '80000015', 'part_number' => $this->part->part_number,
+            'customer_id' => $customer->id, 'receive_token' => (string) Str::uuid()], $this->operator);
+        $receiving->place($box->id, ['revision' => $box->revision, 'request_token' => (string) Str::uuid()], $this->operator);
+        $this->receive(false);
+        ExportPickingIssue::create(['export_planned_pallet_id' => $plan->pallets()->first()->id,
+            'export_stock_box_id' => $box->id, 'part_setting_id' => $this->part->id, 'box_number' => $box->box_number,
+            'issue_type' => 'unexpected_box', 'reported_by' => $this->operator->id, 'context' => [], 'registration_token' => (string) Str::uuid()]);
+
+        $filters = ['scope' => 'export', 'period' => 'today', 'part_number' => 'SAME-', 'customer_name' => 'dash alpha'];
+        $filtered = $this->data($filters);
+        $this->assertSame(1, (int) $filtered['stockTotals']['export']->boxes);
+        $this->assertSame($box->box_number, $filtered['stockRows']->sole()->box_number);
+        $this->assertSame(1, (int) $filtered['domains']['export']['inbound']->boxes);
+        $this->assertSame(1, (int) $filtered['orders']->sole()->required);
+        $this->assertSame(1, (int) $filtered['orders']->sole()->fulfilled);
+        $this->assertSame(1, (int) $filtered['orders']->sole()->pallet_count);
+        $this->assertSame(1, (int) $filtered['orderSummary']->full);
+        $this->assertCount(1, $filtered['processing']);
+        $this->assertCount(1, $filtered['issues']);
+
+        $metadata = (new OperationalDashboardExport($filtered))->sheets()[1]->array()[0];
+        $this->assertSame(['SAME-', 'dash alpha'], array_slice($metadata, -2));
+        $this->get(route('dashboard', $filters))->assertOk()->assertSee('Bersihkan Filter');
+        Excel::fake();
+        $this->get(route('reports.operational.export', $filters))->assertOk();
+        Excel::assertDownloaded('dashboard_export_20261030_100000.xlsx', fn (OperationalDashboardExport $export) => $export->data['stockRows']->count() === 1);
+    }
+
     public function test_scope_filters_every_source_and_ajax_has_no_layout_or_external_charts(): void
     {
         $this->domestic();
@@ -253,7 +336,7 @@ class OperationalDashboardScopeTest extends TestCase
         $this->receive();
         $before = ExportStockBox::first()->getAttributes();
         $logs = AuditLog::count();
-        foreach ([['scope' => 'wrong'], ['scope' => ['export']], ['start_date' => 'bad'], ['start_date' => '2026-11-02', 'end_date' => '2026-11-01'], ['group_by' => 'bad'], ['audit_user' => 'abc']] as $filters) {
+        foreach ([['scope' => 'wrong'], ['scope' => ['export']], ['start_date' => 'bad'], ['start_date' => '2026-11-02', 'end_date' => '2026-11-01'], ['group_by' => 'bad'], ['audit_user' => 'abc'], ['part_number' => ['DOM-PART']], ['customer_name' => str_repeat('a', 256)]] as $filters) {
             $this->getJson(route('dashboard', $filters))->assertUnprocessable();
         }
         $this->assertSame($before, ExportStockBox::first()->getAttributes());

@@ -95,6 +95,11 @@ class ExportDeliveryPlanService
                     throw ValidationException::withMessages(['customer_id' => $nameMatch['message'] ?? 'Periksa kembali nama customer dan pilihan Master Customer.']);
                 }
                 $data['customer_id'] = $customerId;
+            } elseif ($customerReady && (! $id || $customerName !== $plan->customer_name)) {
+                $nameMatch = app(ExportCustomerService::class)->resolve($customerName);
+                if ($nameMatch['status'] === 'archived') {
+                    throw ValidationException::withMessages(['customer_id' => $nameMatch['message']]);
+                }
             }
             if (! array_key_exists('customer_id', $data) && $previousCustomerId) {
                 $customerId = $previousCustomerId;

@@ -3,7 +3,7 @@
     $date=fn($value,$time=false)=>$value?\Carbon\Carbon::parse($value)->format($time?'d/m/Y H:i':'d/m/Y'):'—';
     $palletName=fn($row)=>$row->scope==='export'?($row->pallet_number?'Pallet '.$row->pallet_number:($row->pallet_id?'Pallet cadangan':'Belum ditempatkan')):($row->pallet_number??'—');
     $issueReason=fn($row)=>$row->scope==='domestic'?(new \App\Models\DeliveryIssue(['issue_type'=>$row->issue_type]))->reason:(new \App\Models\ExportPickingIssue(['issue_type'=>$row->issue_type]))->reason;
-    $mainKeys=['scope','period','start_date','end_date','group_by','fulfillment_filter'];
+    $mainKeys=['scope','period','start_date','end_date','group_by','fulfillment_filter','part_number','customer_name'];
     $auditKeys=['audit_type','audit_action','audit_user'];
     $activeAuditCount=collect($auditKeys)->filter(fn($key)=>filled($filters[$key]))->count();
     $auditUserName=$auditOptions['users']->firstWhere('user_id',(int)$filters['audit_user'])?->user_name??'User #'.$filters['audit_user'];

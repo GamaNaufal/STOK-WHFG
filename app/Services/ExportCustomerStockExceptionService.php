@@ -7,6 +7,8 @@ use Illuminate\Validation\ValidationException;
 
 class ExportCustomerStockExceptionService
 {
+    public const GENERAL_SOURCE = 'general';
+
     private function fail(string $message): never { throw ValidationException::withMessages(['exception' => $message]); }
 
     public function context(int $deliveryId, int $itemId): array
@@ -19,15 +21,16 @@ class ExportCustomerStockExceptionService
         return [$delivery, $plan, $item];
     }
 
-    public function sourceQuery(ExportPlannedPalletItem $item, int $sourceId)
+    private function sourceQuery(ExportPlannedPalletItem $item, ?int $sourceId)
     {
-        return app(ExportStockQueryService::class)->freeBoxes(ExportStockBox::query())
+        $query = app(ExportStockQueryService::class)->freeBoxes(ExportStockBox::query())
             ->where('part_setting_id', $item->part_setting_id)->where('pcs_quantity', $item->pcs_per_box)
-            ->whereHas('customerReservation', fn ($q) => $q->where('export_customer_id', $sourceId))
             ->whereNotIn('export_stock_boxes.id', \App\Models\ExportNotFullRequest::where('status', 'prepared')->whereNotNull('preparation->source_box_id')->select('preparation->source_box_id'))
             ->whereDoesntHave('currentPallet.boxes.fulfillment', fn ($q) => $q->whereNotNull('picking_started_at')->whereNull('placed_at'))
             ->with('currentPallet', 'customerReservation.customer')
             ->orderBy('first_received_at')->orderBy('id');
+
+        return app(ExportCustomerStockPolicy::class)->candidates($query, $sourceId);
     }
 
     public function preview(int $deliveryId, int $itemId, ?int $sourceId = null): array
@@ -37,8 +40,10 @@ class ExportCustomerStockExceptionService
         $normal = app(ExportStockAllocationService::class)->revisionCandidates($item->pallet, $item->part_setting_id, $item->pcs_per_box, $remaining);
         $shortage = max(0, $remaining - $normal->count());
         $sources = app(ExportCustomerService::class)->options()->where('id', '!=', app(ExportCustomerStockPolicy::class)->customerId($delivery));
-        $sourceId ??= $sources->first()?->id;
-        $boxes = $sourceId ? $this->sourceQuery($item, $sourceId)->limit(100)->get() : collect();
+        if ($sourceId !== null && ! $sources->contains('id', $sourceId)) {
+            $this->fail('Pilih Stok Umum atau customer sumber aktif yang berbeda dari customer delivery.');
+        }
+        $boxes = $shortage > 0 ? $this->sourceQuery($item, $sourceId)->limit(100)->get() : collect();
         $active = ExportCustomerStockException::where('export_delivery_plan_id', $deliveryId)->where('export_planned_pallet_item_id', $itemId)->where('status', 'active')->get();
         return compact('delivery', 'plan', 'item', 'remaining', 'normal', 'shortage', 'sources', 'sourceId', 'boxes', 'active');
     }
@@ -50,10 +55,14 @@ class ExportCustomerStockExceptionService
         return app(ExportCustomerReservationService::class)->request($data['request_token'], 'exception_create', ['delivery_id' => $deliveryId] + $data, $actor, function () use ($deliveryId, $data, $actor) {
             [$delivery, $plan, $item] = $this->context($deliveryId, (int) $data['item_id']);
             if ($delivery->revision !== (int) $data['delivery_revision'] || $plan->revision !== (int) $data['plan_revision'] || $item->pallet->fulfillment_revision !== (int) $data['pallet_revision']) $this->fail('Rencana berubah, tinjau ulang pengecualian.');
-            $sourceId = (int) $data['source_customer_id'];
-            app(ExportCustomerService::class)->active($sourceId);
-            if ($sourceId === app(ExportCustomerStockPolicy::class)->customerId($delivery)) $this->fail('Customer sumber harus berbeda dari customer delivery.');
-            if (trim($data['reason'] ?? '') === '') $this->fail('Alasan penggunaan stok customer lain wajib diisi.');
+            $source = $data['source_customer_id'] ?? '';
+            if ($source !== self::GENERAL_SOURCE && ! preg_match('/^[1-9][0-9]*$/D', (string) $source)) $this->fail('Pilih sumber stok yang valid.');
+            $sourceId = $source === self::GENERAL_SOURCE ? null : (int) $source;
+            if ($sourceId !== null) {
+                app(ExportCustomerService::class)->active($sourceId);
+                if ($sourceId === app(ExportCustomerStockPolicy::class)->customerId($delivery)) $this->fail('Customer sumber harus berbeda dari customer delivery.');
+            }
+            if (trim($data['reason'] ?? '') === '') $this->fail('Alasan penggunaan stok lain wajib diisi.');
             $previousNotice = \App\Models\ExportStockAllocationNotice::where('export_pallet_plan_id', $plan->id)->where('plan_revision', $plan->revision)->lockForUpdate()->first();
             $plan->increment('revision');
             if ($previousNotice && ! $previousNotice->acknowledged_at) {
@@ -67,7 +76,7 @@ class ExportCustomerStockExceptionService
             app(ExportStockAllocationService::class)->allocate($actor, [(int) $item->part_setting_id], $notice);
             $shortage = max(0, $item->box_quantity - $item->fulfillmentBoxes()->count());
             $ids = array_map('intval', array_keys($data['boxes']));
-            if (! $ids || count($ids) > $shortage) $this->fail('Jumlah box pengecualian melebihi kekurangan terkini. Tinjau ulang stok sendiri dan umum.');
+            if (! $ids || count($ids) > $shortage) $this->fail('Jumlah box pengecualian melebihi kekurangan terkini. Tinjau ulang ketersediaan stok.');
             $boxes = $this->sourceQuery($item, $sourceId)->limit(count($ids))->lockForUpdate()->get();
             if ($boxes->count() !== count($ids) || $boxes->pluck('id')->diff($ids)->isNotEmpty()) $this->fail('Stok sumber berubah atau melewati FIFO. Pilih box tertua yang tersedia.');
             foreach ($boxes as $box) {

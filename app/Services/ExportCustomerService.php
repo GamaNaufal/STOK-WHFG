@@ -2,11 +2,13 @@
 
 namespace App\Services;
 
-use App\Models\{ExportCustomer, ExportCustomerAlias, User};
+use App\Models\{ExportCustomer, ExportCustomerAlias, ExportCustomerStockException, ExportDeliveryPlan, ExportReceivingBatch, ExportStockBox, User};
 use Illuminate\Validation\ValidationException;
 
 class ExportCustomerService
 {
+    private const ARCHIVED_MESSAGE = 'Customer sudah diarsipkan. Aktifkan kembali di Master Customer sebelum digunakan.';
+
     public static function normalize(string $text): string
     {
         return mb_strtolower(preg_replace('/\s+/u', ' ', trim($text)));
@@ -20,8 +22,11 @@ class ExportCustomerService
 
     public function active(int $id): ExportCustomer
     {
-        $customer = ExportCustomer::whereKey($id)->where('is_active', true)->first();
-        if (! $customer) throw ValidationException::withMessages(['customer_id' => 'Customer tidak ditemukan atau sudah nonaktif. Pilih customer aktif.']);
+        $customer = ExportCustomer::withTrashed()->find($id);
+        if ($customer?->trashed()) {
+            throw ValidationException::withMessages(['customer_id' => self::ARCHIVED_MESSAGE]);
+        }
+        if (! $customer?->is_active) throw ValidationException::withMessages(['customer_id' => 'Customer tidak ditemukan atau sudah nonaktif. Pilih customer aktif.']);
         return $customer;
     }
 
@@ -30,6 +35,9 @@ class ExportCustomerService
         if (! app(ExportCustomerStockPolicy::class)->ready()) return ['status' => 'unavailable', 'customer_id' => null];
         $byName = ExportCustomerAlias::with('customer')->where('normalized', self::normalize($name))->first();
         $byCode = $code !== '' ? ExportCustomerAlias::with('customer')->where('normalized', self::normalize($code))->where('kind', 'code')->first() : null;
+        if ($byName?->customer?->trashed() || $byCode?->customer?->trashed()) {
+            return ['status' => 'archived', 'customer_id' => null, 'message' => self::ARCHIVED_MESSAGE];
+        }
         if (($code !== '' && ! $byCode && $byName) || ($byCode && $byName && $byCode->export_customer_id !== $byName->export_customer_id)) {
             return ['status' => 'conflict', 'customer_id' => null, 'message' => 'Kode dan nama customer perlu diperiksa.'];
         }
@@ -55,7 +63,13 @@ class ExportCustomerService
             foreach ($entries as $entry) {
                 $key = self::normalize($entry['label']);
                 if ($key === '' || mb_strlen($key) > 255) throw ValidationException::withMessages(['aliases' => 'Nama/kode/alias customer harus 1 sampai 255 karakter.']);
-                if (ExportCustomerAlias::where('normalized', $key)->when($id, fn ($q) => $q->where('export_customer_id', '!=', $id))->exists()) throw ValidationException::withMessages(['aliases' => 'Kode/nama/alias '.$entry['label'].' sudah dipakai customer lain.']);
+                $occupied = ExportCustomerAlias::where('normalized', $key)->when($id, fn ($q) => $q->where('export_customer_id', '!=', $id))->first();
+                if ($occupied) {
+                    $message = $occupied->customer->trashed()
+                        ? self::ARCHIVED_MESSAGE
+                        : 'Kode/nama/alias '.$entry['label'].' sudah dipakai customer lain.';
+                    throw ValidationException::withMessages(['aliases' => $message]);
+                }
                 $normalized[$key] ??= $entry + ['normalized' => $key];
             }
             $customer->fill(['code' => trim($data['code']), 'name' => trim($data['name']), 'is_active' => (bool) ($data['is_active'] ?? false), 'revision' => $id ? $customer->revision + 1 : 1])->save();
@@ -64,5 +78,48 @@ class ExportCustomerService
             AuditService::record('export_customer', $id ? 'updated' : 'created', 'ExportCustomer', $customer->id, $actor->id, $before, $customer->fresh('aliases')->toArray(), 'Master customer Ekspor disimpan tanpa mengubah snapshot delivery lama.');
             return $customer;
         });
+    }
+
+    public function setArchived(int $id, int $revision, bool $archived, User $actor): void
+    {
+        abort_unless($actor->canAccess('export_customers_manage'), 403);
+        app(ExportCustomerReservationService::class)->assertWrites();
+
+        app(ExportInventoryService::class)->transaction(function () use ($id, $revision, $archived, $actor) {
+            $customer = ExportCustomer::withTrashed()->lockForUpdate()->findOrFail($id);
+            if ($customer->revision !== $revision || $customer->trashed() === $archived) {
+                throw ValidationException::withMessages(['revision' => 'Master customer berubah. Muat ulang daftar sebelum melanjutkan.']);
+            }
+            if ($archived) {
+                $this->assertCanArchive($customer);
+            }
+
+            $before = $customer->load('aliases')->toArray();
+            $customer->update(['deleted_at' => $archived ? now() : null, 'is_active' => ! $archived,
+                'revision' => $customer->revision + 1]);
+            AuditService::record('export_customer', $archived ? 'archived' : 'restored', 'ExportCustomer', $id,
+                $actor->id, $before, $customer->toArray(), $archived ? 'Master customer Ekspor diarsipkan.' : 'Master customer Ekspor diaktifkan kembali.');
+        });
+    }
+
+    private function assertCanArchive(ExportCustomer $customer): void
+    {
+        $belongsToCustomer = fn ($query) => $query->where('export_customer_id', $customer->id);
+        $blockers = [];
+        if (ExportStockBox::identityHeld()->whereHas('customerReservation', $belongsToCustomer)->exists()) {
+            $blockers[] = 'masih memiliki stok box Ekspor';
+        }
+        if (ExportReceivingBatch::where('status', 'draft')->whereHas('items.customerSelection', $belongsToCustomer)->exists()) {
+            $blockers[] = 'masih dipakai dalam draft penerimaan Ekspor';
+        }
+        if (ExportDeliveryPlan::whereNotIn('status', ['completed', 'cancelled'])->whereHas('customerLink', $belongsToCustomer)->exists()) {
+            $blockers[] = 'masih dipakai oleh rencana delivery yang belum selesai';
+        }
+        if (ExportCustomerStockException::where('export_customer_id', $customer->id)->where('status', 'active')->exists()) {
+            $blockers[] = 'masih memiliki pengecualian stok aktif';
+        }
+        if ($blockers) {
+            throw ValidationException::withMessages(['customer' => 'Customer '.$customer->name.' belum dapat diarsipkan karena '.implode(', ', $blockers).'.']);
+        }
     }
 }

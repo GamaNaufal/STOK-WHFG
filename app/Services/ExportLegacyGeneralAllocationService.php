@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\ExportCustomerStockException;
 use App\Models\ExportFulfillmentBox;
 use App\Models\ExportPickingIssue;
 use App\Models\User;
@@ -16,7 +17,14 @@ class ExportLegacyGeneralAllocationService
             ->whereHas('stockBox', fn ($box) => $box->whereIn('state', ['received', 'stored'])
                 ->whereDoesntHave('customerReservation'))
             ->whereHas('plannedItem.pallet.palletPlan', fn ($plan) => $plan->whereNull('completed_at')
-                ->where('status', '!=', 'cancelled')->whereHas('deliveryPlan.customerLink'));
+                ->where('status', '!=', 'cancelled')->whereHas('deliveryPlan.customerLink')
+                ->whereNotExists(ExportCustomerStockException::query()->selectRaw('1')
+                    ->whereNull('export_customer_id')->where('status', 'active')
+                    ->whereColumn('fulfillment_id', 'export_fulfillment_boxes.id')
+                    ->whereColumn('export_stock_box_id', 'export_fulfillment_boxes.export_stock_box_id')
+                    ->whereColumn('export_planned_pallet_item_id', 'export_fulfillment_boxes.export_planned_pallet_item_id')
+                    ->whereColumn('identity_cycle', 'export_fulfillment_boxes.identity_cycle')
+                    ->whereColumn('export_delivery_plan_id', 'export_pallet_plans.export_delivery_plan_id')));
     }
 
     public function resolve(int $commitmentId, array $data, User $actor): array

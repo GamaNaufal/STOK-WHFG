@@ -1,6 +1,59 @@
 # Memo Sistem STOK WHFG untuk Agent
 
-Terakhir diverifikasi dari source code: 30 November 2026 (pembaruan inkremental).
+Terakhir diverifikasi dari source code: 3 Desember 2026 (pembaruan inkremental).
+
+**Ambil Dari Stok Lain untuk Stok Umum pada 3 Desember 2026**
+
+- Delivery Schedule Ekspor menawarkan Stok Umum dan stok customer lain sebagai
+  sumber pengecualian manual untuk kekurangan item pada pallet final.
+  Alokasi otomatis tetap mengikuti kelompok pemilik dan didahulukan pada
+  pemeriksaan ulang. Box pilihan mengikuti FIFO sumber, part, PCS, dan izin
+  existing. Alasan wajib dicatat.
+- Pengecualian Stok Umum menyimpan pemilik sumber `null`, tanpa menambah
+  reservasi kepemilikan. Izin terikat pada box/penggunaan, delivery, item dan
+  komitmen. Alokasi ini dikeluarkan dari tinjauan alokasi lama selama izin
+  aktif. Pembatalan dan pengiriman memakai alur dan audit pengecualian yang sama.
+- Migrasi `2026_12_03_000002` menerima `NULL` pada foreign key customer sumber
+  di tabel pengecualian dan mempertahankan baris yang sudah tersimpan. Rollback
+  skema ditolak jika histori pengecualian Stok Umum sudah tercatat.
+- 128 tes Laravel lulus dengan SQLite. Browser desktop dan viewport 390 px
+  memverifikasi pilihan dan penyimpanan Stok Umum. Uji DDL MySQL 8.4 lokal
+  mengonfirmasi nilai customer lama dan foreign key tetap berlaku.
+
+**Filter Nomor Part dan Customer di Dashboard Analitik pada 3 Desember 2026**
+
+- Dashboard Admin Utama dan Supervisi menerima kedua filter secara bersamaan
+  untuk Lokal dan Ekspor. Filter mengikuti ringkasan, grafik, rincian operasional,
+  dan Excel. Audit tetap menggunakan lingkup, periode, dan filternya sendiri.
+- Nomor part mencocokkan sebagian nomor dengan kapitalisasi yang sama dan
+  menjumlahkan hanya baris part yang cocok. Riwayat penerimaan Lokal lama yang
+  mencampur part tanpa rincian box tidak dihitung jika nomor part dipilih.
+- Customer dicocokkan berdasarkan nama. Stok Ekspor mengikuti pemilik box dan
+  penerimaan mengikuti customer yang tercatat saat masuk. Stok Lokal mengikuti
+  assignment delivery jika ada. Arus keluar dan pemenuhan mengikuti customer
+  pada delivery. Penerimaan Lokal tidak mencatat customer. Perubahan filter
+  dashboard tidak memerlukan migrasi.
+- Uji SQLite memeriksa agregasi pesanan campuran, penerimaan historis, data
+  customer dan Excel. Uji browser desktop dan viewport 390 px memeriksa
+  penerapan kedua filter, hasil kosong, dan pengosongan filter sambil
+  mempertahankan lingkup Ekspor.
+
+**Pengarsipan Master Customer Ekspor pada 3 Desember 2026**
+
+- Hapus mengarsipkan customer jika tidak memiliki stok Ekspor yang masih
+  tercatat, draft penerimaan, rencana delivery berjalan, atau pengecualian
+  stok aktif. Pemeriksaan penggunaan, perubahan status, dan audit dijalankan
+  bersama di dalam transaksi inventory Ekspor.
+- Customer Terarsip menyediakan Aktifkan Kembali bagi pengguna dengan izin
+  Kelola Master Customer. ID, kode, nama, alias, dan relasi histori tetap
+  terhubung. Nama, kode, dan alias yang terarsip ditolak untuk delivery baru
+  dengan pesan untuk mengaktifkan customer terlebih dahulu.
+- Migrasi `2026_12_03_000001` menambahkan `deleted_at` pada `export_customers`.
+  Migrasi tidak mengubah baris yang sudah ada dan menolak rollback saat ada
+  customer terarsip.
+- Uji browser dengan SQLite lokal memverifikasi konfirmasi dan pembatalan
+  arsip lewat keyboard, penolakan alias terarsip pada Rencana Delivery, dan
+  pengaktifan kembali pada viewport 390 px.
 
 Alokasi dan kepemilikan stok customer Ekspor, 30 November 2026:
 

@@ -60,9 +60,10 @@ penerapan: [Perbaikan pencocokan customer](EXPORT_CUSTOMER_MATCHING_FIX_2026-11-
    yang cocok memilih ID master. Nama di luar master disimpan sesuai isian
    setelah operator mengonfirmasi penggunaan stok Umum. Konflik dan master
    nonaktif memerlukan koreksi.
-5. Delivery Schedule > detail delivery > Stok customer lain membuka tinjauan
-   kekurangan per item pallet. Pilih customer sumber, box FIFO yang sesuai dan
-   alasan. Pemilik sumber tetap, pengecualian hanya untuk delivery/item tersebut.
+5. Delivery Schedule > detail delivery > Ambil Dari Stok Lain membuka tinjauan
+   kekurangan per item pallet. Pilih Stok Umum atau customer lain, box FIFO yang
+   sesuai dan alasan. Kepemilikan mengikuti sumber, pengecualian hanya untuk
+   delivery/item tersebut.
    Simpan mengaktifkan tahap tinjauan FIFO existing, bukan melewati Oke/Mulai
    Picking/verifikasi/penempatan. Tidak memerlukan approval Supervisi baru.
 6. Pengecualian yang belum dipicking/ditempatkan dapat dibatalkan di tinjauannya.
@@ -78,7 +79,8 @@ penerapan: [Perbaikan pencocokan customer](EXPORT_CUSTOMER_MATCHING_FIX_2026-11-
   mengambil stok miliknya dan delivery Umum mengambil stok Umum. Urutan tenggat,
   ID delivery, posisi pallet, tanggal penerimaan dan ID box tetap berlaku.
 - Reservasi Customer menampilkan penanda jika ada box Umum yang masih terikat
-  delivery customer master. Box tetap tertahan sampai petugas berizin memilih
+  delivery customer master tanpa pengecualian aktif yang sesuai. Box tetap
+  tertahan sampai petugas berizin memilih
   mempertahankan alokasi dengan menetapkan pemilik sesuai delivery, atau melepas
   alokasi ke Umum. Picking atau penempatan yang sudah dimulai memerlukan
   konfirmasi pengembalian fisik. Setiap keputusan tercatat di audit.
@@ -115,7 +117,7 @@ penerapan: [Perbaikan pencocokan customer](EXPORT_CUSTOMER_MATCHING_FIX_2026-11-
 | `export_customers` | Baca daftar master customer dan menu baru |
 | `export_customers_manage` | Tambah/ubah kode, nama, alias dan status master |
 | `export_stock_customer_manage` | Tetapkan/lepas reservasi dan petakan delivery lama |
-| `export_stock_customer_exception` | Tinjau, buat dan batalkan pengecualian customer lain |
+| `export_stock_customer_exception` | Tinjau, buat dan batalkan pengecualian Stok Umum atau customer lain |
 
 Ketiga izin tulis tidak diberikan otomatis dari hak penerimaan/picking atau
 pengelolaan stok existing. Admin Utama mengaturnya per role melalui Hak Akses.
@@ -135,6 +137,11 @@ snapshot label, penggunaan, part, PCS, customer dan alasan. Pengecualian menyimp
 ID komitmen serta revisinya agar izin lama tidak berlaku pada komitmen baru.
 Foreign key tidak menghapus histori saat komitmen/item direvisi. Draft yang
 dihapus hanya melepaskan pilihan customer baris draft itu.
+
+Migration `2026_12_03_000002_allow_general_export_stock_exceptions` membuat
+customer sumber pada tabel pengecualian boleh kosong untuk Stok Umum. Baris
+sebelumnya tetap menyimpan customer sumber yang sama. Migrasi balik ditolak
+jika ada riwayat pengecualian Stok Umum.
 
 Semua mutasi mengikuti mutex `ExportInventoryService` sebelum lock lain. Request
 reservasi/pengecualian memakai token UUID, hash payload/aktor dan transaksi yang

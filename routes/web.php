@@ -96,7 +96,8 @@ Route::middleware(['auth', 'active', 'features'])->group(function () {
         Route::get('receiving/recommendations/{notice}/pallets/{pallet}/print', [\App\Http\Controllers\ExportReceivingTransactionController::class, 'printRecommendation'])->whereNumber(['notice', 'pallet'])->name('receiving.transactions.recommendation-print');
         Route::get('stock', [\App\Http\Controllers\ExportStockController::class, 'index'])->name('stock.index');
         Route::get('customers/options', [\App\Http\Controllers\ExportCustomerController::class, 'options'])->name('customers.options');
-        Route::resource('customers', \App\Http\Controllers\ExportCustomerController::class)->except(['show', 'destroy']);
+        Route::patch('customers/{customer}/restore', [\App\Http\Controllers\ExportCustomerController::class, 'restore'])->withTrashed()->name('customers.restore');
+        Route::resource('customers', \App\Http\Controllers\ExportCustomerController::class)->except(['show']);
         Route::post('stock/customer-reservations', [\App\Http\Controllers\ExportCustomerStockController::class, 'change'])->name('stock.customer-reservations');
         Route::get('stock/legacy-allocations', [\App\Http\Controllers\ExportCustomerStockController::class, 'legacyReview'])->name('stock.legacy-review');
         Route::post('stock/legacy-allocations/{commitment}', [\App\Http\Controllers\ExportCustomerStockController::class, 'resolveLegacy'])->whereNumber('commitment')->name('stock.resolve-legacy');

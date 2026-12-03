@@ -56,8 +56,11 @@ class ExportCustomerStockController extends Controller
     public function exception(Request $request, ExportDeliveryPlan $deliveryPlan, ExportCustomerStockExceptionService $service)
     {
         abort_unless(app(ExportCustomerStockPolicy::class)->ready(), 503);
-        $data = $request->validate(['item_id' => 'required|integer|min:1', 'source_customer_id' => 'nullable|integer|min:1']);
-        return view('export.fulfillment.customer-exception', $service->preview($deliveryPlan->id, (int) $data['item_id'], isset($data['source_customer_id']) ? (int) $data['source_customer_id'] : null));
+        $data = $request->validate(['item_id' => 'required|integer|min:1', 'source_customer_id' => ['nullable', 'regex:/^(general|[1-9][0-9]*)$/D']]);
+        $source = $data['source_customer_id'] ?? ExportCustomerStockExceptionService::GENERAL_SOURCE;
+
+        return view('export.fulfillment.customer-exception', $service->preview($deliveryPlan->id, (int) $data['item_id'],
+            $source === ExportCustomerStockExceptionService::GENERAL_SOURCE ? null : (int) $source));
     }
 
     public function legacyReview(Request $request, ExportLegacyGeneralAllocationService $service)
@@ -89,17 +92,17 @@ class ExportCustomerStockController extends Controller
 
     public function createException(Request $request, ExportDeliveryPlan $deliveryPlan, ExportCustomerStockExceptionService $service)
     {
-        $data = $request->validate(['request_token' => 'required|uuid', 'item_id' => 'required|integer|min:1', 'source_customer_id' => 'required|integer|min:1',
+        $data = $request->validate(['request_token' => 'required|uuid', 'item_id' => 'required|integer|min:1', 'source_customer_id' => ['required', 'regex:/^(general|[1-9][0-9]*)$/D'],
             'delivery_revision' => 'required|integer|min:1', 'plan_revision' => 'required|integer|min:1', 'pallet_revision' => 'required|integer|min:1',
             'boxes' => 'required|array|min:1|max:100', 'boxes.*' => 'required|integer|min:1', 'reason' => 'required|string|max:1000']);
         $service->create($deliveryPlan->id, $data, $request->user());
-        return redirect()->route('export.pallet-plans.show', $deliveryPlan)->with('success', 'Pengecualian tersimpan. Tinjau rekomendasi FIFO dan klik Oke sebelum picking. Pemilik customer tetap.');
+        return redirect()->route('export.pallet-plans.show', $deliveryPlan)->with('success', 'Pengecualian tersimpan. Tinjau rekomendasi FIFO dan klik Oke sebelum picking. Kepemilikan box tetap.');
     }
 
     public function cancelException(Request $request, ExportDeliveryPlan $deliveryPlan, int $exception, ExportCustomerStockExceptionService $service)
     {
         $service->cancel($deliveryPlan->id, $exception, $request->validate(['request_token' => 'required|uuid', 'revision' => 'required|integer|min:1']), $request->user());
-        return redirect()->route('export.fulfillment.show', $deliveryPlan)->with('success', 'Pengecualian dibatalkan, box tetap milik customer asal.');
+        return redirect()->route('export.fulfillment.show', $deliveryPlan)->with('success', 'Pengecualian dibatalkan, box tersedia kembali di stok sumber.');
     }
 
     public function link(Request $request, ExportDeliveryPlan $deliveryPlan, ExportCustomerReservationService $service)

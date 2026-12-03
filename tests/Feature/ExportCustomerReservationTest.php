@@ -8,6 +8,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 class ExportCustomerReservationTest extends TestCase
@@ -271,6 +272,47 @@ class ExportCustomerReservationTest extends TestCase
         $this->assertSame([$this->a->id,$this->b->id],ExportStockBox::orderBy('id')->get()->map(fn($box)=>app(ExportCustomerStockPolicy::class)->ownerId($box))->all());
     }
 
+    public function test_archive_rejects_a_customer_with_a_draft_receipt_or_delivery(): void
+    {
+        $receiving = app(ExportReceivingBatchService::class);
+        $batch = $receiving->start($this->admin);
+        $batch = $receiving->scan($batch->id, ['box_number' => '88000001', 'part_number' => $this->part->part_number,
+            'revision' => $batch->revision, 'scan_token' => (string) Str::uuid(), 'customer_id' => $this->a->id], $this->admin);
+        $archive = route('export.customers.destroy', $this->a);
+        $this->deleteJson($archive, ['revision' => 1])->assertUnprocessable()
+            ->assertJsonPath('errors.customer.0', 'Customer PT Alpha belum dapat diarsipkan karena masih dipakai dalam draft penerimaan Ekspor.');
+        $receiving->discard($batch->id, $batch->revision, $this->admin);
+
+        $delivery = $this->plan($this->a, 1);
+        $this->deleteJson($archive, ['revision' => 1])->assertUnprocessable()
+            ->assertJsonPath('errors.customer.0', 'Customer PT Alpha belum dapat diarsipkan karena masih dipakai oleh rencana delivery yang belum selesai.');
+        $delivery->update(['status' => 'completed']);
+        $this->delete($archive, ['revision' => 1])->assertRedirect();
+        $this->assertSoftDeleted($this->a);
+        $this->assertSame($this->a->name, $receiving->state($batch->fresh())['items'][0]['customer_name']);
+    }
+
+    public function test_archive_rejects_stock_and_active_exceptions_but_keeps_shipped_box_history(): void
+    {
+        $box = $this->stock($this->b);
+        $delivery = $this->plan($this->a, 1);
+        $archive = route('export.customers.destroy', $this->b);
+        $this->deleteJson($archive, ['revision' => 1])->assertUnprocessable()
+            ->assertJsonPath('errors.customer.0', 'Customer PT Beta belum dapat diarsipkan karena masih memiliki stok box Ekspor.');
+
+        $exceptions = app(ExportCustomerStockExceptionService::class);
+        $exceptions->create($delivery->id, $this->exceptionPayload($delivery, $box), $this->admin);
+        $this->deleteJson($archive, ['revision' => 1])->assertUnprocessable()
+            ->assertJsonPath('errors.customer.0', 'Customer PT Beta belum dapat diarsipkan karena masih memiliki stok box Ekspor, masih memiliki pengecualian stok aktif.');
+
+        $exception = ExportCustomerStockException::sole();
+        $exceptions->cancel($delivery->id, $exception->id, ['request_token' => (string) Str::uuid(), 'revision' => $exception->revision], $this->admin);
+        $box->update(['state' => 'shipped']);
+        $this->delete($archive, ['revision' => 1])->assertRedirect();
+        $this->assertSoftDeleted($this->b);
+        $this->assertSame($this->b->name, $box->fresh()->customer_owner_label);
+    }
+
     public function test_new_usage_does_not_inherit_old_reservations_but_source_lineage_does(): void
     {
         $source = $this->stock($this->b);
@@ -296,7 +338,7 @@ class ExportCustomerReservationTest extends TestCase
     {
         $beta = $this->stock($this->b); $delivery = $this->plan($this->a,1);
         $item = $delivery->palletPlan->pallets->first()->items->first();
-        $this->get(route('export.customer-exceptions.preview',[$delivery,'item_id'=>$item->id,'source_customer_id'=>$this->b->id]))->assertOk()->assertSee($beta->box_number)->assertSee('Pemilik box tetap customer sumber');
+        $this->get(route('export.customer-exceptions.preview',[$delivery,'item_id'=>$item->id,'source_customer_id'=>$this->b->id]))->assertOk()->assertSee($beta->box_number)->assertSee('Box Dari PT Beta');
         $this->assertDatabaseCount('export_customer_stock_exceptions',0);
         $this->assertDatabaseCount('export_fulfillment_boxes',0);
         $this->get(route('export.stock.index',['customer_view'=>'reservations','process'=>'free','owner'=>$this->b->id]))->assertOk()->assertSee($beta->box_number);
@@ -355,10 +397,67 @@ class ExportCustomerReservationTest extends TestCase
         catch(ValidationException){$this->assertSame('active',$exception->fresh()->status);$this->assertNotNull($beta->fresh()->fulfillment);}
     }
 
-    public function test_shipping_an_exception_keeps_owner_and_recipient_in_immutable_audit(): void
+    public function test_general_stock_can_be_used_and_released_without_changing_ownership(): void
     {
-        $this->stock($this->a);$beta=$this->stock($this->b);$delivery=$this->plan($this->a,2);
-        app(ExportCustomerStockExceptionService::class)->create($delivery->id,$this->exceptionPayload($delivery,$beta),$this->admin);
+        $oldest = $this->stock(null, '2026-06-01');
+        $newer = $this->stock(null, '2026-07-01');
+        $otherCustomer = $this->stock($this->b, '2026-05-01');
+        $delivery = $this->plan($this->a, 1);
+        $pallet = $delivery->palletPlan->pallets->sole();
+        $item = $pallet->items->sole();
+        $this->assertNull($oldest->fresh()->fulfillment);
+
+        $this->get(route('export.fulfillment.show', $delivery))->assertOk()->assertSee('Ambil Dari Stok Lain');
+        $this->get(route('export.customer-exceptions.preview', [$delivery, 'item_id' => $item->id]))
+            ->assertOk()->assertSee('Box Dari Stok Umum')->assertSee($oldest->box_number)->assertSee($newer->box_number)
+            ->assertDontSee($otherCustomer->box_number);
+
+        $route = route('export.customer-exceptions.store', $delivery);
+        $payload = fn (ExportStockBox $box) => array_replace($this->exceptionPayload($delivery, $box), ['source_customer_id' => 'general']);
+        $this->postJson($route, $payload($newer))->assertUnprocessable()->assertJsonValidationErrors('exception');
+        $this->postJson($route, $payload($otherCustomer))->assertUnprocessable()->assertJsonValidationErrors('exception');
+        $first = $payload($oldest);
+        $this->postJson($route, $first)->assertRedirect();
+        $this->postJson($route, $first)->assertRedirect();
+
+        $box = $oldest->fresh(['fulfillment', 'customerReservation']);
+        $exception = ExportCustomerStockException::sole();
+        $this->assertSame($box->fulfillment->id, $exception->fulfillment_id);
+        $this->assertSame($item->id, $box->fulfillment->export_planned_pallet_item_id);
+        $this->assertNull($box->customerReservation);
+        $this->assertNull($exception->export_customer_id);
+        $this->assertSame('Umum', $exception->snapshot['owner_customer_name']);
+        $this->assertSame($this->a->id, $exception->snapshot['recipient_customer_id']);
+        app(ExportCustomerStockPolicy::class)->assertCommitment($box->fulfillment);
+        $this->get(route('export.stock.legacy-review'))->assertOk()->assertDontSee($box->box_number);
+
+        $another = $this->plan($this->a, 1)->palletPlan->pallets->sole()->items->sole();
+        try {
+            app(ExportCustomerStockPolicy::class)->assertForItem($box, $another, $box->fulfillment->id);
+            $this->fail('General-stock exception leaked to another delivery.');
+        } catch (ValidationException $error) {
+            $this->assertArrayHasKey('customer', $error->errors());
+        }
+
+        $this->postJson(route('export.customer-exceptions.cancel', [$delivery, $exception->id]),
+            ['request_token' => (string) Str::uuid(), 'revision' => $exception->revision])->assertRedirect();
+        $this->assertSame('cancelled', $exception->fresh()->status);
+        $this->assertNull($box->fresh()->fulfillment);
+        $this->assertNull($box->fresh()->customerReservation);
+        $this->assertDatabaseHas('export_customer_stock_events', ['stock_box_id' => $box->id, 'action' => 'exception_cancelled']);
+    }
+
+    public static function stockExceptionSources(): array
+    {
+        return ['customer' => [false], 'general' => [true]];
+    }
+
+    #[DataProvider('stockExceptionSources')]
+    public function test_shipping_an_exception_keeps_owner_and_recipient_in_immutable_audit(bool $general): void
+    {
+        $this->stock($this->a);$source=$this->stock($general ? null : $this->b);$delivery=$this->plan($this->a,2);
+        $payload = array_replace($this->exceptionPayload($delivery, $source), ['source_customer_id' => $general ? 'general' : $this->b->id]);
+        app(ExportCustomerStockExceptionService::class)->create($delivery->id,$payload,$this->admin);
         $delivery=$delivery->fresh(['palletPlan.pallets.items']);$plan=$delivery->palletPlan;$pallet=$plan->pallets->first();
         $notice=\App\Models\ExportStockAllocationNotice::where('export_pallet_plan_id',$plan->id)->where('plan_revision',$plan->revision)->firstOrFail();
         app(\App\Services\ExportStockAllocationNoticeService::class)->acknowledge($delivery->id,$notice->id,$plan->revision,$this->admin);
@@ -372,10 +471,10 @@ class ExportCustomerReservationTest extends TestCase
         $this->post(route('export.fulfillment.complete',$delivery),['revision'=>$plan->revision,'request_token'=>(string)Str::uuid(),'shipped_confirmed'=>1])->assertSessionHasNoErrors()->assertRedirect();
         $this->assertSame('consumed',ExportCustomerStockException::sole()->status);
         $snapshot=AuditLog::where('type','export_fulfillment')->where('action','completed')->sole()->getOldValuesArray();
-        $shipped=collect($snapshot['boxes'])->firstWhere('box_id',$beta->id);
-        $this->assertSame($this->b->id,$shipped['owner_customer_id']);
+        $shipped=collect($snapshot['boxes'])->firstWhere('box_id',$source->id);
+        $this->assertSame($general ? null : $this->b->id,$shipped['owner_customer_id']);
         $this->assertSame($this->a->id,$shipped['recipient_customer_id']);
-        $this->assertSame('PT Beta',$shipped['owner_customer']);
+        $this->assertSame($general ? 'Umum' : 'PT Beta',$shipped['owner_customer']);
     }
 
     public function test_master_rename_does_not_rewrite_an_existing_delivery_customer_snapshot(): void

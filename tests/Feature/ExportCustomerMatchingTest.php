@@ -143,6 +143,65 @@ class ExportCustomerMatchingTest extends TestCase
         $this->assertNull(ExportDeliveryPlan::sole()->customerLink);
     }
 
+    public function test_archived_identity_is_rejected_until_the_same_customer_is_restored(): void
+    {
+        $plan = app(ExportDeliveryPlanService::class)->save($this->payload('ALPHA EXCEL'), $this->admin);
+        $plan->update(['status' => 'completed']);
+        $index = route('export.customers.index');
+        $archivedIndex = route('export.customers.index', ['status' => 'archived']);
+        $message = 'Customer sudah diarsipkan. Aktifkan kembali di Master Customer sebelum digunakan.';
+
+        $this->from($index)->delete(route('export.customers.destroy', $this->customer), ['revision' => 1])->assertRedirect($index);
+        $this->assertSoftDeleted($this->customer);
+        $this->get($index)->assertOk()->assertDontSee($this->customer->name);
+        $this->get(route('export.customers.index', ['status' => 'archived', 'q' => 'ALPHA DOCUMENT']))
+            ->assertOk()->assertSee($this->customer->name)->assertSee('Aktifkan Kembali');
+        $this->assertSame($this->customer->name, $plan->fresh()->customer_name);
+        $this->assertTrue($plan->customerLink->customer->trashed());
+        $this->assertFalse(app(ExportCustomerService::class)->options()->contains('id', $this->customer->id));
+
+        foreach ([$this->customer->name, $this->customer->code, 'alpha   document'] as $identity) {
+            $this->getJson(route('export.customers.options', ['q' => $identity]))
+                ->assertOk()->assertJsonPath('status', 'archived')->assertJsonPath('message', $message);
+            $this->postJson(route('export.delivery-plans.store'), $this->payload($identity) + ['general_customer_name' => $identity])
+                ->assertUnprocessable()->assertJsonPath('errors.customer_id.0', $message);
+        }
+        $this->getJson(route('export.customers.options', ['q' => 'Unlisted', 'code' => $this->customer->code]))
+            ->assertOk()->assertJsonPath('status', 'archived');
+        $this->postJson(route('export.customers.store'), ['code' => 'NEW-CODE', 'name' => 'New Customer', 'aliases' => 'ALPHA DOCUMENT'])
+            ->assertUnprocessable()->assertJsonPath('errors.aliases.0', $message);
+        $legacy = $this->payload('ALPHA EXCEL');
+        unset($legacy['customer_reference_version']);
+        $this->postJson(route('export.delivery-plans.store'), $legacy)
+            ->assertUnprocessable()->assertJsonPath('errors.customer_id.0', $message);
+        $legacy = array_replace($this->payload('Unlisted'), ['customer_reference_version' => null, 'customer_id' => $this->customer->id]);
+        $this->postJson(route('export.delivery-plans.store'), $legacy)
+            ->assertUnprocessable()->assertJsonPath('errors.customer_id.0', $message);
+        $this->assertDatabaseCount('export_delivery_plans', 1);
+
+        $restore = route('export.customers.restore', $this->customer);
+        $this->patchJson($restore, ['revision' => 1])->assertUnprocessable()->assertJsonValidationErrors('revision');
+        $this->from($archivedIndex)->patch($restore, ['revision' => 2])->assertRedirect($archivedIndex);
+        $this->assertNotSoftDeleted($this->customer);
+        $this->getJson(route('export.customers.options', ['q' => 'ALPHA DOCUMENT']))
+            ->assertOk()->assertJsonPath('status', 'matched')->assertJsonPath('customer_id', $this->customer->id);
+        $this->postJson(route('export.delivery-plans.store'), $this->payload('ALPHA EXCEL'))->assertRedirect();
+        $this->assertSame($this->customer->id, ExportDeliveryPlan::latest('id')->firstOrFail()->customerLink->export_customer_id);
+        $this->assertDatabaseHas('audit_logs', ['type' => 'export_customer', 'action' => 'archived', 'model_id' => $this->customer->id]);
+        $this->assertDatabaseHas('audit_logs', ['type' => 'export_customer', 'action' => 'restored', 'model_id' => $this->customer->id]);
+    }
+
+    public function test_customer_view_permission_cannot_archive_or_restore(): void
+    {
+        RoleFeatureAccess::create(['role' => 'export_operator', 'permissions' => ['export_customers']]);
+        $operator = User::factory()->create(['role' => 'export_operator']);
+        $this->actingAs($operator)->deleteJson(route('export.customers.destroy', $this->customer), ['revision' => 1])->assertForbidden();
+        app(ExportCustomerService::class)->setArchived($this->customer->id, 1, true, $this->admin);
+        $this->get(route('export.customers.index', ['status' => 'archived']))->assertOk()->assertDontSee('Aktifkan Kembali');
+        $this->patchJson(route('export.customers.restore', $this->customer), ['revision' => 2])->assertForbidden();
+        $this->assertSoftDeleted($this->customer);
+    }
+
     public function test_edit_preserves_existing_customer_snapshot_if_master_is_renamed(): void
     {
         $data = $this->payload('PT Customer Alpha');

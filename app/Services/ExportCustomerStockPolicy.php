@@ -39,9 +39,6 @@ class ExportCustomerStockPolicy
         $delivery = $item->pallet->palletPlan->deliveryPlan;
         $customerId = $this->customerId($delivery);
         if ($owner === $customerId) return;
-        if ($owner === null) {
-            throw ValidationException::withMessages(['customer' => 'Box '.$box->box_number.' masih berstatus Umum. Tinjau alokasi di Stok Ekspor, Reservasi Customer.']);
-        }
         if ($customerId === null) {
             throw ValidationException::withMessages(['customer' => 'Delivery customer Umum hanya dapat memakai stok Umum.']);
         }
@@ -50,6 +47,9 @@ class ExportCustomerStockPolicy
             ->where('export_planned_pallet_item_id', $item->id)->where('identity_cycle', $box->identity_cycle)
             ->where('status', 'active')->first();
         if ($exception && ($fulfillmentId ? (int) $exception->fulfillment_id === $fulfillmentId : $exception->fulfillment_id === null)) return;
+        if ($owner === null) {
+            throw ValidationException::withMessages(['customer' => 'Box '.$box->box_number.' masih berstatus Umum. Tinjau alokasi di Stok Ekspor, Reservasi Customer.']);
+        }
         throw ValidationException::withMessages(['customer' => 'Box '.$box->box_number.' direservasi untuk customer lain. Gunakan pengecualian khusus delivery ini.']);
     }
 

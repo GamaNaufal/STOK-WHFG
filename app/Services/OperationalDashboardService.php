@@ -18,12 +18,15 @@ class OperationalDashboardService
             'scope' => ['nullable', Rule::in(array_keys(self::SCOPES))], 'period' => ['nullable', Rule::in(['today', 'week', 'month', 'all'])],
             'start_date' => 'nullable|date_format:Y-m-d', 'end_date' => ['nullable', 'date_format:Y-m-d', ...($request->filled('start_date') ? ['after_or_equal:start_date'] : [])],
             'group_by' => ['nullable', Rule::in(['day', 'week', 'month'])], 'fulfillment_filter' => ['nullable', Rule::in(['all', 'full', 'partial'])],
+            'part_number' => 'nullable|string|max:100', 'customer_name' => 'nullable|string|max:255',
             'audit_type' => 'nullable|string|max:80', 'audit_action' => 'nullable|string|max:80', 'audit_user' => 'nullable|integer|min:1',
             'audit_page' => 'nullable|integer|min:1',
         ], ['end_date.after_or_equal' => 'Tanggal akhir harus sama dengan atau setelah tanggal mulai.']);
 
         return array_merge(['scope' => 'all', 'period' => 'week', 'group_by' => 'day', 'fulfillment_filter' => 'all',
-            'start_date' => '', 'end_date' => '', 'audit_type' => '', 'audit_action' => '', 'audit_user' => ''], array_filter($data, fn ($v) => $v !== null));
+            'start_date' => '', 'end_date' => '', 'audit_type' => '', 'audit_action' => '', 'audit_user' => ''], array_filter($data, fn ($v) => $v !== null), [
+            'part_number' => trim($data['part_number'] ?? ''), 'customer_name' => trim($data['customer_name'] ?? ''),
+        ]);
     }
 
     private function range(array $filters): array
@@ -109,8 +112,8 @@ class OperationalDashboardService
     private function domain(string $scope, array $filters, ?Carbon $start, ?Carbon $end, Builder $orders): array
     {
         $source = app(OperationalDashboardSources::class);
-        $in = $this->between(DB::query()->fromSub($source->movements($scope, 'receipts'), 'flow'), 'occurred_at', $start, $end);
-        $out = $this->between(DB::query()->fromSub($source->movements($scope, 'shipments'), 'flow'), 'occurred_at', $start, $end);
+        $in = $this->between(DB::query()->fromSub($source->movements($scope, 'receipts', $filters), 'flow'), 'occurred_at', $start, $end);
+        $out = $this->between(DB::query()->fromSub($source->movements($scope, 'shipments', $filters), 'flow'), 'occurred_at', $start, $end);
         $quantity = $scope === 'export' ? 'box_quantity' : 'pcs_quantity';
         $unit = $scope === 'export' ? 'box' : 'PCS';
         $throughput = $this->series($in, $out, 'occurred_at', $quantity, $quantity, $filters, $start, $end);
@@ -157,10 +160,10 @@ class OperationalDashboardService
         $source = app(OperationalDashboardSources::class);
         $stocks = $palletStocks = $orders = $issues = [];
         foreach ($scopes as $scope) {
-            $stocks[$scope] = $source->stock($scope);
-            $palletStocks[$scope] = $source->stock($scope, true);
-            $orders[$scope] = $this->between(DB::query()->fromSub($source->orders($scope), 'orders'), 'deadline', $start, $end, true);
-            $issues[$scope] = $this->between(DB::query()->fromSub($source->issues($scope), 'issues'), 'occurred_at', $start, $end);
+            $stocks[$scope] = $source->stock($scope, $filters);
+            $palletStocks[$scope] = $source->stock($scope, $filters, true);
+            $orders[$scope] = $this->between(DB::query()->fromSub($source->orders($scope, $filters), 'orders'), 'deadline', $start, $end, true);
+            $issues[$scope] = $this->between(DB::query()->fromSub($source->issues($scope, $filters), 'issues'), 'occurred_at', $start, $end);
         }
 
         $orderQuery = $this->combined(array_values($orders))->when($filters['fulfillment_filter'] !== 'all',
@@ -181,7 +184,7 @@ class OperationalDashboardService
         $issues = $this->rows($queries['issueQuery']->orderByDesc('occurred_at')->orderBy('scope')->orderByDesc('record_id'), $forExport, 50);
 
         $source = app(OperationalDashboardSources::class);
-        $processQueries = array_map(fn ($scope) => $this->between(DB::query()->fromSub($source->processing($scope), 'process'),
+        $processQueries = array_map(fn ($scope) => $this->between(DB::query()->fromSub($source->processing($scope, $filters), 'process'),
             'started_at', $start, $end), $queries['scopes']);
         $processing = $this->rows($this->combined($processQueries)->orderByDesc('started_at')->orderBy('scope')->orderByDesc('record_id'), $forExport);
         foreach ($processing as $row) {

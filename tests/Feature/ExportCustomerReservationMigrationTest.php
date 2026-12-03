@@ -40,4 +40,24 @@ class ExportCustomerReservationMigrationTest extends TestCase
         $this->expectException(\RuntimeException::class);
         $migration->down();
     }
+
+    public function test_archive_migration_keeps_existing_customer_and_refuses_to_discard_archive_status(): void
+    {
+        $actor = User::factory()->create(['role' => 'admin']);
+        $service = app(\App\Services\ExportCustomerService::class);
+        $customer = $service->save(['code' => 'PRE-ARCHIVE', 'name' => 'Existing Customer', 'aliases' => 'ORIGINAL ALIAS',
+            'is_active' => true], $actor);
+        $migration = require database_path('migrations/2026_12_03_000001_allow_archiving_export_customers.php');
+
+        $migration->down();
+        $migration->up();
+
+        $this->assertNotSoftDeleted($customer);
+        $this->assertSame(1, $customer->fresh()->revision);
+        $this->assertSame($customer->id, $service->resolve('ORIGINAL ALIAS')['customer_id']);
+        $service->setArchived($customer->id, 1, true, $actor);
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('status arsip Master Customer masih digunakan');
+        $migration->down();
+    }
 }
