@@ -15,7 +15,10 @@ class ExportFulfillmentBox extends Model
                 ? ExportStockBox::withTrashed()->whereKey($row->export_stock_box_id)->value('identity_cycle')
                 : max(1, \App\Support\BoxIdentity::lastCycle($row->box_number));
             if ($row->export_stock_box_id) {
-                app(\App\Services\ExportCustomerStockPolicy::class)->assertForItem(ExportStockBox::findOrFail($row->export_stock_box_id), $row->plannedItem);
+                app(\App\Services\ExportCustomerStockPolicy::class)->assertForItem(
+                    ExportStockBox::findOrFail($row->export_stock_box_id), $row->plannedItem,
+                    automaticGeneralStock: (bool) $row->automatic_general_stock,
+                );
             }
         });
         static::created(function ($row) {
@@ -33,7 +36,7 @@ class ExportFulfillmentBox extends Model
     protected $casts = [
         'box_number' => 'string', 'pcs_quantity' => 'integer',
         'first_received_at' => 'datetime', 'reserved_at' => 'datetime', 'placed_at' => 'datetime',
-        'picking_started_at' => 'datetime',
+        'picking_started_at' => 'datetime', 'automatic_general_stock' => 'boolean',
         'merge_pending_verification' => 'boolean', 'picking_required' => 'boolean', 'picking_verified_at' => 'datetime', 'picking_verified_revision' => 'integer',
     ];
 

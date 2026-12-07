@@ -2,7 +2,7 @@
 
 namespace Tests\Feature;
 
-use App\Models\{ExportCustomer, ExportDeliveryCustomerLink, ExportFulfillmentBox, ExportMasterLocation, ExportPalletPlan, PartSetting, ExportPlannedPallet, ExportStockBox, ExportStockPallet, MasterLocation, RoleFeatureAccess, User};
+use App\Models\{ExportCustomer, ExportDeliveryPlan, ExportFulfillmentBox, ExportMasterLocation, ExportPalletPlan, PartSetting, ExportPlannedPallet, ExportStockBox, ExportStockPallet, MasterLocation, RoleFeatureAccess, User};
 use App\Services\{ExportCustomerReservationService, ExportDeliveryPlanService, ExportFulfillmentCompletionService, ExportPalletPlanningService, ExportStockReceivingService};
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Str;
@@ -82,16 +82,20 @@ class ExportStockFilterExportTest extends TestCase
         return $box;
     }
 
-    private function commit(ExportStockBox $box, ExportCustomer $customer, string $code): void
+    private function commit(ExportStockBox $box, ?ExportCustomer $customer, string $code): ExportDeliveryPlan
     {
         $pallet = $this->plannedPallet($code)->plannedPallet;
         $delivery = $pallet->palletPlan->deliveryPlan;
-        ExportDeliveryCustomerLink::create(['export_delivery_plan_id' => $delivery->id, 'export_customer_id' => $customer->id, 'source_name' => 'Nama historis']);
+        if ($customer) {
+            $delivery->customerLink()->create(['export_customer_id' => $customer->id, 'source_name' => 'Nama historis']);
+        }
         $item = $pallet->items()->create(['part_setting_id' => $box->part_setting_id, 'part_number' => $box->part_number,
             'pcs_per_box' => $box->pcs_quantity, 'box_quantity' => 1]);
         ExportFulfillmentBox::create(['export_stock_box_id' => $box->id, 'box_number' => $box->box_number,
             'export_planned_pallet_item_id' => $item->id, 'part_setting_id' => $box->part_setting_id, 'pcs_quantity' => $box->pcs_quantity,
             'first_received_at' => $box->first_received_at, 'reserved_at' => now(), 'reserved_by' => $this->operator->id]);
+
+        return $delivery;
     }
 
     public function test_physical_filters_combine_with_search_and_status_and_remain_in_pagination(): void
@@ -293,7 +297,7 @@ class ExportStockFilterExportTest extends TestCase
             'pallets' => [['master_location_id' => $location->id, 'items' => [['part_setting_id' => $this->part->id, 'box_quantity' => 1]]]]], $this->operator);
         $pallet = $plan->pallets()->sole();
         $box = app(ExportStockReceivingService::class)->receive(['box_number' => '00000001',
-            'part_number' => $this->part->part_number, 'receive_token' => (string) Str::uuid()], $this->operator);
+            'part_number' => $this->part->part_number, 'receive_token' => (string) Str::uuid(), 'customer_id' => $customer->id], $this->operator);
         $this->box('00000002');
         $this->box('00000003', $this->pallet('SPARE-SOURCE'));
         $customerUrl = route('export.stock.index', ['customer' => 'customer:'.$customer->id]);
@@ -411,7 +415,9 @@ class ExportStockFilterExportTest extends TestCase
         $this->own($this->box('00000004', $source), $beta);
         $this->box('00000005', $source);
         $this->commit($both, $alpha, 'ALPHA-OWN');
-        $this->commit($commonDelivery, $alpha, 'ALPHA-GENERAL');
+        // Simulate a legacy commitment created before the delivery was linked to a master customer.
+        $legacyDelivery = $this->commit($commonDelivery, null, 'ALPHA-GENERAL');
+        $legacyDelivery->customerLink()->create(['export_customer_id' => $alpha->id, 'source_name' => 'Nama historis']);
         $this->own($this->box('00000006', $source, ['state' => 'removed']), $alpha);
         $this->own($this->box('00000007', $source), $alpha)->delete();
         $alpha->update(['name' => 'Customer Alpha Baru']);

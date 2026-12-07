@@ -9,6 +9,12 @@
 .warehouse-app .plan-panel h2 { font-size:1rem; font-weight:700; margin:0; }
 .plan-panel-body { padding:1.25rem; }
 .plan-fields { display:grid; grid-template-columns:1.3fr 1fr; gap:1.25rem; }
+.plan-stock-choices { display:flex; flex-wrap:wrap; gap:0 1.25rem; }
+.plan-stock-choice { display:inline-flex; align-items:center; gap:.5rem; min-block-size:2rem; }
+.plan-stock-choice .form-check-input { flex:none; margin:0; }
+@media (pointer:coarse) {
+ .plan-stock-choice { min-block-size:2.75rem; }
+}
 .delivery-plan-page .form-label { font-size:.8125rem; font-weight:600; }
 .delivery-plan-page .form-control,.delivery-plan-page .btn { min-height:44px; }
 .plan-input-methods,.plan-inline-actions { display:flex; flex-wrap:wrap; align-items:center; gap:.65rem; }

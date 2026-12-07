@@ -4,7 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\{ExportDeliveryCustomerLink, ExportDeliveryPlan, ExportFulfillmentBox, ExportStockBox};
 use App\Services\{AuditService, ExportCustomerReservationService, ExportCustomerService, ExportCustomerStockExceptionService, ExportCustomerStockPolicy, ExportInventoryService};
-use App\Services\{ExportFulfillmentRevisionService, ExportLegacyGeneralAllocationService, ExportStockViewService};
+use App\Services\{ExportFulfillmentRevisionService, ExportLegacyGeneralAllocationService, ExportStockQueryService, ExportStockViewService};
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
 
@@ -14,14 +14,17 @@ class ExportCustomerStockController extends Controller
     {
         abort_unless(app(ExportCustomerStockPolicy::class)->ready(), 503);
         $filters = $request->validate(['q' => 'nullable|string|max:100', 'owner' => ['nullable', 'regex:/^(general|[1-9][0-9]*)$/D'], 'process' => 'nullable|in:free,locked']);
-        $q = trim($filters['q'] ?? ''); $owner = $filters['owner'] ?? ''; $process = $filters['process'] ?? '';
+        $q = trim($filters['q'] ?? '');
+        $owner = $filters['owner'] ?? '';
+        $process = $filters['process'] ?? '';
+        $stock = app(ExportStockQueryService::class);
         $query = ExportStockBox::with(['customerReservation.customer', 'currentPallet', 'fulfillment.plannedItem.pallet.palletPlan.deliveryPlan'])
-            ->whereIn('state', ['received', 'stored'])
-            ->when($q !== '', fn ($r) => $r->where(fn ($s) => $s->where('box_number', 'like', '%'.$q.'%')->orWhere('part_number', 'like', '%'.$q.'%')->orWhereHas('currentPallet', fn ($p) => $p->where('number', 'like', '%'.$q.'%'))))
+            ->whereIn('state', ['received', 'stored']);
+        $query = $stock->searchBoxes($query, $q)
             ->when($owner === 'general', fn ($r) => $r->whereDoesntHave('customerReservation'))
             ->when(ctype_digit($owner), fn ($r) => $r->whereHas('customerReservation', fn ($s) => $s->where('export_customer_id', $owner)));
         if ($process !== '') {
-            $free = app(\App\Services\ExportStockQueryService::class)->freeBoxes(ExportStockBox::query())
+            $free = $stock->freeBoxes(ExportStockBox::query())
                 ->whereNotIn('export_stock_boxes.id', \App\Models\ExportNotFullRequest::where('status', 'prepared')->whereNotNull('preparation->source_box_id')->select('preparation->source_box_id'))
                 ->whereDoesntHave('currentPallet.boxes.fulfillment', fn ($q) => $q->whereNotNull('picking_started_at')->whereNull('placed_at'));
             $query->{$process === 'free' ? 'whereIn' : 'whereNotIn'}('export_stock_boxes.id', $free->select('export_stock_boxes.id'));

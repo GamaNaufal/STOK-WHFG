@@ -8,6 +8,9 @@
 @php
     $initialRows = old('items', $rows) ?: [['part_number' => '', 'pcs_quantity' => '']];
     $initialSource = old('source_type', $plan?->source_type ?? 'manual');
+    $stockSource = $plan?->automaticStockSource();
+    $selectedCustomerId = old('customer_id', $customerId);
+    $usesCustomerStock = in_array($stockSource, [\App\Models\ExportDeliveryPlan::STOCK_SOURCE_CUSTOMER, \App\Models\ExportDeliveryPlan::STOCK_SOURCE_CUSTOMER_THEN_GENERAL], true);
 @endphp
 <div class="delivery-plan-page" id="delivery-plan-editor" data-import-url="{{ route('export.delivery-plans.import-excel') }}" @if($customerReady) data-customer-match-url="{{ route('export.customers.options') }}" @endif>
     <header class="plan-header">
@@ -76,6 +79,26 @@
                 <div><label class="form-label" for="plan-deadline">Batas tanggal pengiriman</label>
                     <input type="date" class="form-control" name="delivery_deadline" id="plan-deadline" value="{{ old('delivery_deadline', $plan?->delivery_deadline?->format('Y-m-d')) }}" required>
                 </div>
+                @if($customerReady)
+                    <fieldset aria-describedby="plan-stock-source-help">
+                        <legend class="form-label float-none mb-1">Sumber stok untuk reservasi otomatis</legend>
+                        <input type="hidden" name="reserve_customer_stock" value="0">
+                        <input type="hidden" name="reserve_general_stock" value="0">
+                        <div class="plan-stock-choices">
+                            <label class="plan-stock-choice" for="plan-reserve-customer">
+                                <input type="checkbox" class="form-check-input" id="plan-reserve-customer" name="reserve_customer_stock" value="1" @disabled(!$selectedCustomerId)
+                                    @checked(old('reserve_customer_stock', $usesCustomerStock))>
+                                <span class="form-check-label">Box Customer</span>
+                            </label>
+                            <label class="plan-stock-choice" for="plan-reserve-general">
+                                <input type="checkbox" class="form-check-input" id="plan-reserve-general" name="reserve_general_stock" value="1"
+                                    @checked(old('reserve_general_stock', $plan?->allowsAutomaticGeneralStock()))>
+                                <span class="form-check-label">Box Umum</span>
+                            </label>
+                        </div>
+                        <p class="plan-help" id="plan-stock-source-help" role="status">Kosongkan keduanya untuk memakai sumber bawaan. Jika keduanya dipilih, sistem mendahulukan Box Customer.</p>
+                    </fieldset>
+                @endif
             </div>
         </section>
         <section class="plan-panel" aria-labelledby="plan-items-title">

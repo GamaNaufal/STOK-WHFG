@@ -10,12 +10,29 @@ use Illuminate\Validation\ValidationException;
 
 class ExportDeliveryPlanService
 {
+    private function requestedStockSource(array $data): ?string
+    {
+        if (! array_key_exists('reserve_customer_stock', $data) && ! array_key_exists('reserve_general_stock', $data)) {
+            return null;
+        }
+
+        return match ([(bool) ($data['reserve_customer_stock'] ?? false), (bool) ($data['reserve_general_stock'] ?? false)]) {
+            [true, true] => ExportDeliveryPlan::STOCK_SOURCE_CUSTOMER_THEN_GENERAL,
+            [true, false] => ExportDeliveryPlan::STOCK_SOURCE_CUSTOMER,
+            [false, true] => ExportDeliveryPlan::STOCK_SOURCE_GENERAL,
+            default => ExportDeliveryPlan::STOCK_SOURCE_DEFAULT,
+        };
+    }
+
     private function requestHash(array $data, User $actor, ?int $id): string
     {
         $identity = array_key_exists('customer_id', $data) ? ['customer_id' => ! empty($data['customer_id']) ? (int) $data['customer_id'] : null,
             'customer_source_name' => $data['customer_source_name'] ?? null] : [];
         if (! empty($data['general_customer_name'])) {
             $identity['general_customer_name'] = $data['general_customer_name'];
+        }
+        if (($stockSource = $this->requestedStockSource($data)) !== null) {
+            $identity['automatic_stock_source'] = $stockSource;
         }
         return hash('sha256', json_encode([
             'actor' => $actor->id, 'target' => $id, 'revision' => $id ? (int) $data['revision'] : null,
@@ -38,6 +55,7 @@ class ExportDeliveryPlanService
             'delivery_deadline' => $plan->delivery_deadline->format('Y-m-d'),
             'revision' => $plan->revision, 'total_pcs' => $plan->total_pcs, 'total_boxes' => $plan->total_boxes,
             'source_type' => $plan->source_type, 'source_name' => $plan->source_name,
+            'automatic_stock_source' => $plan->automaticStockSource(),
             'items' => $plan->items->map(fn ($item) => $item->only([
                 'part_setting_id', 'part_number', 'document_part_number', 'pcs_quantity', 'pcs_per_box', 'box_quantity', 'not_full_pcs', 'box_composition',
             ]))->all(),
@@ -104,6 +122,10 @@ class ExportDeliveryPlanService
             if (! array_key_exists('customer_id', $data) && $previousCustomerId) {
                 $customerId = $previousCustomerId;
                 if (trim($data['customer_name']) !== $plan->customer_name) throw ValidationException::withMessages(['customer_id' => 'Pilih identitas master untuk mengganti customer rencana yang sudah dipetakan.']);
+            }
+            $stockSource = $this->requestedStockSource($data) ?? $plan->automaticStockSource();
+            if ($customerId === null && in_array($stockSource, [ExportDeliveryPlan::STOCK_SOURCE_CUSTOMER, ExportDeliveryPlan::STOCK_SOURCE_CUSTOMER_THEN_GENERAL], true)) {
+                throw ValidationException::withMessages(['reserve_customer_stock' => 'Box Customer hanya tersedia untuk delivery yang terhubung ke Master Customer.']);
             }
             $masterCustomer = null;
             if ($customerId) {
@@ -172,6 +194,7 @@ class ExportDeliveryPlanService
                 'customer_name' => $masterCustomer ? ($id && $previousCustomerId === $customerId ? $plan->customer_name : $masterCustomer->name) : trim($data['customer_name']), 'delivery_deadline' => $data['delivery_deadline'],
                 'status' => 'draft', 'revision' => $id ? $plan->revision + 1 : 1,
                 'source_type' => $data['source_type'], 'source_name' => $data['source_name'] ?? null,
+                'automatic_stock_source' => $stockSource,
                 'total_pcs' => array_sum(array_column($items, 'pcs_quantity')),
                 'total_boxes' => array_sum(array_column($items, 'box_quantity')),
                 'created_by' => $id ? $plan->created_by : $actor->id, 'updated_by' => $actor->id,

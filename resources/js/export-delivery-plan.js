@@ -11,6 +11,8 @@ if(page) {
     const planCode=byId('plan-code'),customer=byId('plan-customer'),deadline=byId('plan-deadline'),sourceType=byId('plan-source-type'),sourceName=byId('plan-source-name');
     const customerId=byId('plan-customer-id'),customerSource=byId('plan-customer-source');
     const generalName=byId('plan-general-customer-name');
+    const reserveCustomer=byId('plan-reserve-customer'),reserveGeneral=byId('plan-reserve-general');
+    const stockSourceHelp=byId('plan-stock-source-help');
     const customerCatalog=JSON.parse(byId('plan-customer-bootstrap')?.textContent ?? '[]');
     const customerReference=createCustomerReference({input:customer,idInput:customerId,sourceInput:customerSource,
         status:byId('plan-customer-match'),catalog:customerCatalog,onChange:()=>refresh(),
@@ -68,7 +70,23 @@ if(page) {
         byId('plan-total-pcs').textContent=data.valid ? format(data.totalPcs) : '—';
         byId('plan-total-boxes').textContent=data.valid ? format(data.totalBoxes) : '—';
         reviewPanel.hidden=sourceType.value==='manual';reviewed.required=sourceType.value!=='manual';
-        const customerCanSave=['master','legacy','general'].includes(customerReference.stockScope);
+        const stockScope=customerReference.stockScope;
+        if(reserveCustomer){
+            reserveCustomer.disabled=stockScope!=='master';
+            if(stockScope==='general' || stockScope==='legacy')reserveCustomer.checked=false;
+
+            let message='Box Customer tersedia setelah nama terhubung ke Master Customer.';
+            if(stockScope==='master'){
+                if(reserveCustomer.checked && reserveGeneral.checked)message='Sistem memakai Box Customer dulu, lalu Box Umum untuk kekurangannya.';
+                else if(reserveGeneral.checked)message='Sistem hanya memakai Box Umum.';
+                else if(reserveCustomer.checked)message='Sistem hanya memakai Box Customer tujuan.';
+                else message='Sumber bawaan memakai Box Customer tujuan.';
+            }else if(stockScope==='general' || stockScope==='legacy'){
+                message='Delivery Customer Umum memakai Box Umum.';
+            }
+            if(stockSourceHelp.textContent!==message)stockSourceHelp.textContent=message;
+        }
+        const customerCanSave=['master','legacy','general'].includes(stockScope);
         save.disabled=submitting || busy || !data.valid || !planCode.value.trim() || !customerCanSave || (reviewed.required && !reviewed.checked);
         if(!submitting)save.textContent='Simpan rencana';
         byId('plan-add-item').disabled=busy || data.rows.length>=500;
@@ -89,7 +107,8 @@ if(page) {
         form.setAttribute('aria-busy',String(value));
         refresh();
     };
-    const capture=()=>({plan_code:planCode.value,...customerReference.capture(),delivery_deadline:deadline.value,items:rows(),source_type:sourceType.value,source_name:sourceName.value,reviewed:reviewed.checked,warnings:[...importWarnings]});
+    const capture=()=>({plan_code:planCode.value,...customerReference.capture(),delivery_deadline:deadline.value,items:rows(),source_type:sourceType.value,source_name:sourceName.value,reviewed:reviewed.checked,warnings:[...importWarnings],
+        reserve_customer_stock:reserveCustomer?.checked, reserve_general_stock:reserveGeneral?.checked});
     const apply=(data,type,name)=>{
         undo=capture();
         planCode.value=data.plan_code ?? '';
@@ -123,9 +142,16 @@ if(page) {
         customerReference.sync({edited:true,lookupMissing:true});
     });
     customer.addEventListener('change',()=>customerReference.sync({edited:true,lookupMissing:true,immediate:true}));
+    for(const checkbox of [reserveCustomer,reserveGeneral]){
+        checkbox?.addEventListener('change',()=>{dirty=true;refresh();});
+    }
     reviewed.addEventListener('change',refresh);
     byId('plan-undo-import').addEventListener('click',()=>{
         if(!undo)return;planCode.value=undo.plan_code;deadline.value=undo.delivery_deadline;
+        if(reserveCustomer){
+            reserveCustomer.checked=undo.reserve_customer_stock;
+            reserveGeneral.checked=undo.reserve_general_stock;
+        }
         customerReference.restore(undo);
         body.replaceChildren();undo.items.forEach(row=>addRow(row,true));
         sourceType.value=undo.source_type;sourceName.value=undo.source_name;reviewed.checked=undo.reviewed;
@@ -187,5 +213,7 @@ if(page) {
     });
     window.addEventListener('pageshow',()=>{submitting=false;save.textContent='Simpan rencana';form.setAttribute('aria-busy',String(busy));customerReference.sync({lookupMissing:true,immediate:true});refresh();});
     window.addEventListener('beforeunload',event=>{if(dirty&&!submitting){event.preventDefault();event.returnValue='';}});
-    initial.rows.forEach(row=>addRow(row,Boolean(row.part_number)));customerReference.sync({lookupMissing:true,immediate:true});refresh();
+    initial.rows.forEach(row=>addRow(row,Boolean(row.part_number)));
+    customerReference.sync({edited:customer.value!==customer.defaultValue,lookupMissing:true,immediate:true});
+    refresh();
 }

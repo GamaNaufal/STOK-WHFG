@@ -7,8 +7,8 @@ const catalog = [
     {id:2, name:'PT Beta', active:true, labels:['b','pt beta','beta excel']},
     {id:3, name:'Inactive', active:false, labels:['inactive']},
 ];
-function setup({name='', id='', required='1', legacyName='', lookup, customers=catalog} = {}) {
-    const input={value:name}, idInput={value:id,dataset:{required,legacyName}}, sourceInput={value:''}, status={textContent:''};
+function setup({name='', initialName=name, id='', required='1', legacyName='', lookup, customers=catalog} = {}) {
+    const input={value:name,defaultValue:initialName}, idInput={value:id,dataset:{required,legacyName}}, sourceInput={value:''}, status={textContent:''};
     const reference=createCustomerReference({input,idInput,sourceInput,status,catalog:customers,lookup});
     return {input,idInput,sourceInput,status,reference};
 }
@@ -37,6 +37,14 @@ test('typing another customer clears the old identity and keeps the entered sour
     ui.input.value='Inactive';
     ui.reference.sync({edited:true});
     assert.equal(ui.idInput.value,'');
+});
+
+test('an edit before initialization cannot inherit the customer ID from the rendered name', async () => {
+    const ui=setup({name:'Outside Master',initialName:'PT Alpha',id:'1',lookup:async()=>({status:'unmatched'})});
+    await ui.reference.sync({edited:true,lookupMissing:true,immediate:true});
+    assert.equal(ui.idInput.value,'');
+    assert.equal(ui.reference.stockScope,'general');
+    assert.equal(ui.sourceInput.value,'Outside Master');
 });
 
 test('a customer added after the form opened is resolved by a live lookup and survives submit sync', async () => {

@@ -43,12 +43,12 @@ class ExportCustomerReservationTest extends TestCase
         return $box->fresh();
     }
 
-    private function plan(?ExportCustomer $customer, int $quantity = 3, string $deadline = '2026-11-20'): ExportDeliveryPlan
+    private function plan(?ExportCustomer $customer, int $quantity = 3, string $deadline = '2026-11-20', array $stockSources = []): ExportDeliveryPlan
     {
         $code = 'CS-PLAN-'.++$this->sequence;
         $delivery = app(ExportDeliveryPlanService::class)->save(['plan_code' => $code, 'customer_name' => $customer?->name ?? 'Customer Eksternal',
             'customer_id' => $customer?->id, 'delivery_deadline' => $deadline, 'source_type' => 'manual',
-            'items' => [['part_number' => $this->part->part_number, 'pcs_quantity' => 10 * $quantity]]], $this->admin);
+            'items' => [['part_number' => $this->part->part_number, 'pcs_quantity' => 10 * $quantity]]] + $stockSources, $this->admin);
         $location = ExportMasterLocation::create(['code' => $code]);
         app(ExportPalletPlanningService::class)->save($delivery->id, ['revision' => 0, 'delivery_revision' => 1, 'action' => 'finalize',
             'pallets' => [['master_location_id' => $location->id, 'items' => [['part_setting_id' => $this->part->id, 'box_quantity' => $quantity]]]]], $this->admin);
@@ -61,6 +61,104 @@ class ExportCustomerReservationTest extends TestCase
         return ['request_token' => (string) Str::uuid(), 'item_id' => $pallet->items->first()->id, 'source_customer_id' => $this->b->id,
             'delivery_revision' => $delivery->revision, 'plan_revision' => $delivery->palletPlan->revision, 'pallet_revision' => $pallet->fulfillment_revision,
             'boxes' => [$box->id => $box->fresh()->revision], 'reason' => 'Stok Alpha belum cukup untuk tenggat delivery.'];
+    }
+
+    public static function automaticStockSources(): array
+    {
+        return [
+            'default' => [0, 0, 'default', [5, 4]],
+            'customer only' => [1, 0, 'customer', [5, 4]],
+            'general only' => [0, 1, 'general', [3, 2]],
+            'customer first' => [1, 1, 'customer_then_general', [5, 4, 3]],
+        ];
+    }
+
+    #[DataProvider('automaticStockSources')]
+    public function test_automatic_reservation_applies_the_saved_sources_and_fifo(int $customer, int $general, string $source, array $expected): void
+    {
+        $this->stock($this->b, '2026-05-01');
+        $this->stock(null, '2026-07-01');
+        $this->stock(null, '2026-06-01');
+        $this->stock($this->a, '2026-10-01');
+        $this->stock($this->a, '2026-09-01');
+
+        $this->postJson(route('export.delivery-plans.store'), [
+            'request_token' => (string) Str::uuid(), 'plan_code' => 'STOCK-SOURCES', 'customer_name' => $this->a->name,
+            'customer_id' => $this->a->id, 'customer_reference_version' => 1, 'delivery_deadline' => '2026-11-20', 'source_type' => 'manual',
+            'items' => [['part_number' => $this->part->part_number, 'pcs_quantity' => 30]],
+            'reserve_customer_stock' => $customer, 'reserve_general_stock' => $general,
+        ])->assertRedirect();
+        $delivery = ExportDeliveryPlan::sole();
+        $this->assertSame($source, $delivery->automaticStockSource());
+        $this->assertSame($this->a->id, $delivery->customerLink->export_customer_id);
+        $this->assertDatabaseCount('export_fulfillment_boxes', 0);
+        $location = ExportMasterLocation::create(['code' => 'STOCK-SOURCES']);
+        $planning = app(ExportPalletPlanningService::class);
+        $data = ['revision' => 0, 'delivery_revision' => 1, 'action' => 'draft',
+            'pallets' => [['master_location_id' => $location->id, 'items' => [['part_setting_id' => $this->part->id, 'box_quantity' => 3]]]]];
+        $draft = $planning->save($delivery->id, $data, $this->admin);
+        $this->assertDatabaseCount('export_fulfillment_boxes', 0);
+        $data['revision'] = $draft->revision;
+        $data['action'] = 'finalize';
+        $data['pallets'][0]['id'] = $draft->pallets()->sole()->id;
+        $planning->save($delivery->id, $data, $this->admin);
+
+        $commitments = ExportFulfillmentBox::with('stockBox.customerReservation')->orderBy('id')->get();
+        $this->assertSame(array_map(fn ($number) => sprintf('%08d', $number), $expected), $commitments->pluck('box_number')->all());
+        foreach ($commitments as $commitment) {
+            $this->assertSame($commitment->stockBox->customerReservation === null, $commitment->automatic_general_stock);
+            app(ExportCustomerStockPolicy::class)->assertCommitment($commitment);
+        }
+        $this->assertSame(0, app(\App\Services\ExportLegacyGeneralAllocationService::class)->pending()->count());
+        $this->assertDatabaseCount('export_customer_stock_exceptions', 0);
+    }
+
+    public function test_general_customer_can_save_general_stock_but_cannot_request_customer_stock(): void
+    {
+        $this->get(route('export.delivery-plans.create'))->assertOk()->assertSee('Sumber stok untuk reservasi otomatis')
+            ->assertSee('id="plan-reserve-customer" name="reserve_customer_stock" value="1" disabled', false);
+        $payload = ['request_token' => (string) Str::uuid(), 'plan_code' => 'GENERAL-STOCK', 'customer_name' => 'Penerima Eksternal',
+            'customer_reference_version' => 1, 'general_customer_name' => 'Penerima Eksternal',
+            'delivery_deadline' => '2026-11-20', 'source_type' => 'manual',
+            'items' => [['part_number' => $this->part->part_number, 'pcs_quantity' => 10]], 'reserve_general_stock' => '1'];
+        $route = route('export.delivery-plans.store');
+        $this->postJson($route, $payload + ['reserve_customer_stock' => '1'])->assertUnprocessable()
+            ->assertJsonValidationErrors('reserve_customer_stock');
+        $this->postJson($route, $payload)->assertRedirect();
+        $this->assertSame('general', ExportDeliveryPlan::sole()->automaticStockSource());
+        $this->postJson($route, $payload)->assertRedirect();
+        $this->postJson($route, array_replace($payload, ['reserve_general_stock' => '0']))->assertUnprocessable()
+            ->assertJsonValidationErrors('request_token');
+
+        $delivery = ExportDeliveryPlan::sole();
+        $update = array_replace($payload, ['request_token' => (string) Str::uuid(), 'revision' => $delivery->revision]);
+        unset($update['reserve_general_stock']);
+        $editRoute = route('export.delivery-plans.update', $delivery);
+        $this->putJson($editRoute, $update)->assertRedirect();
+        $this->assertSame('general', $delivery->fresh()->automaticStockSource());
+
+        $this->putJson($editRoute, array_replace($update, ['request_token' => (string) Str::uuid(),
+            'revision' => $delivery->fresh()->revision, 'reserve_customer_stock' => '0', 'reserve_general_stock' => '0']))->assertRedirect();
+        $this->assertSame('default', $delivery->fresh()->automaticStockSource());
+    }
+
+    public function test_later_receipts_follow_the_source_and_manual_exceptions_still_use_other_stock(): void
+    {
+        $alpha = $this->stock($this->a);
+        $beta = $this->stock($this->b);
+        $delivery = $this->plan($this->a, 2, stockSources: ['reserve_general_stock' => true]);
+        $received = app(ExportStockReceivingService::class)->receive(['box_number' => '99000001', 'part_number' => $this->part->part_number,
+            'receive_token' => (string) Str::uuid()], $this->admin);
+
+        $this->assertNull($alpha->fresh()->fulfillment);
+        $this->assertTrue($received->fulfillment->automatic_general_stock);
+        $this->assertNull($received->customerReservation);
+        $this->assertNull($received->fulfillment->allocation_notice_id);
+        $this->get(route('export.delivery-plans.show', $delivery))->assertOk()->assertSee('>Box Umum</strong>', false);
+
+        $this->postJson(route('export.customer-exceptions.store', $delivery), $this->exceptionPayload($delivery, $beta))->assertRedirect();
+        $this->assertFalse($beta->fresh()->fulfillment->automatic_general_stock);
+        $this->assertSame($beta->id, ExportCustomerStockException::sole()->export_stock_box_id);
     }
 
     public function test_receipt_ownership_is_set_before_automatic_allocation_and_never_changes_fifo(): void
@@ -178,6 +276,43 @@ class ExportCustomerReservationTest extends TestCase
             'boxes' => [$first->id => $first->fresh()->revision]]))->assertRedirect();
         $this->assertNull($first->fresh()->customerReservation);
         $this->assertDatabaseHas('export_customer_stock_events', ['stock_box_id' => $first->id, 'action' => 'owner_changed']);
+    }
+
+    public function test_reservation_search_respects_owner_and_process_filters(): void
+    {
+        $alpha = $this->stock($this->a);
+        $beta = $this->stock($this->b);
+        $general = $this->stock();
+        $this->plan($this->b, 1);
+
+        $search = function (array $filters, array $ids): void {
+            $this->get(route('export.stock.index', ['customer_view' => 'reservations'] + $filters))
+                ->assertOk()
+                ->assertViewHas('boxes', fn ($boxes) => $boxes->getCollection()->modelKeys() === $ids);
+        };
+
+        $search(['q' => $alpha->box_number, 'owner' => $this->a->id, 'process' => 'free'], [$alpha->id]);
+        $search(['q' => 'CUSTOMER-P', 'process' => 'free'], [$alpha->id, $general->id]);
+        $search(['q' => 'CUSTOMER-P', 'owner' => 'general'], [$general->id]);
+        $search(['q' => $beta->currentPallet->number, 'owner' => $this->b->id, 'process' => 'locked'], [$beta->id]);
+        $search(['q' => $beta->currentPallet->number, 'owner' => $this->a->id], []);
+        $search(['q' => 'EX-'.str_pad((string) $alpha->current_pallet_id, 6, '0', STR_PAD_LEFT)], [$alpha->id]);
+        $search(['q' => 'PLT-EXP-999999'], []);
+        $search(['q' => '   ', 'process' => 'locked'], [$beta->id]);
+    }
+
+    public function test_export_stock_search_treats_like_wildcards_as_literal_text(): void
+    {
+        $this->stock();
+        $this->part = PartSetting::create(['part_number' => 'CUSTOMER_50%!', 'qty_box' => 10]);
+        $match = $this->stock();
+
+        foreach (['%', '_', '!'] as $search) {
+            $this->get(route('export.stock.index', ['q' => $search]))
+                ->assertOk()->assertViewHas('resultCount', 1);
+            $this->get(route('export.stock.index', ['customer_view' => 'reservations', 'q' => $search]))
+                ->assertOk()->assertViewHas('boxes', fn ($boxes) => $boxes->getCollection()->modelKeys() === [$match->id]);
+        }
     }
 
     public function test_legacy_general_allocations_are_held_until_retained_or_physically_returned(): void
@@ -449,15 +584,19 @@ class ExportCustomerReservationTest extends TestCase
 
     public static function stockExceptionSources(): array
     {
-        return ['customer' => [false], 'general' => [true]];
+        return ['customer exception' => [false, false], 'general exception' => [true, false], 'automatic general' => [true, true]];
     }
 
     #[DataProvider('stockExceptionSources')]
-    public function test_shipping_an_exception_keeps_owner_and_recipient_in_immutable_audit(bool $general): void
+    public function test_shipping_from_another_source_keeps_owner_and_recipient_in_immutable_audit(bool $general, bool $automatic): void
     {
-        $this->stock($this->a);$source=$this->stock($general ? null : $this->b);$delivery=$this->plan($this->a,2);
-        $payload = array_replace($this->exceptionPayload($delivery, $source), ['source_customer_id' => $general ? 'general' : $this->b->id]);
-        app(ExportCustomerStockExceptionService::class)->create($delivery->id,$payload,$this->admin);
+        $this->stock($this->a);
+        $source = $this->stock($general ? null : $this->b);
+        $delivery = $this->plan($this->a, 2, stockSources: $automatic ? ['reserve_customer_stock' => true, 'reserve_general_stock' => true] : []);
+        if (! $automatic) {
+            $payload = array_replace($this->exceptionPayload($delivery, $source), ['source_customer_id' => $general ? 'general' : $this->b->id]);
+            app(ExportCustomerStockExceptionService::class)->create($delivery->id, $payload, $this->admin);
+        }
         $delivery=$delivery->fresh(['palletPlan.pallets.items']);$plan=$delivery->palletPlan;$pallet=$plan->pallets->first();
         $notice=\App\Models\ExportStockAllocationNotice::where('export_pallet_plan_id',$plan->id)->where('plan_revision',$plan->revision)->firstOrFail();
         app(\App\Services\ExportStockAllocationNoticeService::class)->acknowledge($delivery->id,$notice->id,$plan->revision,$this->admin);
@@ -469,7 +608,11 @@ class ExportCustomerReservationTest extends TestCase
         $this->post(route('export.fulfillment.ready',[$delivery,$pallet]),['revision'=>$plan->revision,'fulfillment_revision'=>$pallet->fulfillment_revision,
             'request_token'=>(string)Str::uuid(),'location_id'=>$pallet->master_location_id,'placement_confirmed'=>1])->assertSessionHasNoErrors()->assertRedirect();
         $this->post(route('export.fulfillment.complete',$delivery),['revision'=>$plan->revision,'request_token'=>(string)Str::uuid(),'shipped_confirmed'=>1])->assertSessionHasNoErrors()->assertRedirect();
-        $this->assertSame('consumed',ExportCustomerStockException::sole()->status);
+        if ($automatic) {
+            $this->assertDatabaseCount('export_customer_stock_exceptions', 0);
+        } else {
+            $this->assertSame('consumed', ExportCustomerStockException::sole()->status);
+        }
         $snapshot=AuditLog::where('type','export_fulfillment')->where('action','completed')->sole()->getOldValuesArray();
         $shipped=collect($snapshot['boxes'])->firstWhere('box_id',$source->id);
         $this->assertSame($general ? null : $this->b->id,$shipped['owner_customer_id']);

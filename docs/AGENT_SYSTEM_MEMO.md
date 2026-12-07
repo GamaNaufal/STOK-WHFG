@@ -1,6 +1,33 @@
 # Memo Sistem STOK WHFG untuk Agent
 
-Terakhir diverifikasi dari source code: 3 Desember 2026 (pembaruan inkremental).
+Terakhir diverifikasi dari source code: 7 Desember 2026 (pembaruan inkremental).
+
+**Pilihan sumber reservasi otomatis pada Rencana Delivery Ekspor, 7 Desember 2026**
+
+- Rencana Delivery menyimpan pilihan Box Customer dan Box Umum. Keduanya
+  kosong memakai pemilihan bawaan menurut tautan Master Customer. Box Customer
+  memakai stok milik customer tujuan. Box Umum memakai stok Umum. Jika keduanya
+  dicentang, sistem memenuhi kebutuhan per part dan kapasitas dari stok customer
+  lebih dulu, lalu stok Umum. FIFO berlaku di setiap kelompok. Untuk Customer
+  Umum, Box Customer dinonaktifkan di form dan ditolak saat validasi server.
+- Pilihan berlaku pada finalisasi pallet, alokasi penerimaan berikutnya, dan
+  rekomendasi tambahan otomatis saat revisi pallet. Penyimpanan rencana dan draft
+  pallet mencatat pilihan tanpa mereservasi box. Revisi delivery tetap mengikuti
+  pemeriksaan reservasi aktif. Mode masuk audit dan pemeriksaan token retry.
+- Komitmen otomatis yang memakai stok Umum untuk Master Customer ditandai pada
+  komitmen itu sendiri. Pemilik box tetap Umum. Tinjauan lama masih menangani
+  alokasi Umum yang belum memiliki dasar tersebut. Ambil Dari Stok Lain memakai
+  izin, sumber, dan pencatatan pengecualian manual yang berlaku.
+- Migrasi `2026_12_07_000001` dan `2026_12_07_000002` mengisi default untuk
+  rencana dan komitmen lama. Rollback menolak penghapusan pilihan atau komitmen
+  otomatis yang sudah tercatat.
+- 66 tes Laravel terarah dan 186 tes frontend lulus. Dari 274 tes terkait,
+  satu tes pengarsipan part pada draft pallet juga gagal pada Git HEAD sebelum
+  perubahan. MySQL 8.4.3 terisolasi memverifikasi default pada baris lama dan
+  pemilihan FIFO per sumber dengan query yang mengunci stok.
+- Chrome dengan data uji memeriksa centang lewat keyboard, penyimpanan, dan
+  pemulihan pilihan saat edit. Pada viewport 390 px, penggantian ke Customer
+  Umum mengosongkan dan menonaktifkan Box Customer tanpa overflow.
 
 **Ambil Dari Stok Lain untuk Stok Umum pada 3 Desember 2026**
 

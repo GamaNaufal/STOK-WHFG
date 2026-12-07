@@ -56,7 +56,7 @@ class ExportStockAllocationService
                         throw ValidationException::withMessages(['allocation' => 'Reservasi lokasi pallet tidak sesuai. Periksa perencanaan sebelum menerima box.']);
                     }
                     foreach ($boxes as $box) {
-                        $this->reserve($delivery, $pallet, $item, $box, $actor, $notice);
+                        $this->reserve($delivery, $pallet, $item, $box, $actor, $notice, automatic: true);
                         $allocated++;
                         $changed[$delivery->id] = $delivery;
                     }
@@ -80,7 +80,7 @@ class ExportStockAllocationService
         $query = ExportStockBox::where('part_setting_id', $partId)->where('pcs_quantity', $pcs)->eligible()
             ->whereDoesntHave('fulfillment')->whereNotIn('box_number', ExportPickingIssue::open()->select('box_number'))
             ->with('currentPallet')->orderBy('first_received_at')->orderBy('id');
-        return app(ExportCustomerStockPolicy::class)->candidates($query, $delivery ? app(ExportCustomerStockPolicy::class)->customerId($delivery) : null);
+        return app(ExportCustomerStockPolicy::class)->automaticCandidates($query, $delivery);
     }
 
     /** Preview only the added need. Leave FIFO stock for earlier unmet demand. */
@@ -121,7 +121,7 @@ class ExportStockAllocationService
         $items = $pallet->items()->get()->keyBy(fn ($item) => ExportBoxRequirements::key($item->part_setting_id, $item->pcs_per_box));
         foreach ($changes as $key => $change) {
             foreach ($change['candidates'] as $box) {
-                $this->reserve($delivery, $pallet, $items->get($key), $box, $actor, $notice);
+                $this->reserve($delivery, $pallet, $items->get($key), $box, $actor, $notice, automatic: true);
             }
         }
         $this->persistPickingRequirements($notice);
@@ -134,7 +134,7 @@ class ExportStockAllocationService
         ExportFulfillmentBox::whereKey($requiredIds->all())->update(['picking_required' => true]);
     }
 
-    public function reserve(ExportDeliveryPlan $delivery, ExportPlannedPallet $pallet, ExportPlannedPalletItem $item, ExportStockBox $box, User $actor, ?ExportStockAllocationNotice $notice): void
+    public function reserve(ExportDeliveryPlan $delivery, ExportPlannedPallet $pallet, ExportPlannedPalletItem $item, ExportStockBox $box, User $actor, ?ExportStockAllocationNotice $notice, bool $automatic = false): void
     {
         if (($box->state === 'stored' && (! $box->currentPallet || $box->currentPallet->retired_at || ! $box->stored_at || ! $box->stored_by))
             || ($box->state === 'received' && $box->current_pallet_id !== null)) {
@@ -145,8 +145,12 @@ class ExportStockAllocationService
             && (int) $box->currentPallet->master_location_id === $pallet->master_location_id;
         $noticeId = ! $alreadyThere && (int) $notice?->export_pallet_plan_id === (int) $pallet->export_pallet_plan_id
             ? $notice?->id : null;
+        $policy = app(ExportCustomerStockPolicy::class);
+        $automaticGeneralStock = $automatic && $delivery->allowsAutomaticGeneralStock()
+            && $policy->customerId($delivery) !== null && $policy->ownerId($box) === null;
         $commitment = ExportFulfillmentBox::create([
             'allocation_notice_id' => $noticeId,
+            'automatic_general_stock' => $automaticGeneralStock,
             'export_stock_box_id' => $box->id, 'box_number' => $box->box_number,
             'export_planned_pallet_item_id' => $item->id, 'part_setting_id' => $box->part_setting_id,
             'pcs_quantity' => $box->pcs_quantity, 'first_received_at' => $box->first_received_at,
@@ -160,6 +164,7 @@ class ExportStockAllocationService
         AuditService::record('export_stock_reservation', 'reserved', 'ExportStockBox', $box->id, $actor->id,
             [], ['box_number' => $box->box_number, 'commitment_id' => $commitment->id,
                 'delivery_id' => $delivery->id, 'planned_pallet_id' => $pallet->id,
+                'automatic_general_stock' => $automaticGeneralStock,
                 'allocation_notice_id' => $commitment->allocation_notice_id,
                 'recommendation_transaction' => $commitment->allocation_notice_id ? ExportReceivingTransactionService::code('recommendation', $commitment->allocation_notice_id, $pallet->id) : null,
                 'first_received_at' => $box->first_received_at->toDateTimeString(), 'already_at_target' => $alreadyThere],

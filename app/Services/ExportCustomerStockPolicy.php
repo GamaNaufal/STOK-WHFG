@@ -31,7 +31,23 @@ class ExportCustomerStockPolicy
             : $query->whereHas('customerReservation', fn ($r) => $r->where('export_customer_id', $customerId));
     }
 
-    public function assertForItem(ExportStockBox $box, ExportPlannedPalletItem $item, ?int $fulfillmentId = null): void
+    public function automaticCandidates(Builder $query, ?ExportDeliveryPlan $delivery): Builder
+    {
+        $source = $delivery?->automaticStockSource();
+        $customerId = $source === ExportDeliveryPlan::STOCK_SOURCE_GENERAL ? null : $this->customerId($delivery);
+        if ($source !== ExportDeliveryPlan::STOCK_SOURCE_CUSTOMER_THEN_GENERAL || $customerId === null) {
+            return $this->candidates($query, $customerId);
+        }
+
+        return $query->where(fn (Builder $box) => $box
+            ->whereHas('customerReservation', fn ($reservation) => $reservation->where('export_customer_id', $customerId))
+            ->orWhereDoesntHave('customerReservation'))
+            ->reorder()->orderByDesc(ExportBoxCustomerReservation::query()->selectRaw('COUNT(*)')
+                ->whereColumn('export_stock_box_id', 'export_stock_boxes.id'))
+            ->orderBy('first_received_at')->orderBy('id');
+    }
+
+    public function assertForItem(ExportStockBox $box, ExportPlannedPalletItem $item, ?int $fulfillmentId = null, bool $automaticGeneralStock = false): void
     {
         if (! $this->ready()) return;
         $owner = $this->ownerId($box);
@@ -39,6 +55,7 @@ class ExportCustomerStockPolicy
         $delivery = $item->pallet->palletPlan->deliveryPlan;
         $customerId = $this->customerId($delivery);
         if ($owner === $customerId) return;
+        if ($automaticGeneralStock && $owner === null && $delivery->allowsAutomaticGeneralStock()) return;
         if ($customerId === null) {
             throw ValidationException::withMessages(['customer' => 'Delivery customer Umum hanya dapat memakai stok Umum.']);
         }
@@ -57,7 +74,7 @@ class ExportCustomerStockPolicy
     {
         $commitment->loadMissing('plannedItem.pallet.palletPlan.deliveryPlan');
         if ($commitment->export_stock_box_id && ($box = ExportStockBox::find($commitment->export_stock_box_id))) {
-            $this->assertForItem($box, $commitment->plannedItem, $commitment->id);
+            $this->assertForItem($box, $commitment->plannedItem, $commitment->id, (bool) $commitment->automatic_general_stock);
         }
     }
 

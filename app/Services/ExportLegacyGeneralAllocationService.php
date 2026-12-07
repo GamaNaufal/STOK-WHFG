@@ -14,6 +14,7 @@ class ExportLegacyGeneralAllocationService
     public function pending(): Builder
     {
         return ExportFulfillmentBox::query()
+            ->where('automatic_general_stock', false)
             ->whereHas('stockBox', fn ($box) => $box->whereIn('state', ['received', 'stored'])
                 ->whereDoesntHave('customerReservation'))
             ->whereHas('plannedItem.pallet.palletPlan', fn ($plan) => $plan->whereNull('completed_at')

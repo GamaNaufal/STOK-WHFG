@@ -2,7 +2,8 @@ export const normalizeCustomer = value => String(value ?? '').trim().replace(/\s
 
 export function createCustomerReference({input, idInput, sourceInput, status, catalog = [], lookup, onChange = () => {}}) {
     const initialId = String(idInput?.value || '');
-    let trusted = initialId ? {customer_id:initialId, customer_name:input.value, label:input.value} : null;
+    const initialName = input.defaultValue ?? input.value;
+    let trusted = initialId ? {customer_id:initialId, customer_name:initialName, label:initialName} : null;
     let importError = null, explicitSelection = false, generation = 0, timer = null, controller = null;
     let generalLabel = null, stockScope = idInput ? 'pending' : 'legacy';
     const cancel = () => { generation++; clearTimeout(timer); timer = null; controller?.abort(); controller = null; };

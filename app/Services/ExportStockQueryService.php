@@ -52,23 +52,9 @@ class ExportStockQueryService
         $query = ExportStockBox::query()->whereIn('state', ['received', 'stored'])->with(self::LIST_RELATIONS);
         if (app(ExportCustomerStockPolicy::class)->ready()) $query->with('customerReservation.customer');
 
-        return $this->forCustomer($query, $filters['customer'] ?? '')
-            ->when($filters['q'] !== '', fn ($q) => $q->where(function ($s) use ($filters) {
-                $search = $filters['q'];
-                $s->where('box_number', 'like', '%'.$search.'%')->orWhere('part_number', 'like', '%'.$search.'%')
-                    ->orWhereHas('currentPallet', function ($p) use ($search) {
-                        $p->where('location_code', 'like', '%'.$search.'%')
-                            ->orWhereHas('plannedPallet.palletPlan.deliveryPlan', fn ($d) => $d->where('plan_code', 'like', '%'.$search.'%'));
-                        if (preg_match('/^pallet\s*(\d+)$/i', $search, $matches)) {
-                            $p->orWhereHas('plannedPallet', fn ($plan) => $plan->where('position', (int) $matches[1]));
-                        } elseif (preg_match('/^pallet\s+cadangan$/i', $search)) {
-                            $p->orWhereNull('export_planned_pallet_id');
-                        }
-                    });
-                if (preg_match('/^(?:PLT-EXP-(\d{3,18})|EX-(\d{6,18}))$/iD', $search, $palletCode)) {
-                    $s->orWhere('current_pallet_id', (int) ($palletCode[1] !== '' ? $palletCode[1] : $palletCode[2]));
-                }
-            }))
+        $query = $this->forCustomer($query, $filters['customer'] ?? '');
+
+        return $this->searchBoxes($query, $filters['q'])
             ->when($filters['pcs_per_box'] ?? null, fn ($q, $pcs) => $q->where('pcs_quantity', $pcs))
             ->when(($filters['part_number'] ?? '') !== '', function ($query) use ($filters) {
                 // Readiness links identify one part/capacity, typing clears pcs_per_box in the browser.
@@ -83,6 +69,35 @@ class ExportStockQueryService
             // A reservation is a future destination; it must not change physical stock filters.
             ->when($filters['location_id'], fn ($q, $id) => $q->whereHas('currentPallet', fn ($p) => $p->where('master_location_id', $id)))
             ->orderBy('first_received_at')->orderBy('id');
+    }
+
+    public function searchBoxes(Builder $query, string $search): Builder
+    {
+        if ($search === '') {
+            return $query;
+        }
+
+        $pattern = '%'.strtr($search, ['!' => '!!', '%' => '!%', '_' => '!_']).'%';
+
+        return $query->where(function (Builder $boxes) use ($search, $pattern) {
+            $boxes->whereRaw("box_number LIKE ? ESCAPE '!'", [$pattern])
+                ->orWhereRaw("part_number LIKE ? ESCAPE '!'", [$pattern])
+                ->orWhereHas('currentPallet', function (Builder $pallets) use ($search, $pattern) {
+                    $pallets->whereRaw("location_code LIKE ? ESCAPE '!'", [$pattern])
+                        ->orWhereHas('plannedPallet.palletPlan.deliveryPlan', fn (Builder $deliveries) => $deliveries
+                            ->whereRaw("plan_code LIKE ? ESCAPE '!'", [$pattern]));
+
+                    if (preg_match('/^pallet\s*(\d+)$/i', $search, $matches)) {
+                        $pallets->orWhereHas('plannedPallet', fn (Builder $plans) => $plans->where('position', (int) $matches[1]));
+                    } elseif (preg_match('/^pallet\s+cadangan$/i', $search)) {
+                        $pallets->orWhereNull('export_planned_pallet_id');
+                    }
+                });
+
+            if (preg_match('/^(?:PLT-EXP-(\d{3,18})|EX-(\d{6,18}))$/iD', $search, $palletCode)) {
+                $boxes->orWhere('current_pallet_id', (int) ($palletCode[1] !== '' ? $palletCode[1] : $palletCode[2]));
+            }
+        });
     }
 
     /** Customer ownership and a delivery commitment are independent, count their union once. */
