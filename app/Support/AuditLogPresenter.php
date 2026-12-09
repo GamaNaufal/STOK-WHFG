@@ -184,6 +184,9 @@ class AuditLogPresenter
         if (is_string($reason) && $reason !== $log->description) {
             $facts[] = ['label' => 'Alasan', 'value' => $reason === 'auto_deleted_after_last_box_removed' ? 'Box terakhir pada pallet telah dihapus.' : $reason];
         }
+        if (isset($new['batch_reference'])) {
+            $facts[] = ['label' => 'Referensi Penghapusan', 'value' => $new['batch_reference']];
+        }
 
         return [
             'action' => self::actionLabel($log->action), 'type' => self::typeLabel($log->type),

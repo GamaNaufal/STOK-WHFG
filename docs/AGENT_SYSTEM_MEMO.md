@@ -1,6 +1,30 @@
 # Memo Sistem STOK WHFG untuk Agent
 
-Terakhir diverifikasi dari source code: 7 Desember 2026 (pembaruan inkremental).
+Terakhir diverifikasi dari source code: 9 Desember 2026 (pembaruan inkremental).
+
+**Penghapusan box massal di Stok Lokal dan Ekspor, 9 Desember 2026**
+
+- Di Stok Lokal mode ID Box dan Stok Ekspor mode Box, Pilih Box memungkinkan
+  pemilihan dari tabel atau daftar ID yang ditempel. Pilih semua mencakup
+  halaman aktif. Pilihan dipertahankan di tab yang sama saat menyaring
+  atau berpindah halaman, dengan batas 100 ID per penghapusan.
+- Tinjauan menghitung box dan PCS yang bisa dihapus, menampilkan alasan per
+  box yang terhalang, dan menampilkan lokasi yang akan kosong. Admin mengisi
+  satu alasan. Konfirmasi memproses tepat anggota yang lolos pada tinjauan
+  berdasarkan token terikat pengguna, lingkup, dan masa berlaku 15 menit.
+- Izin hapus box mengikuti izin per aksi yang sudah ada. Konfirmasi mengunci
+  data dan memeriksa ulang syarat penghapusan, isi box, pallet, serta dampak
+  lokasi. Perubahan terhadap hasil tinjauan membatalkan seluruh batch.
+  Lokal memakai relasi box dan okupansi fisik, termasuk box expired yang
+  masih tersimpan. Ekspor memakai mutex inventory dan aturan stok cadangan.
+- Penghapusan tetap berupa soft delete. Audit per box menyimpan alasan,
+  petugas dan referensi yang sama. Seluruh perubahan stok, pallet/lokasi
+  dan audit diproses dalam transaksi yang sama. Tidak ada migrasi skema.
+- Verifikasi SQLite terarah lulus 57 tes dengan 837 assertion. Seluruh 186
+  tes frontend dan build Vite lulus. Chrome dengan data uji memverifikasi
+  pilihan, tempel ID, fokus keyboard, box terkunci, penghapusan dan audit
+  Lokal, serta pilihan lintas halaman, penolakan revisi yang berubah setelah
+  ditinjau, dan konfirmasi Ekspor pada viewport 390 px.
 
 **Pilihan sumber reservasi otomatis pada Rencana Delivery Ekspor, 7 Desember 2026**
 

@@ -109,6 +109,9 @@ class ExportStockHistoryService
         if (is_string($after['reason'] ?? null) && $after['reason'] !== '') {
             $details[] = 'Alasan '.$after['reason'];
         }
+        if (isset($after['batch_reference'])) {
+            $details[] = 'Referensi penghapusan '.$after['batch_reference'];
+        }
 
         return $details ? implode(' · ', $details) : null;
     }

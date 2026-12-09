@@ -5,6 +5,7 @@
 <link rel="stylesheet" href="{{ asset('css/pages/export-fulfillment.css') }}">
 <link rel="stylesheet" href="{{ asset('css/pages/export-receiving.css') }}">
 <link rel="stylesheet" href="{{ asset('css/pages/export-stock.css') }}?v={{ filemtime(public_path('css/pages/export-stock.css')) }}">
+<link rel="stylesheet" href="{{ asset('css/stock-bulk-delete.css') }}?v={{ filemtime(public_path('css/stock-bulk-delete.css')) }}">
 @include('shared.partials.segmented-navigation-assets')
 @endsection
 @section('content')
@@ -42,6 +43,9 @@
         <p class="stock-scope-note">Ringkasan mengikuti customer, nomor part, pencarian dan lokasi, sebelum filter kategori atau keterikatan delivery.</p>
         <div id="stock-customer-readiness" aria-busy="false">@include('export.stock.customer-readiness')</div>
     </section>
+    @if(auth()->user()->canAccess('export_stock_delete_box'))
+        @include('shared.partials.stock-bulk-delete-dialog', ['routePrefix' => 'export.stock.box-delete-batch'])
+    @endif
     <section class="plan-panel">
         <form method="GET" action="{{ route('export.stock.index') }}" id="export-stock-filters" class="stock-toolbar" aria-label="Pencarian dan filter stok ekspor">
             <button type="submit" hidden>Terapkan filter</button>
@@ -119,4 +123,9 @@
 </div>
 @include('export.stock.box-modal')
 @endsection
-@section('scripts')@vite('resources/js/export-stock-receiving.js')@endsection
+@section('scripts')
+@vite('resources/js/export-stock-receiving.js')
+@if(auth()->user()->canAccess('export_stock_delete_box'))
+    <script defer src="{{ asset('js/pages/stock-bulk-delete.js') }}?v={{ filemtime(public_path('js/pages/stock-bulk-delete.js')) }}"></script>
+@endif
+@endsection

@@ -159,13 +159,13 @@ class ExportStockAdminService
         });
     }
 
-    private function removeBox(ExportStockBox $box, ?ExportStockPallet $pallet, string $reason, User $actor): void
+    private function removeBox(ExportStockBox $box, ?ExportStockPallet $pallet, string $reason, User $actor, array $batchAudit = []): void
     {
         $before = $this->snapshot($box, $pallet);
         $box->update(['state' => 'removed', 'current_pallet_id' => null, 'revision' => $box->revision + 1]);
         $box->delete();
         AuditService::record('export_stock_admin', 'deleted', 'ExportStockBox', $box->id, $actor->id,
-            $before, ['state' => 'removed', 'reason' => $reason, 'deleted_at' => $box->deleted_at->toDateTimeString()],
+            $before, ['state' => 'removed', 'reason' => $reason, 'deleted_at' => $box->deleted_at->toDateTimeString()] + $batchAudit,
             'Box ekspor dihapus dari stok aktif.');
     }
 
@@ -184,6 +184,70 @@ class ExportStockAdminService
             $this->removeBox($box, $pallet, $data['reason'], $actor);
             if ($pallet && ! $pallet->boxes()->exists()) {
                 $this->retire($pallet);
+            }
+        });
+    }
+
+    public function inspectBoxDeletion(array $numbers, bool $lock = false): array
+    {
+        $boxes = ExportStockBox::with('currentPallet.location')->whereIn('box_number', $numbers)->orderBy('id')
+            ->when($lock, fn ($query) => $query->lockForUpdate())->get();
+        $byNumber = $boxes->keyBy(fn (ExportStockBox $box) => 'box:'.$box->box_number);
+        $rows = [];
+        $selected = collect();
+        $emptyPallets = [];
+
+        foreach ($numbers as $number) {
+            $box = $byNumber->get('box:'.$number);
+            if (! $box) {
+                $rows[] = ['number' => $number, 'reason' => 'Box tidak ditemukan atau sudah dihapus.'];
+                continue;
+            }
+
+            $pallet = $box->currentPallet;
+            $reason = $this->boxBlockReason($box);
+            if ($reason === null) {
+                $selected->put($box->id, $box);
+            }
+
+            $rows[] = [
+                'id' => $box->id,
+                'number' => $number,
+                'part' => $box->part_number,
+                'pcs' => $box->pcs_quantity,
+                'pallets' => $pallet ? [[
+                    'id' => $pallet->id,
+                    'label' => $pallet->display_name,
+                    'location' => $pallet->location_code,
+                ]] : [],
+                'version' => [$box->revision, $box->expiry_label, $pallet?->master_location_id],
+                'reason' => $reason,
+            ];
+        }
+
+        $pallets = $selected->pluck('currentPallet')->filter()->unique('id')->sortBy('id');
+        foreach ($pallets as $pallet) {
+            if (! $pallet->boxes()->whereNotIn('id', $selected->keys()->all())->exists()) {
+                $emptyPallets[] = ['id' => $pallet->id, 'location' => $pallet->location_code];
+            }
+        }
+
+        return ['rows' => $rows, 'empty_pallets' => $emptyPallets, 'boxes' => $selected, 'pallets' => $pallets];
+    }
+
+    public function deleteBoxBatch(array $review, User $actor, StockBoxDeletionBatch $batch): void
+    {
+        app(ExportInventoryService::class)->transaction(function () use ($review, $actor, $batch) {
+            $selection = $this->inspectBoxDeletion($review['numbers'], true);
+            $batch->assertCurrent($review, $selection);
+
+            foreach ($selection['boxes']->sortKeys() as $box) {
+                $this->removeBox($box, $box->currentPallet, $review['reason'], $actor, ['batch_reference' => $review['reference']]);
+            }
+
+            $pallets = $selection['pallets']->keyBy('id');
+            foreach ($selection['empty_pallets'] as $emptyPallet) {
+                $this->retire($pallets->get($emptyPallet['id']));
             }
         });
     }

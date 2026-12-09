@@ -118,6 +118,8 @@ Route::middleware(['auth', 'active', 'features'])->group(function () {
         Route::get('stock/{stockBox}/manage', [$stockAdmin, 'box'])->whereNumber('stockBox')->name('stock.box-manage');
         Route::patch('stock/{stockBox}', [$stockAdmin, 'updateBox'])->whereNumber('stockBox')->name('stock.box-update');
         Route::delete('stock/{stockBox}', [$stockAdmin, 'deleteBox'])->whereNumber('stockBox')->name('stock.box-delete');
+        Route::post('stock/box-deletions/preview', [$stockAdmin, 'previewBoxDeletion'])->name('stock.box-delete-batch-preview');
+        Route::post('stock/box-deletions', [$stockAdmin, 'deleteBoxBatch'])->name('stock.box-delete-batch-confirm');
         Route::get('stock/pallets/{pallet}/manage', [$stockAdmin, 'pallet'])->whereNumber('pallet')->name('stock.pallet-manage');
         Route::patch('stock/pallets/{pallet}/limit', [$stockAdmin, 'updatePalletLimit'])->whereNumber('pallet')->name('stock.pallet-limit');
         Route::delete('stock/pallets/{pallet}', [$stockAdmin, 'deletePallet'])->whereNumber('pallet')->name('stock.pallet-delete');
@@ -263,6 +265,8 @@ Route::middleware(['auth', 'active', 'features'])->group(function () {
     });
 
     Route::group([], function () {
+        Route::post('/stock-view/box-deletions/preview', [StockViewController::class, 'previewBoxDeletion'])->name('stock-view.box-delete-batch-preview');
+        Route::post('/stock-view/box-deletions', [StockViewController::class, 'deleteBoxBatch'])->name('stock-view.box-delete-batch-confirm');
         Route::delete('/stock-view/boxes/{boxId}', [StockViewController::class, 'deleteBox'])->name('stock-view.box-delete');
         Route::delete('/stock-view/pallets/{palletId}', [StockViewController::class, 'deletePallet'])->name('stock-view.pallet-delete');
     });

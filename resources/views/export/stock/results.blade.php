@@ -1,3 +1,6 @@
+@php
+    $canSelectBoxes = $filters['mode'] === 'box' && auth()->user()->canAccess('export_stock_delete_box');
+@endphp
 <div class="plan-panel-heading">
     <h2>{{ $filters['mode']==='pallet' ? 'Stok berdasarkan pallet' : 'Daftar stok ekspor' }}</h2>
     <span>{{ $resultCount }} box
@@ -5,7 +8,13 @@
             · {{ $palletGroups->total() }} kelompok
         @endif
     </span>
+    @if($canSelectBoxes)
+        <button type="button" class="btn btn-outline-primary" data-bulk-toggle aria-pressed="false" hidden>Pilih Box</button>
+    @endif
 </div>
+@if($canSelectBoxes)
+    @include('shared.partials.stock-bulk-delete-controls')
+@endif
 @if($filters['mode']==='pallet')
     <div class="plan-table-scroll stock-pallet-overview" role="region" tabindex="0" aria-label="Daftar pallet ekspor">
         <table class="table plan-table">
@@ -40,6 +49,6 @@
     </div>
     @if($palletGroups->hasPages())<div class="plan-panel-body">{{ $palletGroups->links('pagination::bootstrap-5') }}</div>@endif
 @else
-    @include('export.stock.table', ['showPhysical' => true])
+    @include('export.stock.table', ['showPhysical' => true, 'showBulkSelection' => $canSelectBoxes])
     @if($boxes->hasPages())<div class="plan-panel-body">{{ $boxes->links('pagination::bootstrap-5') }}</div>@endif
 @endif

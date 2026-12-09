@@ -6,6 +6,7 @@ use App\Models\ExportStockBox;
 use App\Models\ExportStockPallet;
 use App\Models\PartSetting;
 use App\Models\User;
+use App\Services\StockBoxDeletionBatch;
 use App\Services\ExportStockAdminService;
 use App\Services\ExportStockHistoryService;
 use Illuminate\Http\Request;
@@ -66,6 +67,24 @@ class ExportStockAdminController extends Controller
 
         return redirect()->route('export.stock.box-history', ['box_number' => $stockBox->box_number])
             ->with('success', 'Box dihapus dari stok aktif. Riwayat tetap tersedia.');
+    }
+
+    public function previewBoxDeletion(Request $request, ExportStockAdminService $service, StockBoxDeletionBatch $batch)
+    {
+        abort_unless($this->actor($request)->canAccess('export_stock_delete_box'), 403);
+
+        return response()->json($batch->review($request, ExportStockBox::INVENTORY_SCOPE,
+            $service->inspectBoxDeletion($batch->numbers($request))));
+    }
+
+    public function deleteBoxBatch(Request $request, ExportStockAdminService $service, StockBoxDeletionBatch $batch)
+    {
+        $actor = $this->actor($request);
+        abort_unless($actor->canAccess('export_stock_delete_box'), 403);
+        $review = $batch->confirmation($request, ExportStockBox::INVENTORY_SCOPE);
+        $service->deleteBoxBatch($review, $actor, $batch);
+
+        return response()->json(['count' => count($review['numbers']), 'reference' => $review['reference']]);
     }
 
     public function pallet(Request $request, ExportStockPallet $pallet, ExportStockAdminService $service)

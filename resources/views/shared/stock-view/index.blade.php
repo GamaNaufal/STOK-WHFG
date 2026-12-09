@@ -7,6 +7,7 @@
 @include('shared.stock-view.partials.styles')
 <link href="{{ asset('css/stock-view-toolbar.css') }}" rel="stylesheet">
 <link href="{{ asset('css/stock-view-results.css') }}" rel="stylesheet">
+<link href="{{ asset('css/stock-bulk-delete.css') }}?v={{ filemtime(public_path('css/stock-bulk-delete.css')) }}" rel="stylesheet">
 @endsection
 
 @section('content')
@@ -46,6 +47,12 @@
 </div>
 
 @include('shared.stock-view.partials.toolbar')
+@php
+    $canSelectBoxes = $viewMode === 'box_id' && auth()->user()->canAccess('stock_delete_box');
+@endphp
+@if($canSelectBoxes)
+    @include('shared.partials.stock-bulk-delete-dialog', ['routePrefix' => 'stock-view.box-delete-batch'])
+@endif
 
 <div class="row mb-4 g-3">
     <div class="col-6 col-md-3">
@@ -143,6 +150,9 @@
                         <div>
                             <i class="bi bi-table"></i> Daftar Stok Tersedia
                         </div>
+                        @if($canSelectBoxes)
+                            <button type="button" class="btn btn-light" data-bulk-toggle aria-pressed="false" hidden>Pilih Box</button>
+                        @endif
                         @if(in_array($viewMode, ['part', 'pallet'], true))
                             <div class="d-flex align-items-center gap-2 flex-wrap justify-content-end">
                                 <span style="font-size: 12px; opacity: 0.85; font-weight: 500;">Urut ditambahkan</span>
@@ -158,12 +168,18 @@
                         @endif
                     </div>
                 </div>
+                @if($canSelectBoxes)
+                    @include('shared.partials.stock-bulk-delete-controls')
+                @endif
 
                 <div class="table-responsive" tabindex="0" role="region" aria-label="Tabel stok, geser untuk melihat kolom lainnya">
                     <table class="table table-hover mb-0" style="margin-bottom: 0;">
                         <caption class="visually-hidden">Hasil stok berdasarkan {{ ['part' => 'part number', 'box_id' => 'ID Box', 'pallet' => 'pallet', 'not_full' => 'box not full'][$viewMode] ?? $viewMode }}</caption>
                         <thead style="background: #f9fafb; border-bottom: 2px solid #e5e7eb;">
                             <tr>
+                                @if($canSelectBoxes)
+                                    @include('shared.partials.stock-bulk-delete-cell')
+                                @endif
                                 @if($viewMode === 'part')
                                     <th scope="col" style="color: #0C7779; font-weight: 700; padding: 16px 20px; font-size: 13px; text-transform: uppercase;">
                                         <a href="{{ $sortUrl($sortToggle('part_asc', 'part_desc')) }}" class="stock-sort-link is-left {{ in_array($sortMode, ['part_asc', 'part_desc'], true) ? 'is-active' : '' }}">
@@ -352,6 +368,13 @@
                                 @endphp
                                 @foreach($groupedByBoxId as $boxData)
                                     <tr style="border-bottom: 1px solid #e5e7eb; transition: all 0.3s ease;">
+                                        @if($canSelectBoxes)
+                                            @if(isset($boxData['box_id'], $boxData['box_number']))
+                                                @include('shared.partials.stock-bulk-delete-cell', ['number' => $boxData['box_number']])
+                                            @else
+                                                <td data-bulk-cell hidden></td>
+                                            @endif
+                                        @endif
                                         <td style="padding: 16px 20px; color: #1f2937; font-weight: 700;">
                                             <span style="background: linear-gradient(135deg, #f0f4f8 0%, #e0f2fe 100%); color: #0C7779; padding: 8px 14px; border-radius: 10px; font-size: 13px; font-weight: 700; display: inline-block; box-shadow: 0 2px 4px rgba(12, 119, 121, 0.1);">
                                                 <span class="stock-identity">{{ $boxData['box_number'] ?? 'Legacy' }}</span>
@@ -530,4 +553,7 @@
 
 @section('scripts')
 @include('shared.stock-view.partials.scripts')
+@if($canSelectBoxes)
+    <script defer src="{{ asset('js/pages/stock-bulk-delete.js') }}?v={{ filemtime(public_path('js/pages/stock-bulk-delete.js')) }}"></script>
+@endif
 @endsection

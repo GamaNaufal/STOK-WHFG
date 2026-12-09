@@ -14,10 +14,13 @@ use App\Models\PalletItem;
 use App\Models\PartSetting;
 use App\Models\StockInput;
 use App\Models\StockWithdrawal;
+use App\Models\User;
 use App\Services\AuditService;
 use App\Services\PalletDeliveryLockService;
+use App\Services\StockBoxDeletionBatch;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 
@@ -126,16 +129,17 @@ class StockViewController extends Controller
         return $user && in_array($user->role, ['admin_warehouse', 'supervisi', 'admin'], true);
     }
 
-    private function isBoxLockedByActivePicking(int $boxId): bool
+    private function isBoxLockedByActivePicking(int $boxId, bool $lock = false): bool
     {
-        return DB::table('delivery_pick_items')
+        $query = DB::table('delivery_pick_items')
             ->join('delivery_pick_sessions', 'delivery_pick_sessions.id', '=', 'delivery_pick_items.pick_session_id')
             ->where('delivery_pick_items.box_id', $boxId)
-            ->whereIn('delivery_pick_sessions.status', ['pending', 'scanning', 'blocked', 'approved'])
-            ->exists();
+            ->whereIn('delivery_pick_sessions.status', ['pending', 'scanning', 'blocked', 'approved']);
+
+        return $lock ? $query->lockForUpdate()->first(['delivery_pick_items.id']) !== null : $query->exists();
     }
 
-    private function getBoxMutationBlockReason(Box $box): ?string
+    private function getBoxMutationBlockReason(Box $box, bool $lock = false): ?string
     {
         if (\App\Models\ExpiredBoxHandling::where('source_box_id', $box->id)->exists()) {
             return 'Box memiliki riwayat QA/packing. Gunakan halaman penanganan expired.';
@@ -144,7 +148,7 @@ class StockViewController extends Controller
             return 'Box sudah di-assign ke delivery dan tidak dapat diubah atau dihapus.';
         }
 
-        if ($this->isBoxLockedByActivePicking((int) $box->id)) {
+        if ($this->isBoxLockedByActivePicking((int) $box->id, $lock)) {
             return 'Box sedang digunakan dalam sesi picking dan tidak dapat diubah atau dihapus.';
         }
 
@@ -1395,108 +1399,7 @@ class StockViewController extends Controller
             if ($blockingBox) {
                 throw new \RuntimeException('Pallet tidak dapat diubah karena box '.$blockingBox->box_number.' sedang dalam proses delivery aktif.');
             }
-            $affectedPalletIds = $pallets->pluck('id')->map(fn ($id) => (int) $id)->values();
-
-            $oldValues = [
-                'box_id' => $box->id,
-                'box_number' => $box->box_number,
-                'part_number' => $box->part_number,
-                'pcs_quantity' => (int) $box->pcs_quantity,
-                'stored_at' => optional($box->created_at)->format('Y-m-d H:i:s'),
-                'pallets' => $pallets->map(fn ($p) => [
-                    'id' => $p->id,
-                    'pallet_number' => $p->pallet_number,
-                ])->values()->all(),
-            ];
-
-            foreach ($pallets as $pallet) {
-                $item = PalletItem::where('pallet_id', $pallet->id)
-                    ->where('part_number', $box->part_number)
-                    ->lockForUpdate()
-                    ->first();
-
-                if ($item) {
-                    $item->box_quantity = max(0, (int) $item->box_quantity - 1);
-                    $item->pcs_quantity = max(0, (int) $item->pcs_quantity - (int) $box->pcs_quantity);
-
-                    if ((int) $item->box_quantity === 0 && (int) $item->pcs_quantity === 0) {
-                        $item->delete();
-                    } else {
-                        $item->save();
-                    }
-                }
-            }
-
-            // Keep historical stock input mappings intact by using soft delete.
-            $box->delete();
-
-            $autoDeletedPallets = collect();
-
-            foreach ($affectedPalletIds as $palletId) {
-                $pallet = Pallet::whereKey($palletId)->lockForUpdate()->first();
-                if (! $pallet) {
-                    continue;
-                }
-
-                $remainingStoredBoxes = $pallet->storedBoxes()
-                    ->lockForUpdate()
-                    ->count();
-
-                if ($remainingStoredBoxes === 0) {
-                    $palletNumber = (string) $pallet->pallet_number;
-
-                    \App\Models\MasterLocation::where('current_pallet_id', $palletId)
-                        ->update([
-                            'is_occupied' => false,
-                            'current_pallet_id' => null,
-                            'updated_at' => now(),
-                        ]);
-
-                    $pallet->stockLocation()->delete();
-                    $pallet->delete();
-                    $autoDeletedPallets->push([
-                        'id' => $palletId,
-                        'pallet_number' => $palletNumber,
-                    ]);
-
-                    \App\Services\AuditService::log(
-                        'other',
-                        'pallet_deleted_by_stock_view',
-                        'Pallet',
-                        $palletId,
-                        [
-                            'pallet_id' => $palletId,
-                            'pallet_number' => $palletNumber,
-                            'reason' => 'auto_deleted_after_last_box_removed',
-                        ],
-                        [
-                            'deleted' => true,
-                            'deleted_by_role' => $user->role,
-                            'trigger' => 'delete_box',
-                        ],
-                        sprintf('Pallet %s terhapus otomatis karena box terakhir dihapus', $palletNumber)
-                    );
-
-                    continue;
-                }
-
-                // Removed wipe-and-rebuild logic to preserve legacy stock.
-                // PalletItem updates are handled incrementally above.
-            }
-
-            AuditService::log(
-                'other',
-                'box_deleted_by_stock_view',
-                'Box',
-                (int) $boxId,
-                $oldValues,
-                [
-                    'deleted' => true,
-                    'deleted_by_role' => $user->role,
-                    'auto_deleted_pallets' => $autoDeletedPallets->all(),
-                ],
-                sprintf('Box %s dihapus dari stok aktif (soft delete) melalui stock view', $oldValues['box_number'] ?? (string) $boxId)
-            );
+            $this->removeStockBox($box, $pallets, $user);
 
             DB::commit();
         } catch (\Throwable $e) {
@@ -1512,6 +1415,201 @@ class StockViewController extends Controller
             'success' => true,
             'message' => 'Box berhasil dihapus dari stok aktif dan stok telah diperbarui.',
         ]);
+    }
+
+    public function previewBoxDeletion(Request $request, StockBoxDeletionBatch $batch)
+    {
+        $actor = $request->user();
+        abort_unless($this->canDeleteStock($actor) && $actor->canAccess('stock_delete_box'), 403);
+
+        return response()->json($batch->review($request, Box::INVENTORY_SCOPE,
+            $this->inspectBoxDeletion($batch->numbers($request))));
+    }
+
+    public function deleteBoxBatch(Request $request, StockBoxDeletionBatch $batch)
+    {
+        $actor = $request->user();
+        abort_unless($this->canDeleteStock($actor) && $actor->canAccess('stock_delete_box'), 403);
+        $review = $batch->confirmation($request, Box::INVENTORY_SCOPE);
+
+        DB::transaction(function () use ($batch, $review, $actor) {
+            $selection = $this->inspectBoxDeletion($review['numbers'], true);
+            $batch->assertCurrent($review, $selection);
+
+            foreach ($selection['boxes']->sortKeys() as $box) {
+                $this->removeStockBox($box, $selection['pallets']->get($box->id), $actor, $review);
+            }
+        }, 3);
+
+        return response()->json(['count' => count($review['numbers']), 'reference' => $review['reference']]);
+    }
+
+    private function inspectBoxDeletion(array $numbers, bool $lock = false): array
+    {
+        $boxes = Box::whereIn('box_number', $numbers)->orderBy('id')
+            ->when($lock, fn ($query) => $query->lockForUpdate())->get();
+        $byNumber = $boxes->keyBy(fn (Box $box) => 'box:'.$box->box_number);
+        $palletsByBox = collect();
+        $selected = collect();
+        $emptyPallets = [];
+        $rows = [];
+
+        foreach ($numbers as $number) {
+            $box = $byNumber->get('box:'.$number);
+            if (! $box) {
+                $rows[] = ['number' => $number, 'reason' => 'Box tidak ditemukan atau sudah dihapus.'];
+                continue;
+            }
+
+            $pallets = $box->pallets()->orderBy('pallets.id')
+                ->when($lock, fn ($query) => $query->lockForUpdate())->get();
+            $pallets->load(['stockLocation', 'currentLocation']);
+            $palletsByBox->put($box->id, $pallets);
+            $reason = $box->is_withdrawn || $box->expired_status === 'handled'
+                ? 'Box sudah keluar dari penyimpanan.' : $this->getBoxMutationBlockReason($box, $lock);
+            if ($blockingBox = $this->palletDeliveryLockService->blockingBoxForPallets($pallets->modelKeys(), $lock)) {
+                $reason ??= 'Pallet terkunci oleh proses delivery box '.$blockingBox->box_number.'.';
+            }
+            if ($reason === null) {
+                $selected->put($box->id, $box);
+            }
+
+            $rows[] = [
+                'id' => $box->id,
+                'number' => $number,
+                'part' => $box->part_number,
+                'pcs' => (int) $box->pcs_quantity,
+                'pallets' => $pallets->map(fn (Pallet $pallet) => [
+                    'id' => $pallet->id,
+                    'label' => $pallet->pallet_number,
+                    'location' => $pallet->currentLocation?->code ?? $pallet->stockLocation?->warehouse_location,
+                ])->all(),
+                'version' => [$box->getRawOriginal('updated_at'), $box->expired_status, $box->isExpiryUnavailable()],
+                'reason' => $reason,
+            ];
+        }
+
+        $affectedPallets = $palletsByBox->only($selected->keys()->all())->flatten(1)->unique('id')->sortBy('id');
+        foreach ($affectedPallets as $pallet) {
+            $remaining = $pallet->storedBoxes()->whereNotIn('boxes.id', $selected->keys()->all());
+            if (! $remaining->when($lock, fn ($query) => $query->lockForUpdate())->first(['boxes.id'])) {
+                $emptyPallets[] = [
+                    'id' => $pallet->id,
+                    'location' => $pallet->currentLocation?->code ?? $pallet->stockLocation?->warehouse_location,
+                ];
+            }
+        }
+
+        return ['rows' => $rows, 'empty_pallets' => $emptyPallets, 'boxes' => $selected, 'pallets' => $palletsByBox];
+    }
+
+    private function removeStockBox(Box $box, Collection $pallets, User $user, ?array $batch = null): void
+    {
+        $affectedPalletIds = $pallets->pluck('id')->map(fn ($id) => (int) $id)->values();
+
+        $oldValues = [
+            'box_id' => $box->id,
+            'box_number' => $box->box_number,
+            'part_number' => $box->part_number,
+            'pcs_quantity' => (int) $box->pcs_quantity,
+            'stored_at' => optional($box->created_at)->format('Y-m-d H:i:s'),
+            'pallets' => $pallets->map(fn ($p) => [
+                'id' => $p->id,
+                'pallet_number' => $p->pallet_number,
+            ])->values()->all(),
+        ];
+
+        foreach ($pallets as $pallet) {
+            $item = PalletItem::where('pallet_id', $pallet->id)
+                ->where('part_number', $box->part_number)
+                ->lockForUpdate()
+                ->first();
+
+            if ($item) {
+                $item->box_quantity = max(0, (int) $item->box_quantity - 1);
+                $item->pcs_quantity = max(0, (int) $item->pcs_quantity - (int) $box->pcs_quantity);
+
+                if ((int) $item->box_quantity === 0 && (int) $item->pcs_quantity === 0) {
+                    $item->delete();
+                } else {
+                    $item->save();
+                }
+            }
+        }
+
+        // Keep historical stock input mappings intact by using soft delete.
+        $box->delete();
+
+        $autoDeletedPallets = collect();
+        $batchAudit = $batch ? ['batch_reference' => $batch['reference'], 'reason' => $batch['reason']] : [];
+
+        foreach ($affectedPalletIds as $palletId) {
+            $pallet = Pallet::whereKey($palletId)->lockForUpdate()->first();
+            if (! $pallet) {
+                continue;
+            }
+
+            $remainingStoredBoxes = $pallet->storedBoxes()
+                ->lockForUpdate()
+                ->count();
+
+            if ($remainingStoredBoxes === 0) {
+                $palletNumber = (string) $pallet->pallet_number;
+
+                \App\Models\MasterLocation::where('current_pallet_id', $palletId)
+                    ->update([
+                        'is_occupied' => false,
+                        'current_pallet_id' => null,
+                        'updated_at' => now(),
+                    ]);
+
+                $pallet->stockLocation()->delete();
+                $pallet->delete();
+                $autoDeletedPallets->push([
+                    'id' => $palletId,
+                    'pallet_number' => $palletNumber,
+                ]);
+
+                AuditService::record(
+                    'other',
+                    'pallet_deleted_by_stock_view',
+                    'Pallet',
+                    $palletId,
+                    $user->id,
+                    [
+                        'pallet_id' => $palletId,
+                        'pallet_number' => $palletNumber,
+                        'reason' => 'auto_deleted_after_last_box_removed',
+                    ],
+                    [
+                        'deleted' => true,
+                        'deleted_by_role' => $user->role,
+                        'trigger' => 'delete_box',
+                    ] + $batchAudit,
+                    sprintf('Pallet %s terhapus otomatis karena box terakhir dihapus', $palletNumber)
+                );
+
+                continue;
+            }
+
+            // Removed wipe-and-rebuild logic to preserve legacy stock.
+            // PalletItem updates are handled incrementally above.
+        }
+
+        AuditService::record(
+            'other',
+            'box_deleted_by_stock_view',
+            'Box',
+            (int) $box->id,
+            $user->id,
+            $oldValues,
+            [
+                'deleted' => true,
+                'deleted_by_role' => $user->role,
+                'auto_deleted_pallets' => $autoDeletedPallets->all(),
+            ] + $batchAudit,
+            sprintf('Box %s dihapus dari stok aktif (soft delete) melalui stock view', $oldValues['box_number'] ?? (string) $box->id)
+        );
     }
 
     public function deletePallet(Request $request, $palletId)
