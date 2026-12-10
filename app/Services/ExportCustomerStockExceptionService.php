@@ -36,7 +36,7 @@ class ExportCustomerStockExceptionService
     public function preview(int $deliveryId, int $itemId, ?int $sourceId = null): array
     {
         [$delivery, $plan, $item] = $this->context($deliveryId, $itemId);
-        $remaining = max(0, $item->box_quantity - $item->fulfillmentBoxes()->count());
+        $remaining = max(0, $item->box_quantity - $item->fulfillmentBoxes()->count() - $item->pendingReplacements()->count());
         $normal = app(ExportStockAllocationService::class)->revisionCandidates($item->pallet, $item->part_setting_id, $item->pcs_per_box, $remaining);
         $shortage = max(0, $remaining - $normal->count());
         $sources = app(ExportCustomerService::class)->options()->where('id', '!=', app(ExportCustomerStockPolicy::class)->customerId($delivery));
@@ -74,7 +74,7 @@ class ExportCustomerStockExceptionService
             }
             // Consume normal stock first under the same inventory lock; never borrow beyond a current shortage.
             app(ExportStockAllocationService::class)->allocate($actor, [(int) $item->part_setting_id], $notice);
-            $shortage = max(0, $item->box_quantity - $item->fulfillmentBoxes()->count());
+            $shortage = max(0, $item->box_quantity - $item->fulfillmentBoxes()->count() - $item->pendingReplacements()->count());
             $ids = array_map('intval', array_keys($data['boxes']));
             if (! $ids || count($ids) > $shortage) $this->fail('Jumlah box pengecualian melebihi kekurangan terkini. Tinjau ulang ketersediaan stok.');
             $boxes = $this->sourceQuery($item, $sourceId)->limit(count($ids))->lockForUpdate()->get();
@@ -82,18 +82,29 @@ class ExportCustomerStockExceptionService
             foreach ($boxes as $box) {
                 app(ExportCustomerReservationService::class)->assertEditable($box);
                 if ($box->revision !== (int) ($data['boxes'][$box->id] ?? -1)) $this->fail('Box sumber berubah, muat ulang tinjauan.');
-                $snapshot = ['box_number' => $box->box_number, 'identity_cycle' => $box->identity_cycle, 'owner_customer_id' => $sourceId,
-                    'owner_customer_name' => $box->customer_owner_label, 'recipient_customer_id' => app(ExportCustomerStockPolicy::class)->customerId($delivery),
-                    'recipient_customer_name' => $delivery->customer_name, 'part_number' => $box->part_number, 'pcs_quantity' => $box->pcs_quantity];
-                $exception = ExportCustomerStockException::updateOrCreate(['export_stock_box_id' => $box->id], ['export_customer_id' => $sourceId,
-                    'export_delivery_plan_id' => $delivery->id, 'export_planned_pallet_item_id' => $item->id, 'fulfillment_id' => null,
-                    'identity_cycle' => $box->identity_cycle, 'status' => 'active', 'revision' => ((int) ExportCustomerStockException::where('export_stock_box_id', $box->id)->value('revision')) + 1,
-                    'authorized_by' => $actor->id, 'reason' => trim($data['reason']), 'snapshot' => $snapshot]);
+                $exception = $this->authorizeBox($delivery, $item, $box, $sourceId, $actor, $data['reason']);
                 app(ExportStockAllocationService::class)->reserve($delivery, $item->pallet, $item, $box, $actor, $notice);
                 app(ExportCustomerReservationService::class)->event($box, 'exception_created', $actor->id, [], $exception->fresh()->toArray(), $data['reason']);
             }
             return ['count' => $boxes->count(), 'notice_id' => $notice->id];
         });
+    }
+
+    /** Record permission for one stock box under the inventory mutex, before creating its commitment. */
+    public function authorizeBox(ExportDeliveryPlan $delivery, ExportPlannedPalletItem $item, ExportStockBox $box, ?int $sourceId, User $actor, string $reason): ExportCustomerStockException
+    {
+        abort_unless($actor->canAccess('export_stock_customer_exception'), 403);
+        app(ExportCustomerReservationService::class)->assertWrites();
+        $snapshot = ['box_number' => $box->box_number, 'identity_cycle' => $box->identity_cycle, 'owner_customer_id' => $sourceId,
+            'owner_customer_name' => $box->customer_owner_label, 'recipient_customer_id' => app(ExportCustomerStockPolicy::class)->customerId($delivery),
+            'recipient_customer_name' => $delivery->customer_name, 'part_number' => $box->part_number, 'pcs_quantity' => $box->pcs_quantity];
+
+        return ExportCustomerStockException::updateOrCreate(['export_stock_box_id' => $box->id], [
+            'export_customer_id' => $sourceId, 'export_delivery_plan_id' => $delivery->id,
+            'export_planned_pallet_item_id' => $item->id, 'fulfillment_id' => null, 'identity_cycle' => $box->identity_cycle,
+            'status' => 'active', 'revision' => ((int) ExportCustomerStockException::where('export_stock_box_id', $box->id)->value('revision')) + 1,
+            'authorized_by' => $actor->id, 'reason' => trim($reason), 'snapshot' => $snapshot,
+        ]);
     }
 
     public function cancel(int $deliveryId, int $id, array $data, User $actor): array

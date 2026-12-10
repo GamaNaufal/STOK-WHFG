@@ -10,18 +10,17 @@
 @endsection
 
 @section('stock-body')
-@if($blocked)
-    <p class="alert alert-warning" role="status">{{ $blocked }}</p>
-@else
-    @if($box->reactivated_until)
-        <p class="alert alert-info">Data box hasil packing mengikuti histori QA dan packing.</p>
-    @else
-        <section class="plan-panel" aria-labelledby="box-edit-title">
-            <div class="plan-panel-heading"><h2 id="box-edit-title">Edit data box</h2></div>
-            <form class="plan-panel-body" method="POST" action="{{ route('export.stock.box-update', $box) }}" data-export-stock-confirm
-                data-confirm-title="Simpan perubahan box?" data-confirm-message="Perubahan akan diterapkan pada ID Box {{ $box->box_number }}." data-confirm-button="Ya, simpan">
-                @csrf @method('PATCH')
-                <input type="hidden" name="revision" value="{{ $box->revision }}">
+@if(auth()->user()->canAccess('export_stock_edit'))
+    <section class="plan-panel" aria-labelledby="box-edit-title">
+        <div class="plan-panel-heading"><h2 id="box-edit-title">Edit data box</h2></div>
+        <form class="plan-panel-body" method="POST" action="{{ route('export.stock.box-update', $box) }}" data-export-stock-confirm
+            data-confirm-title="Simpan perubahan box?" data-confirm-message="Perubahan akan diterapkan pada ID Box {{ $box->box_number }}." data-confirm-button="Ya, simpan">
+            @csrf @method('PATCH')
+            <input type="hidden" name="revision" value="{{ $box->revision }}">
+            @if($editLocked)
+                <p class="alert alert-info">Detail box sedang dikunci oleh proses stok.</p>
+            @endif
+            <fieldset @disabled($editLocked)>
                 <div class="row g-3 mb-3">
                     <div class="col-md-5">
                         <label class="form-label" for="edit-export-part">Nomor part</label>
@@ -40,17 +39,24 @@
                 <p class="plan-help mb-3">Waktu masuk memengaruhi FIFO dan umur stok. Perubahan PCS mengikuti standar part dan alur persetujuan Box Not Full.</p>
                 @include('export.stock.admin-confirmation', ['reasonId' => 'box-edit-reason', 'method' => 'PATCH'])
                 <button class="btn btn-primary" type="submit">Simpan perubahan</button>
-            </form>
-        </section>
-    @endif
+            </fieldset>
+        </form>
+    </section>
+@endif
+
+@if(auth()->user()->canAccess('export_stock_delete_box'))
     <section class="plan-panel" aria-labelledby="box-delete-title">
         <div class="plan-panel-heading"><h2 id="box-delete-title">Hapus box</h2></div>
         <form class="plan-panel-body" method="POST" action="{{ route('export.stock.box-delete', $box) }}" data-export-stock-confirm data-delete
-            data-confirm-title="Hapus ID Box {{ $box->box_number }}?" data-confirm-message="Box akan keluar dari stok aktif. Jika ini box terakhir pada pallet cadangan, lokasinya akan dibebaskan." data-confirm-button="Ya, hapus box">
+            data-confirm-title="Hapus ID Box {{ $box->box_number }}?" data-confirm-message="Box akan dikeluarkan dari stok aktif dan penghapusan dicatat di riwayat." data-confirm-button="Ya, hapus box">
             @csrf @method('DELETE')
             <input type="hidden" name="revision" value="{{ $box->revision }}">
             <p class="plan-help mb-3">ID Box, jejak perpindahan, dan alasan penghapusan akan tersedia di riwayat.</p>
             @include('export.stock.admin-confirmation', ['reasonId' => 'box-delete-reason', 'method' => 'DELETE'])
+            <div class="form-check mb-3">
+                <input class="form-check-input" type="checkbox" id="box-physically-removed" name="physically_removed" value="1" required @checked(old('physically_removed'))>
+                <label class="form-check-label" for="box-physically-removed">Box sudah dipisahkan dari stok yang bisa dipakai.</label>
+            </div>
             <button class="btn btn-outline-danger" type="submit">Hapus box</button>
         </form>
     </section>

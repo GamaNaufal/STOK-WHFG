@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\ExportDamagedBoxReplacement;
 use App\Models\ExportFulfillmentBox;
 use App\Models\ExportMasterLocation;
 use App\Models\ExportNotFullRequest;
@@ -96,14 +97,12 @@ class ExportStockAdminService
         }
     }
 
-    private function box(int $id, int $revision): ExportStockBox
+    private function lockedBox(int $id, int $revision): ExportStockBox
     {
         $box = ExportStockBox::whereKey($id)->lockForUpdate()->firstOrFail();
         if ($box->revision !== $revision) {
             $this->fail('Data box sudah berubah. Tinjau ulang sebelum mengonfirmasi.');
         }
-        $this->assertMutableBoxes(collect([$box]), $box->currentPallet);
-
         return $box;
     }
 
@@ -116,7 +115,8 @@ class ExportStockAdminService
     public function updateBox(int $id, array $data, User $actor): void
     {
         app(ExportInventoryService::class)->transaction(function () use ($id, $data, $actor) {
-            $box = $this->box($id, (int) $data['revision']);
+            $box = $this->lockedBox($id, (int) $data['revision']);
+            $this->assertMutableBoxes(collect([$box]), $box->currentPallet);
             if ($box->reactivated_until !== null) {
                 $this->fail('Data box hasil packing mengikuti histori QA dan packing.');
             }
@@ -172,19 +172,32 @@ class ExportStockAdminService
     private function retire(ExportStockPallet $pallet): void
     {
         $location = $pallet->location;
-        $pallet->update(['master_location_id' => null, 'retired_at' => now()]);
+        $pallet->update(['master_location_id' => null, 'export_planned_pallet_id' => null, 'retired_at' => now()]);
         $location->update(['is_occupied' => false]);
     }
 
-    public function deleteBox(int $id, array $data, User $actor): void
+    /** The caller holds the inventory mutex and has validated the box and its pallet. */
+    public function archiveBox(ExportStockBox $box, string $reason, User $actor, array $audit = []): void
     {
-        app(ExportInventoryService::class)->transaction(function () use ($id, $data, $actor) {
-            $box = $this->box($id, (int) $data['revision']);
-            $pallet = $box->currentPallet;
-            $this->removeBox($box, $pallet, $data['reason'], $actor);
-            if ($pallet && ! $pallet->boxes()->exists()) {
-                $this->retire($pallet);
+        $pallet = $box->currentPallet;
+        $this->removeBox($box, $pallet, $reason, $actor, $audit);
+        if ($pallet && ! $pallet->boxes()->exists()) {
+            $this->retire($pallet);
+        }
+    }
+
+    public function deleteBox(int $id, array $data, User $actor): ?ExportDamagedBoxReplacement
+    {
+        return app(ExportInventoryService::class)->transaction(function () use ($id, $data, $actor) {
+            $box = $this->lockedBox($id, (int) $data['revision']);
+            if ($box->fulfillment) {
+                return app(ExportDamagedBoxService::class)->removeCommittedBox($box, $data, $actor);
             }
+
+            $this->assertMutableBoxes(collect([$box]), $box->currentPallet);
+            $this->archiveBox($box, $data['reason'], $actor);
+
+            return null;
         });
     }
 

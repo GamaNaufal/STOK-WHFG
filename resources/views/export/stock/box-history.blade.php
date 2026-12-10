@@ -36,6 +36,9 @@
         <div class="plan-panel-heading">
             <div><h2 id="export-box-timeline">ID Box {{ $box->box_number }}</h2><p class="plan-help mb-0">Penggunaan {{ $box->identity_cycle }} · {{ $box->part_number }} · {{ number_format($box->pcs_quantity, 0, ',', '.') }} PCS</p></div>
             @if($box->trashed())
+                @if($damageReplacement)
+                    <a class="btn btn-outline-primary" href="{{ route('export.stock.damaged-replacement', $damageReplacement) }}">{{ $damageReplacement->replacement_box_id ? 'Lihat Box Pengganti' : 'Pilih Box Pengganti' }}</a>
+                @endif
                 <span class="badge text-bg-secondary">{{ $box->state === 'shipped' ? 'Sudah keluar gudang' : 'Diarsipkan' }}</span>
             @else
                 <a class="btn btn-outline-primary" href="{{ route('export.stock.box-manage', $box) }}">Kelola box</a>

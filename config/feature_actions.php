@@ -68,7 +68,7 @@ return [
     'export_picking_return' => ['export_stock_input', 'Konfirmasi pengembalian issue ekspor', ['export.receiving.picking.return'], 'Menyelesaikan penempatan pengembalian setelah approval.'],
     'export_stock_export' => ['export_stock_manage', 'Unduh stok ekspor', ['export.stock.export'], 'Mengunduh stok ekspor sesuai izin baca.'],
     'export_stock_edit' => ['export_stock_manage', 'Koreksi box ekspor', ['export.stock.box-manage', 'export.stock.box-update'], 'Mengubah part, PCS atau tanggal FIFO sesuai perlindungan box.'],
-    'export_stock_delete_box' => ['export_stock_manage', 'Hapus box ekspor', ['export.stock.box-delete', 'export.stock.box-delete-batch-*'], 'Menghapus box cadangan yang layak dengan alasan dan audit.'],
+    'export_stock_delete_box' => ['export_stock_manage', 'Hapus box ekspor', ['export.stock.box-delete', 'export.stock.box-delete-batch-*', 'export.stock.damaged-*'], 'Mengeluarkan box dari stok. Box rusak yang terikat delivery memakai alur penggantian per pallet.'],
     'export_stock_pallet_limit' => ['export_stock_manage', 'Ubah batas kapasitas pallet ekspor', ['export.stock.pallet-manage', 'export.stock.pallet-limit'], 'Mengatur batas jumlah box pada pallet cadangan.'],
     'export_stock_delete_pallet' => ['export_stock_manage', 'Hapus pallet ekspor', ['export.stock.pallet-delete'], 'Menghapus pallet cadangan beserta isi yang diizinkan.'],
     'export_stock_history' => ['export_stock_manage', 'Lihat riwayat box ekspor', ['export.stock.box-history'], 'Membaca pergerakan, reservasi dan penanganan box.'],

@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\ExportDamagedBoxReplacement;
 use App\Models\ExportDeliveryPlan;
 use App\Models\ExportFulfillmentBox;
 use App\Services\ExportFulfillmentService;
@@ -81,8 +82,11 @@ class ExportFulfillmentController extends Controller
             ->whereHas('plannedItem.pallet', fn ($query) => $query->where('export_pallet_plan_id', $overview->plan_id))
             ->orderBy('first_received_at')->orderBy('box_number')->paginate(25)->withQueryString();
         foreach ($boxes as $box) $box->display_status = $service->boxState($box);
+        $pendingDamage = ExportDamagedBoxReplacement::pending()->with(['damagedBox', 'item'])
+            ->whereHas('item.pallet', fn ($query) => $query->where('export_pallet_plan_id', $overview->plan_id))
+            ->get()->groupBy(fn ($replacement) => $replacement->item->export_planned_pallet_id);
         return view('export.fulfillment.show', ['delivery' => $deliveryPlan, 'overview' => $overview,
             'metrics' => $service->displayMetrics($overview), 'pallets' => $pallets, 'boxes' => $boxes,
-            'states' => $service::STATES]);
+            'states' => $service::STATES, 'pendingDamage' => $pendingDamage]);
     }
 }

@@ -118,6 +118,8 @@ Route::middleware(['auth', 'active', 'features'])->group(function () {
         Route::get('stock/{stockBox}/manage', [$stockAdmin, 'box'])->whereNumber('stockBox')->name('stock.box-manage');
         Route::patch('stock/{stockBox}', [$stockAdmin, 'updateBox'])->whereNumber('stockBox')->name('stock.box-update');
         Route::delete('stock/{stockBox}', [$stockAdmin, 'deleteBox'])->whereNumber('stockBox')->name('stock.box-delete');
+        Route::get('stock/damaged-replacements/{replacement}', [$stockAdmin, 'damagedReplacement'])->whereNumber('replacement')->name('stock.damaged-replacement');
+        Route::post('stock/damaged-replacements/{replacement}', [$stockAdmin, 'assignDamagedReplacement'])->whereNumber('replacement')->name('stock.damaged-assign');
         Route::post('stock/box-deletions/preview', [$stockAdmin, 'previewBoxDeletion'])->name('stock.box-delete-batch-preview');
         Route::post('stock/box-deletions', [$stockAdmin, 'deleteBoxBatch'])->name('stock.box-delete-batch-confirm');
         Route::get('stock/pallets/{pallet}/manage', [$stockAdmin, 'pallet'])->whereNumber('pallet')->name('stock.pallet-manage');

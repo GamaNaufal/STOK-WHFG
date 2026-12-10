@@ -25,7 +25,7 @@ class ExportStockAllocationService
             ->orderBy('id')->lockForUpdate()->get();
         $plans = ExportPalletPlan::whereIn('export_delivery_plan_id', $deliveries->modelKeys())
             ->where('status', 'final')->with(['reservations', 'pallets.location',
-                'pallets.items' => fn ($q) => $q->withCount('fulfillmentBoxes')])
+                'pallets.items' => fn ($q) => $q->withCount(['fulfillmentBoxes', 'pendingReplacements'])])
             ->orderBy('id')->lockForUpdate()->get()->keyBy('export_delivery_plan_id');
         $allocated = 0;
         $changed = [];
@@ -42,7 +42,7 @@ class ExportStockAllocationService
                     if ($partIds !== null && ! in_array($item->part_setting_id, $partIds, true)) {
                         continue;
                     }
-                    $remaining = $item->box_quantity - $item->fulfillment_boxes_count;
+                    $remaining = $item->box_quantity - $item->fulfillment_boxes_count - $item->pending_replacements_count;
                     if ($remaining <= 0) {
                         continue;
                     }
@@ -77,14 +77,18 @@ class ExportStockAllocationService
 
     public function availableBoxes(int $partId, int $pcs, ?ExportDeliveryPlan $delivery = null): Builder
     {
-        $query = ExportStockBox::where('part_setting_id', $partId)->where('pcs_quantity', $pcs)->eligible()
+        return app(ExportCustomerStockPolicy::class)->automaticCandidates($this->unassignedBoxes($partId, $pcs), $delivery);
+    }
+
+    public function unassignedBoxes(int $partId, int $pcs): Builder
+    {
+        return ExportStockBox::where('part_setting_id', $partId)->where('pcs_quantity', $pcs)->eligible()
             ->whereDoesntHave('fulfillment')->whereNotIn('box_number', ExportPickingIssue::open()->select('box_number'))
             ->with('currentPallet')->orderBy('first_received_at')->orderBy('id');
-        return app(ExportCustomerStockPolicy::class)->automaticCandidates($query, $delivery);
     }
 
     /** Preview only the added need. Leave FIFO stock for earlier unmet demand. */
-    public function revisionCandidates(ExportPlannedPallet $pallet, int $partId, int $pcs, int $count): Collection
+    public function revisionCandidates(ExportPlannedPallet $pallet, int $partId, int $pcs, int $count, ?Builder $available = null): Collection
     {
         $plan = $pallet->palletPlan;
         $delivery = $plan->deliveryPlan;
@@ -99,19 +103,19 @@ class ExportStockAllocationService
                                     ->orWhere(fn ($tie) => $tie->where('delivery_deadline', $deadline)->where('id', '<', $delivery->id)))));
                 });
             })
-            ->with('pallet.palletPlan.deliveryPlan')->withCount('fulfillmentBoxes')->get()
+            ->with('pallet.palletPlan.deliveryPlan')->withCount(['fulfillmentBoxes', 'pendingReplacements'])->get()
             ->sortBy(fn ($row) => [$row->pallet->palletPlan->deliveryPlan->delivery_deadline->format('Y-m-d'),
                 $row->pallet->palletPlan->deliveryPlan->id, $row->pallet->position, $row->id]);
         // Eligibility differs per customer. Consume earlier demands in one shared simulation.
         $used = [];
         foreach ($prior as $row) {
-            $need = max(0, $row->box_quantity - $row->fulfillment_boxes_count);
+            $need = max(0, $row->box_quantity - $row->fulfillment_boxes_count - $row->pending_replacements_count);
             if (! $need) continue;
             $taken = $this->availableBoxes($partId, $pcs, $row->pallet->palletPlan->deliveryPlan)
                 ->whereNotIn('export_stock_boxes.id', $used)->limit($need)->pluck('export_stock_boxes.id')->all();
             $used = array_merge($used, $taken);
         }
-        return $this->availableBoxes($partId, $pcs, $delivery)->whereNotIn('export_stock_boxes.id', $used)
+        return ($available ?? $this->availableBoxes($partId, $pcs, $delivery))->whereNotIn('export_stock_boxes.id', $used)
             ->whereDoesntHave('currentPallet', fn ($source) => $source->whereNotNull('export_planned_pallet_id'))->limit($count)->get();
     }
 
@@ -134,7 +138,7 @@ class ExportStockAllocationService
         ExportFulfillmentBox::whereKey($requiredIds->all())->update(['picking_required' => true]);
     }
 
-    public function reserve(ExportDeliveryPlan $delivery, ExportPlannedPallet $pallet, ExportPlannedPalletItem $item, ExportStockBox $box, User $actor, ?ExportStockAllocationNotice $notice, bool $automatic = false): void
+    public function reserve(ExportDeliveryPlan $delivery, ExportPlannedPallet $pallet, ExportPlannedPalletItem $item, ExportStockBox $box, User $actor, ?ExportStockAllocationNotice $notice, bool $automatic = false, bool $manualReplacement = false): void
     {
         if (($box->state === 'stored' && (! $box->currentPallet || $box->currentPallet->retired_at || ! $box->stored_at || ! $box->stored_by))
             || ($box->state === 'received' && $box->current_pallet_id !== null)) {
@@ -168,6 +172,7 @@ class ExportStockAllocationService
                 'allocation_notice_id' => $commitment->allocation_notice_id,
                 'recommendation_transaction' => $commitment->allocation_notice_id ? ExportReceivingTransactionService::code('recommendation', $commitment->allocation_notice_id, $pallet->id) : null,
                 'first_received_at' => $box->first_received_at->toDateTimeString(), 'already_at_target' => $alreadyThere],
-            'Box ekspor direservasi sesuai tenggat, nomor pallet, dan FIFO.');
+            $manualReplacement ? 'Box pengganti dipilih manual dan direservasi untuk pallet delivery.'
+                : 'Box ekspor direservasi sesuai tenggat, nomor pallet, dan FIFO.');
     }
 }

@@ -1,6 +1,43 @@
 # Memo Sistem STOK WHFG untuk Agent
 
-Terakhir diverifikasi dari source code: 9 Desember 2026 (pembaruan inkremental).
+Terakhir diverifikasi dari source code: 10 Desember 2026 (pembaruan inkremental).
+
+**Penggantian box rusak pada delivery ekspor, 10 Desember 2026**
+
+- Lihat Stok Ekspor → Lihat Box → Kelola Box menampilkan satu form Hapus Box
+  untuk stok bebas maupun box teralokasi. Setelah konfirmasi, server mengecek
+  alokasi terkini di transaksi inventory, membuka riwayat untuk stok bebas
+  atau Pilih Box Pengganti untuk stok teralokasi. Admin memilih ID asli,
+  mengisi alasan, dan mengonfirmasi box sudah dipisahkan dari stok fisik.
+  Box yang sedang dipicking, telah ditempatkan, atau berada di pallet siap dapat
+  ditangani. Issue picking terbuka pada box dan penyiapan Not Full tetap dikunci.
+  Penyatuan form terverifikasi di 27 tes Laravel dengan 366 assertions.
+- Pengeluaran melepas satu komitmen, mengarsipkan box, dan membuka kesiapan
+  pallet tujuan saja dalam transaksi inventory. Jumlah kebutuhan delivery
+  tetap menjadi acuan. Jika pallet fisik kosong, okupansi dilepas dan klaim
+  lokasi untuk pallet rencana tetap tersedia bagi penempatan pengganti.
+- Halaman Pilih Box Pengganti bisa dilanjutkan dari detail delivery maupun
+  riwayat ID Box. Slot penggantian dicatat agar alokasi umum tidak mengisinya
+  sebelum admin memilih. Revisi yang mengurangi kebutuhan menutup slot
+  penggantian yang sudah tidak diperlukan.
+- FIFO memakai sumber stok otomatis rencana dan prioritas kebutuhan existing.
+  Pemilihan manual menerima kandidat bebas dengan part dan PCS yang sesuai.
+  Pemilik stok terlihat. Pemakaian pemilik berbeda memakai izin Ambil Dari
+  Stok Lain, alasan wajib, dan pengecualian yang terikat ke box/delivery.
+  Pengganti masuk transaksi picking/penempatan, lalu pallet dikonfirmasi siap.
+- Migrasi `2026_12_10_000001` menambah hubungan box rusak, item pallet,
+  dan box pengganti. Pengeluaran, alasan, pemilihan, dan penggunaan sumber
+  lain masuk audit. Rollback ditolak jika riwayat penggantian sudah ada.
+- Verifikasi SQLite terarah lulus 107 tes dengan 1.100 assertions, termasuk
+  penghapusan box saat picking, FIFO menurut sumber stok, pemilihan manual
+  lintas customer, dan konfirmasi siap ulang satu pallet. Seluruh 186 tes
+  frontend dan build Vite lulus. Demo Chrome mengonfirmasi alur penghapusan,
+  pilihan pengganti, dan status kesiapan dua pallet pada database uji.
+- Seeder lokal `ExportDamagedBoxDemoSeeder` membuat skenario DEMO-RUSAK-FIFO
+  dan DEMO-RUSAK-MANUAL, masing-masing dengan dua pallet siap. ID box untuk
+  simulasi rusak pada pallet kedua adalah 00984102 dan 00984202. Migrasi dan
+  data demo terverifikasi pada MySQL Laragon `stock`, 10 Desember 2026.
+  Menjalankan seeder lagi mempertahankan hasil percobaan sebelumnya.
 
 **Penghapusan box massal di Stok Lokal dan Ekspor, 9 Desember 2026**
 

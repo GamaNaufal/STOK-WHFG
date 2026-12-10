@@ -286,6 +286,14 @@ class ExportFulfillmentRevisionService
                 $item->delete();
             } elseif ($item) {
                 $item->update(['box_quantity' => $row['after']]);
+                if ($row['after'] < $row['before']) {
+                    $uncovered = max(0, $item->box_quantity - $item->fulfillmentBoxes()->count());
+                    $obsolete = $item->pendingReplacements()->count() - $uncovered;
+                    if ($obsolete > 0) {
+                        $ids = $item->pendingReplacements()->orderByDesc('id')->limit($obsolete)->pluck('id');
+                        $item->pendingReplacements()->whereKey($ids->all())->update(['cancelled_at' => now()]);
+                    }
+                }
             } else {
                 $pallet->items()->create(['part_setting_id' => $row['part_id'], 'part_number' => $row['part_number'],
                     'pcs_per_box' => $row['pcs'], 'box_quantity' => $row['after']]);

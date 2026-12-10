@@ -35,6 +35,18 @@
                         @if(app(\App\Services\ExportCustomerStockPolicy::class)->ready() && !$pallet->ready_at && auth()->user()->canAccess('export_stock_customer_exception') && app(\App\Services\ExportCustomerStockPolicy::class)->customerId($delivery))<a class="btn btn-sm btn-outline-primary mt-2" href="{{ route('export.customer-exceptions.preview', [$delivery, 'item_id'=>$item->item_id]) }}">Ambil Dari Stok Lain</a>@endif</td></tr>
                     @empty<tr><td colspan="6">Pembagian pallet belum diisi.</td></tr>@endforelse
                 </tbody></table></div>
+                @if($pm['unreserved'] > 0 && $overview->fulfillment_status !== 'paused')
+                    @foreach($pendingDamage->get($pallet->id, []) as $replacement)
+                        @if($entry['items']->firstWhere('item_id', $replacement->item_id)?->metrics['unreserved'] > 0)
+                            <div class="plan-panel-body d-flex flex-wrap gap-2 align-items-center">
+                                <span><strong>Menunggu Box Pengganti</strong> · ID Box rusak {{ $replacement->damagedBox->box_number }}</span>
+                                @if(auth()->user()->canAccess('export_stock_delete_box'))
+                                    <a class="btn btn-outline-primary" href="{{ route('export.stock.damaged-replacement', $replacement) }}">Pilih Box Pengganti</a>
+                                @endif
+                            </div>
+                        @endif
+                    @endforeach
+                @endif
                 <div class="plan-panel-body d-flex flex-wrap gap-2 align-items-center">
                     @if($pallet->ready_at)<span class="fulfillment-status fulfillment-status-complete">Siap · {{ $pallet->ready_at->format('d/m/Y H:i') }} · Lokasi {{ $pallet->location_code }}</span>@endif
                     @if($overview->fulfillment_status !== 'paused' && $pm['required'] > 0 && $pm['fulfilled'] === $pm['required'] && !$pm['invalid'] && !$pm['excess'])

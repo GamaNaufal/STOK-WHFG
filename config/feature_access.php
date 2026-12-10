@@ -147,4 +147,5 @@ $config['features']['export_stock_customer_exception'] = ['label' => 'Ambil Dari
     'routes' => ['export.customer-exceptions.*'], 'roles' => [], 'requires' => ['export_fulfillment'],
     'description' => 'Mengizinkan box dari Stok Umum atau customer lain untuk satu delivery, dengan alasan wajib tanpa mengubah pemilik.'];
 $config['lookups']['export.customers.options'] = ['export_delivery_plans', 'export_stock_input', 'export_stock_view', 'export_customers'];
+$config['lookups']['export.stock.box-manage'] = ['export_stock_edit', 'export_stock_delete_box'];
 return $config;
