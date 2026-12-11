@@ -45,7 +45,12 @@ class ExportBoxRequirements
 
     public static function catalog(ExportDeliveryPlan $delivery): \Illuminate\Support\Collection
     {
-        return $delivery->items->flatMap(function ($item) {
+        return self::catalogForItems($delivery->items);
+    }
+
+    public static function catalogForItems(\Illuminate\Support\Collection $items): \Illuminate\Support\Collection
+    {
+        return $items->flatMap(function ($item) {
             $base = ['part_setting_id' => $item->part_setting_id, 'part_number' => $item->part_number];
 
             return collect(self::composition($item))->map(fn ($r) => $base + ['pcs_per_box' => $r['pcs_per_box'],

@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\ExportCustomerStockException;
+use App\Models\ExportDeliveryRevision;
 use App\Models\ExportFulfillmentBox;
 use App\Models\ExportPickingIssue;
 use App\Models\User;
@@ -42,6 +43,7 @@ class ExportLegacyGeneralAllocationService
                 }
                 $box = $commitment->stockBox;
                 $pallet = $commitment->plannedItem->pallet;
+                ExportDeliveryRevision::assertPalletAvailable($pallet->id);
                 $delivery = $pallet->palletPlan->deliveryPlan;
                 if ($box->revision !== (int) $data['box_revision'] || $pallet->fulfillment_revision !== (int) $data['pallet_revision']) {
                     throw ValidationException::withMessages(['allocation' => 'Stok atau pallet berubah. Tinjau lagi posisi dan status box.']);

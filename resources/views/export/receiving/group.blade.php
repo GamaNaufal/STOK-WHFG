@@ -11,6 +11,9 @@
 <section class="plan-panel receiving-result-group" @unless($group['planned']) data-spare-part-group @else data-planned-target="{{ $group['physical_pallet_id'] }}" data-planned-current="{{ $group['load']['current'] }}" data-planned-incoming="{{ $group['load']['incoming'] }}" @endunless>
     <div class="plan-panel-heading"><div><h3>{{ $group['planned'] ? 'Pallet '.$group['planned']->position.' · '.$group['planned']->location_code : 'Part '.$group['part_number'] }}</h3>@if($group['delivery'])<p class="plan-help">{{ $group['delivery']->plan_code ?? 'Rencana delivery' }} · {{ $group['delivery']->customer_name }} · {{ $group['delivery']->delivery_deadline->format('d/m/Y') }}</p>@else<p class="plan-help">Stok cadangan · Belum mendapat alokasi rencana</p>@endif</div><strong>{{ $group['boxes']->count() }} box</strong></div>
     @if($group['delivery'])
+        <div class="plan-panel-body">
+            @include('export.print.pallet-actions', ['plannedTarget' => $group['planned'], 'deliveryTarget' => $group['delivery']])
+        </div>
         <x-delivery-announcement-notes :delivery="$group['delivery']" surface="export_receiving" :boxes="$group['boxes']->pluck('box_number')"
             :parts="$group['boxes']->pluck('part_number')" :context="$receipt['code'].' · Pallet '.$group['planned']->position" class="mx-3 mt-3" />
     @endif
@@ -26,6 +29,14 @@
     @unless($group['planned'])<details class="receiving-box-history" @if($group['pending']->isEmpty()) open @endif><summary>Status {{ $group['boxes']->count() }} box pada part ini</summary>@endunless
     <div class="plan-table-scroll" role="region" tabindex="0" aria-label="Daftar box dalam kelompok penempatan"><table class="table plan-table"><thead><tr><th>ID Box</th><th>Nomor part / PCS</th><th>Posisi saat ini</th><th>Status</th></tr></thead><tbody>@foreach($group['boxes'] as $box)<tr><th scope="row">{{ $box->box_number }}</th><td>{{ $box->part_number }}<small class="fulfillment-customer">{{ number_format($box->pcs_quantity, 0, ',', '.') }} PCS</small></td><td>{{ $box->currentPallet ? $box->currentPallet->display_name.' · '.$box->currentPallet->location_code : 'Belum ditempatkan' }}</td><td>@if($group['redirected']->contains('id', $box->id))<span class="fulfillment-status fulfillment-status-paused">Di transaksi rekomendasi FIFO</span>@elseif($group['qa']->has($box->id))<span class="fulfillment-status fulfillment-status-attention">{{ $box->state === 'handling' ? 'Dalam penanganan QA' : 'Expired · Perlu penanganan QA' }}</span>@else @include('export.receiving.box-status') @endif</td></tr>@endforeach</tbody></table></div>
     @unless($group['planned'])</details>@endunless
+    @unless($group['planned'])
+        @foreach($group['boxes']->pluck('currentPallet')->filter()->unique('id') as $receivedPallet)
+            <div class="plan-panel-body">
+                <p class="plan-help">{{ $receivedPallet->number }} · {{ $receivedPallet->location_code }}</p>
+                @include('export.print.pallet-actions', ['physicalTarget' => $receivedPallet])
+            </div>
+        @endforeach
+    @endunless
     @if($group['waiting']->isNotEmpty())<p class="alert alert-info mx-3">{{ $group['waiting']->count() }} box menunggu Oke pada tinjauan stok FIFO.@if(auth()->user()->canAccess('export_pallet_plans')) <a href="{{ route('export.pallet-plans.show', $group['delivery']) }}">Buka tinjauan perencanaan</a>.@endif</p>@endif
     @if($group['picking_issue'])
         <div class="alert alert-danger mx-3"><strong>Pengambilan diblokir oleh issue ekspor #{{ $group['picking_issue']->id }}.</strong><p>Approval admin dan konfirmasi penempatan pengembalian harus diselesaikan dahulu.</p><a class="btn btn-outline-primary" href="{{ route('export.receiving.picking.show', array_filter(['pallet'=>$group['picking_issue']->export_planned_pallet_id, 'notice'=>data_get($group['picking_issue']->context, 'allocation_notice_id')])) }}">Lihat arahan pengembalian</a></div>

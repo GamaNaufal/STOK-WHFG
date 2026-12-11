@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\ExportDeliveryPlan;
+use App\Models\ExportDeliveryRevision;
 use App\Models\PartSetting;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
@@ -33,6 +34,11 @@ class ExportDeliveryPlanService
         }
         if (($stockSource = $this->requestedStockSource($data)) !== null) {
             $identity['automatic_stock_source'] = $stockSource;
+        }
+        foreach (['revision_reason', 'additional_pallet_id', 'pending_revision_id'] as $field) {
+            if (! empty($data[$field])) {
+                $identity[$field] = $data[$field];
+            }
         }
         return hash('sha256', json_encode([
             'actor' => $actor->id, 'target' => $id, 'revision' => $id ? (int) $data['revision'] : null,
@@ -66,9 +72,10 @@ class ExportDeliveryPlanService
         return $state;
     }
 
-    public function save(array $data, User $actor, ?int $id = null): ExportDeliveryPlan
+    public function save(array $data, User $actor, ?int $id = null, ?array $adjustment = null): ExportDeliveryPlan
     {
-        return app(ExportInventoryService::class)->transaction(function () use ($data, $actor, $id) {
+        return app(ExportInventoryService::class)->transaction(function () use ($data, $actor, $id, $adjustment) {
+            $submitted = $data;
             $token = $data['request_token'] ?? null;
             $hash = $token ? $this->requestHash($data, $actor, $id) : null;
             if ($token && ($previous = DB::table('export_delivery_plan_requests')->where('request_token', $token)->first())) {
@@ -78,9 +85,19 @@ class ExportDeliveryPlanService
                 // Resolve successful retries before checking current revision, master capacity or archive status.
                 return ExportDeliveryPlan::withTrashed()->with('items')->findOrFail($previous->export_delivery_plan_id);
             }
+            if ($token && ! $adjustment && ($previous = ExportDeliveryRevision::where('request_token', $token)->first())) {
+                if ($previous->status !== 'pending' || ! hash_equals($previous->request_hash, $hash)) {
+                    throw ValidationException::withMessages(['request_token' => 'Formulir revisi sudah berubah. Muat ulang formulir sebelum menyimpan.']);
+                }
+
+                return ExportDeliveryPlan::with('items')->findOrFail($previous->delivery_id);
+            }
             $plan = $id ? ExportDeliveryPlan::with('items')->lockForUpdate()->findOrFail($id) : new ExportDeliveryPlan;
             if ($id && ($plan->status !== 'draft' || $plan->revision !== (int) $data['revision'])) {
                 throw ValidationException::withMessages(['revision' => 'Rencana sudah berubah. Muat ulang halaman sebelum menyimpan.']);
+            }
+            if ($id && ! $adjustment && (int) $plan->pendingRevision()->value('id') !== (int) ($data['pending_revision_id'] ?? 0)) {
+                throw ValidationException::withMessages(['revision' => 'Usulan revisi sudah berubah. Tinjau usulan terbaru sebelum menyimpan kembali.']);
             }
             $before = $id ? $this->snapshot($plan) : [];
             $customerReady = app(ExportCustomerStockPolicy::class)->ready();
@@ -132,9 +149,6 @@ class ExportDeliveryPlanService
                 if (! $customerReady) throw ValidationException::withMessages(['customer_id' => 'Master customer belum tersedia.']);
                 $masterCustomer = $customerId === $previousCustomerId ? \App\Models\ExportCustomer::findOrFail($customerId) : app(ExportCustomerService::class)->active($customerId);
             }
-            if ($id && $previousCustomerId !== $customerId && \App\Models\ExportFulfillmentBox::whereHas('plannedItem.pallet.palletPlan', fn ($q) => $q->where('export_delivery_plan_id', $plan->id))->exists()) {
-                throw ValidationException::withMessages(['customer_id' => 'Customer delivery berkomitmen tidak boleh diganti sebelum komitmen dilepas.']);
-            }
             $existing = $id ? $plan->items->keyBy('part_setting_id') : collect();
             $numbers = array_column($data['items'], 'part_number');
             $parts = PartSetting::with('documentNumbers')->where(fn ($q) => $q->whereIn('part_number', $numbers)
@@ -175,11 +189,14 @@ class ExportDeliveryPlanService
                     $errors["items.{$index}.pcs_quantity"] = 'Kapasitas box pada master bersama belum valid.';
                     continue;
                 }
+                $sameQuantity = $existing->get($part->id)?->pcs_quantity === $quantity;
                 $items[] = ['part_setting_id' => $part->id, 'part_number' => $part->part_number,
                     'document_part_number' => $row['part_number'] === $part->part_number
                         ? ($existing->get($part->id)?->document_part_number ?? $row['part_number']) : $row['part_number'],
                     'position' => $index + 1, 'pcs_quantity' => $quantity,
-                    'pcs_per_box' => $capacity, 'box_quantity' => (int) ceil($quantity / $capacity), 'not_full_pcs' => $quantity % $capacity];
+                    'pcs_per_box' => $capacity, 'box_quantity' => $sameQuantity ? $existing[$part->id]->box_quantity : (int) ceil($quantity / $capacity),
+                    'not_full_pcs' => $sameQuantity ? $existing[$part->id]->not_full_pcs : $quantity % $capacity,
+                    'box_composition' => $sameQuantity ? $existing[$part->id]->box_composition : null];
             }
             if ($errors) {
                 throw ValidationException::withMessages($errors);
@@ -189,7 +206,7 @@ class ExportDeliveryPlanService
             if (DB::table('export_delivery_plan_codes')->where('code',$code)->when($id,fn($q)=>$q->where('export_delivery_plan_id','!=',$id))->exists()) {
                 throw ValidationException::withMessages(['plan_code' => 'Kode rencana delivery sudah pernah digunakan. Gunakan kode lain, kode tetap unik setelah selesai, dibatalkan atau diarsipkan.']);
             }
-            $plan->fill([
+            $attributes = [
                 'plan_code' => $code,
                 'customer_name' => $masterCustomer ? ($id && $previousCustomerId === $customerId ? $plan->customer_name : $masterCustomer->name) : trim($data['customer_name']), 'delivery_deadline' => $data['delivery_deadline'],
                 'status' => 'draft', 'revision' => $id ? $plan->revision + 1 : 1,
@@ -198,7 +215,43 @@ class ExportDeliveryPlanService
                 'total_pcs' => array_sum(array_column($items, 'pcs_quantity')),
                 'total_boxes' => array_sum(array_column($items, 'box_quantity')),
                 'created_by' => $id ? $plan->created_by : $actor->id, 'updated_by' => $actor->id,
-            ])->save();
+            ];
+            $palletPlan = $id ? $plan->palletPlan()->lockForUpdate()->first() : null;
+            $adjustments = app(ExportDeliveryAdjustmentService::class);
+            $impact = null;
+            if ($palletPlan?->isFinalFor($plan)) {
+                $proposal = [
+                    'plan_code' => $code, 'customer_id' => $customerId, 'customer_name' => $attributes['customer_name'],
+                    'delivery_deadline' => $data['delivery_deadline'], 'automatic_stock_source' => $stockSource,
+                    'items' => $items, 'additional_pallet_id' => (int) ($data['additional_pallet_id'] ?? 0),
+                    'reason' => trim($data['revision_reason'] ?? ''),
+                ];
+                $impact = $adjustments->preview($plan, $palletPlan, $proposal);
+                if ($adjustment) {
+                    if ($adjustments->proposalHash($adjustment['record']->proposal) !== $adjustments->proposalHash($proposal)
+                        || ! hash_equals($impact['fingerprint'], $adjustment['fingerprint'])) {
+                        throw ValidationException::withMessages(['revision' => 'Data berubah setelah tinjauan. Periksa ulang daftar penyesuaian sebelum mengonfirmasi.']);
+                    }
+                    if ($impact['blocks']) {
+                        throw ValidationException::withMessages(['revision' => array_values($impact['blocks'])]);
+                    }
+                    $held = $adjustment['record']->pallets()->pluck('export_planned_pallets.id')->all();
+                    if (array_diff($impact['affected'], $held)) {
+                        throw ValidationException::withMessages(['revision' => 'Pallet terdampak berubah. Simpan ulang usulan untuk memperbarui daftar penyesuaian.']);
+                    }
+                    if ($impact['returns']->isNotEmpty() && (empty($adjustment['return_confirmed']) || empty($adjustment['destination']))) {
+                        throw ValidationException::withMessages(['destination' => 'Pilih tujuan dan konfirmasikan pengembalian fisik seluruh box.']);
+                    }
+                } elseif ($impact['returns']->isNotEmpty() || $impact['blocks']) {
+                    $adjustments->stage($plan, $submitted, $proposal, $impact, $actor, $hash);
+
+                    return $plan;
+                }
+                $adjustments->closePending($plan, $adjustment ? 'applied' : 'superseded');
+            } elseif ($adjustment) {
+                throw ValidationException::withMessages(['revision' => 'Perencanaan pallet sudah berubah.']);
+            }
+            $plan->fill($attributes)->save();
             if ($customerReady && array_key_exists('customer_id', $data)) {
                 if ($customerId) $plan->customerLink()->updateOrCreate([], ['export_customer_id' => $customerId,
                     'source_name' => trim($data['customer_source_name'] ?? '') !== '' ? $data['customer_source_name'] : trim($data['customer_name'])]);
@@ -210,11 +263,22 @@ class ExportDeliveryPlanService
                 $plan->items()->updateOrCreate(['part_setting_id' => $item['part_setting_id']], $item);
             }
             $plan->load('items');
-            if ($id) app(ExportPalletPlanningService::class)->invalidateForDeliveryRevision($plan, $actor);
-            app(ExportNotFullService::class)->sync($plan, $actor);
+            $operator = $adjustment['actor'] ?? $actor;
+            if ($impact !== null) {
+                $adjustments->apply($plan, $palletPlan, $impact, $adjustment['destination'] ?? null, $operator);
+            } elseif ($id) {
+                app(ExportPalletPlanningService::class)->invalidateForDeliveryRevision($plan, $actor);
+            }
+            app(ExportNotFullService::class)->sync($plan, $operator);
             app(DeliveryAnnouncementService::class)->sync($plan);
+            $revisionAudit = $impact === null ? [] : [
+                'reason' => trim($data['revision_reason'] ?? ''), 'requested_by' => $actor->id,
+                'delivery_revision_id' => $adjustment['record']->id ?? null, 'affected_pallet_ids' => $impact['affected'],
+                'pallet_changes' => $impact['changes'], 'released_box_numbers' => $impact['released']->pluck('box_number')->all(),
+                'returned_box_numbers' => $impact['returns']->pluck('box_number')->all(), 'return_destination' => $adjustment['destination'] ?? null,
+            ];
             AuditService::record('export_delivery_plan', $id ? 'updated' : 'created', 'ExportDeliveryPlan',
-                $plan->id, $actor->id, $before, $this->snapshot($plan),
+                $plan->id, $operator->id, $before, $this->snapshot($plan) + $revisionAudit,
                 'Rencana delivery ekspor disimpan.');
             if ($token) {
                 DB::table('export_delivery_plan_requests')->insert(['request_token' => $token, 'request_hash' => $hash,
@@ -223,6 +287,35 @@ class ExportDeliveryPlanService
             }
 
             return $plan;
+        });
+    }
+
+    public function applyRevision(int $deliveryId, int $revisionId, array $data, User $actor): void
+    {
+        abort_unless($actor->canAccess('export_fulfillment_revise'), 403);
+        app(ExportInventoryService::class)->transaction(function () use ($deliveryId, $revisionId, $data, $actor) {
+            $delivery = ExportDeliveryPlan::lockForUpdate()->findOrFail($deliveryId);
+            $record = ExportDeliveryRevision::where('delivery_id', $delivery->id)->findOrFail($revisionId);
+            if ($record->status === 'applied') {
+                return;
+            }
+            if ($record->status !== 'pending') {
+                throw ValidationException::withMessages(['revision' => 'Revisi ini sudah diganti atau dibatalkan.']);
+            }
+
+            $this->save($record->payload, User::findOrFail($record->requested_by), $deliveryId, $data + ['record' => $record, 'actor' => $actor]);
+        });
+    }
+
+    public function discardRevision(int $deliveryId, int $revisionId, User $actor): void
+    {
+        abort_unless($actor->canAccess('export_delivery_edit'), 403);
+        app(ExportInventoryService::class)->transaction(function () use ($deliveryId, $revisionId, $actor) {
+            $delivery = ExportDeliveryPlan::lockForUpdate()->findOrFail($deliveryId);
+            $record = $delivery->pendingRevision()->findOrFail($revisionId);
+            $record->update(['status' => 'cancelled']);
+            AuditService::record('export_delivery_plan', 'revision_cancelled', 'ExportDeliveryPlan', $delivery->id, $actor->id,
+                ['revision_id' => $record->id], [], 'Usulan revisi dibatalkan, kesiapan pallet yang dibuka dapat dikonfirmasi kembali.');
         });
     }
 }

@@ -64,6 +64,7 @@ class ExportPalletPlanningService
     {
         abort_unless($actor->canAccess(($data['action'] ?? '') === 'finalize' ? 'export_pallet_finalize' : 'export_pallet_edit'), 403);
         return app(ExportInventoryService::class)->transaction(function () use ($deliveryId, $data, $actor) {
+            \App\Models\ExportDeliveryRevision::assertDeliveryAvailable($deliveryId);
             // All delivery/planning writes lock this parent first, including revisions and archive.
             $delivery = ExportDeliveryPlan::with('items')->lockForUpdate()->findOrFail($deliveryId);
             if ($delivery->revision !== (int) $data['delivery_revision']) {
@@ -186,6 +187,7 @@ class ExportPalletPlanningService
     {
         abort_unless($actor->canAccess($cancel ? 'export_pallet_cancel' : 'export_pallet_reopen'), 403);
         app(ExportInventoryService::class)->transaction(function () use ($deliveryId, $revision, $actor, $cancel) {
+            \App\Models\ExportDeliveryRevision::assertDeliveryAvailable($deliveryId);
             $delivery = ExportDeliveryPlan::lockForUpdate()->findOrFail($deliveryId);
             $plan = ExportPalletPlan::where('export_delivery_plan_id', $deliveryId)->lockForUpdate()->firstOrFail();
             if ($plan->revision !== $revision) $this->fail('revision', 'Perencanaan sudah berubah. Muat ulang halaman.');

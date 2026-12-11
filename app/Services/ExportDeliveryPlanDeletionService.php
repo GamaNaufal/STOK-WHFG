@@ -57,7 +57,7 @@ class ExportDeliveryPlanDeletionService
             ])->all();
         $reason = $this->blockReason($delivery, $actor);
         $cancellation = null;
-        if ($boxes->isNotEmpty() && $delivery->status === 'draft' && $planning?->isFinalFor($delivery) && ! $planning->completed_at
+        if (! $delivery->pendingRevision()->exists() && $boxes->isNotEmpty() && $delivery->status === 'draft' && $planning?->isFinalFor($delivery) && ! $planning->completed_at
             && $actor->canAccess('export_pallet_cancel') && $actor->canAccess('export_fulfillment_cancel')) {
             try {
                 $cancellation = app(ExportFulfillmentCompletionService::class)->cancellation($delivery);
@@ -69,7 +69,7 @@ class ExportDeliveryPlanDeletionService
             } catch (ValidationException $error) {
                 $reason = implode(' ', \Illuminate\Support\Arr::flatten($error->errors()));
             }
-        } elseif ($boxes->isNotEmpty() && ! $actor->canAccess('export_fulfillment_cancel')) {
+        } elseif (! $delivery->pendingRevision()->exists() && $boxes->isNotEmpty() && ! $actor->canAccess('export_fulfillment_cancel')) {
             $reason = 'Pelepasan reservasi box memerlukan izin Batalkan seluruh permintaan ekspor.';
         }
         $fingerprint = hash('sha256', json_encode([
@@ -85,6 +85,9 @@ class ExportDeliveryPlanDeletionService
 
     public function blockReason(ExportDeliveryPlan $delivery, User $actor): ?string
     {
+        if ($delivery->pendingRevision()->exists()) {
+            return 'Selesaikan atau batalkan usulan revisi sebelum menghapus rencana delivery.';
+        }
         $planning = $delivery->palletPlan;
         if ($delivery->status !== 'draft' || $planning?->completed_at) {
             return 'Rencana yang sudah selesai atau dibatalkan tidak dapat dihapus melalui tindakan ini. Riwayat pengiriman tetap dipertahankan.';

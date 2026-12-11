@@ -60,6 +60,11 @@ class ExportFulfillmentCompletionService
                 return;
             }
             [$delivery, $plan, $pallet] = $this->context($deliveryId, $palletId, $data);
+            if (! $pallet || $action === 'reduced') {
+                \App\Models\ExportDeliveryRevision::assertDeliveryAvailable($delivery->id);
+            } else {
+                \App\Models\ExportDeliveryRevision::assertPalletAvailable($pallet->id);
+            }
             $ids = $plan->pallets()->pluck('id');
             if (ExportPickingIssue::open()->where(fn ($q) => $q->whereIn('export_planned_pallet_id', $ids)->orWhere('reported_by', $actor->id))->exists()) {
                 $this->fail('Selesaikan issue picking dan konfirmasi pengembalian sebelum melanjutkan.');

@@ -248,7 +248,7 @@ class ExportFulfillmentTest extends TestCase
             ->assertViewHas('boxes', fn ($boxes) => $boxes->count() === 1 && $boxes->first()->box_number === '00000026');
     }
 
-    public function test_commitments_block_reopen_cancel_and_delivery_changes_atomically(): void
+    public function test_commitments_block_planning_reopen_and_cancel_but_allow_a_pending_delivery_revision(): void
     {
         $delivery = $this->plan();
         $box = $this->box($delivery->palletPlan->pallets[0]->items[0], true);
@@ -259,12 +259,14 @@ class ExportFulfillmentTest extends TestCase
             'request_token' => (string) \Illuminate\Support\Str::uuid(),
             'revision' => 1, 'plan_code' => 'CHANGED', 'customer_name' => 'Changed', 'delivery_deadline' => '2026-12-01',
             'source_type' => 'manual', 'items' => [['part_number' => $this->a->part_number, 'pcs_quantity' => 20]],
-        ])->assertUnprocessable()->assertJsonValidationErrors('fulfillment');
+        ])->assertRedirect(route('export.delivery-plans.revision', $delivery));
         $this->assertSame('FUL-001', $delivery->fresh()->plan_code);
         $this->assertSame(6, $delivery->fresh()->total_boxes);
         $this->assertSame(1, $delivery->fresh()->revision);
         $this->assertSame('final', $delivery->palletPlan()->first()->status);
-        $this->assertSame($audits, AuditLog::count());
+        $revision = $delivery->pendingRevision()->sole();
+        $this->assertSame('CHANGED', $revision->proposal['plan_code']);
+        $this->assertSame($audits + 1, AuditLog::count());
         $this->assertDatabaseHas('export_fulfillment_boxes', ['id' => $box->id]);
         $this->assertDatabaseCount('export_pallet_location_reservations', 2);
     }

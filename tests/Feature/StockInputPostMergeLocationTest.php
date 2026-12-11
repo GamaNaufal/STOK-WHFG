@@ -20,6 +20,19 @@ class StockInputPostMergeLocationTest extends TestCase
         return User::factory()->create(['role' => 'warehouse_operator']);
     }
 
+    public function test_destination_label_uses_the_current_draft_and_available_local_location(): void
+    {
+        $pallet = Pallet::create(['pallet_number' => 'PLT-1206']);
+        $location = MasterLocation::create(['code' => 'A28', 'is_occupied' => false]);
+        $url = route('stock-input.destination-label', ['pallet_id' => $pallet->id, 'location_id' => $location->id]);
+        $this->actingAs($this->makeOperator())->get($url)->assertStatus(409);
+        $this->withSession(['current_pallet_id' => $pallet->id, 'current_pallet_source' => 'new'])
+            ->get($url)->assertOk()->assertSee('LOKASI TUJUAN')->assertSee('PLT-1206')->assertSee('A28');
+        $this->assertDatabaseCount('stock_locations', 0);
+        $location->update(['is_occupied' => true]);
+        $this->get($url)->assertStatus(409);
+    }
+
     public function test_stock_input_succeeds_even_when_orphan_stock_location_exists_at_target(): void
     {
         $operator = $this->makeOperator();
@@ -77,6 +90,17 @@ class StockInputPostMergeLocationTest extends TestCase
 
         // Must succeed with 200, not fail with 500 Duplicate entry
         $response->assertStatus(200);
+        $label = route('stock-pallets.label', ['pallet' => $newPallet, 'from' => 'input']);
+        $this->get(route('stock-input.index'))->assertOk()->assertSee('Cetak Label')->assertSee($label);
+        $this->get($label)->assertOk()->assertSee('PT. YAMATOGOMU INDONESIA')
+            ->assertSee('PLT-1206')->assertSee('A28');
+        $this->getJson(route('api.stock.pallet-detail', $newPallet))->assertOk()
+            ->assertJsonPath('label_url', route('stock-pallets.label', $newPallet));
+
+        $draft = Pallet::create(['pallet_number' => 'PLT-LABEL-DRAFT']);
+        $this->get(route('stock-pallets.label', $draft))->assertStatus(409);
+        $exportOperator = User::factory()->create(['role' => 'export_operator']);
+        $this->actingAs($exportOperator)->get($label)->assertForbidden();
 
         // Verify stock_locations has exactly 1 row for A28, pointing to newPallet
         $this->assertDatabaseHas('stock_locations', [

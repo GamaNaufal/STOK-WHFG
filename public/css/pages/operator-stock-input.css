@@ -21,6 +21,15 @@
 .warehouse-app .stock-input-page #display_pallet_number { display: inline-block; background: #fff4d6; color: #854d0e !important; padding: .375rem .75rem; border-radius: .5rem; overflow-wrap: anywhere; }
 .warehouse-app .stock-input-page .stock-input-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .75rem; }
 .warehouse-app .stock-input-page .stock-input-actions .btn { padding: .75rem 1rem !important; }
+@media (prefers-reduced-motion: no-preference) {
+    .warehouse-app #print-current-pallet-label:not([hidden]) {
+        animation: stock-label-reveal var(--ui-motion-fast, 120ms) var(--ui-ease-out, ease-out) both;
+    }
+    @keyframes stock-label-reveal {
+        from { opacity: 0; transform: scale(.94); }
+        to { opacity: 1; transform: scale(1); }
+    }
+}
 .warehouse-app .stock-input-page .form-check-label { min-height: 44px; display: inline-flex; align-items: center; }
 .warehouse-app .stock-input-page .form-check-input { margin-top: .85rem; }
 .warehouse-app .stock-input-page :is(#existingPalletSearchResults, #locationSearchResults) { background: var(--ui-surface); overflow-wrap: anywhere; }

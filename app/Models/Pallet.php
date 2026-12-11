@@ -36,6 +36,14 @@ class Pallet extends Model
         return $this->hasOne(StockLocation::class);
     }
 
+    public function labelLocationCode(): ?string
+    {
+        $this->loadMissing('stockLocation');
+        $location = trim($this->stockLocation?->warehouse_location ?? '');
+
+        return $location !== '' && strcasecmp($location, 'Unknown') !== 0 ? $location : null;
+    }
+
     // Relationship ke boxes melalui pallet_boxes table
     public function boxes()
     {

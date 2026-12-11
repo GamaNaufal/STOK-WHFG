@@ -45,7 +45,7 @@
                 <table class="table plan-table">
                     <thead>
                         <tr>
-                            <th scope="col">Kode</th><th scope="col">Nama Customer</th><th scope="col">Alias Excel</th><th scope="col">Status</th>
+                            <th scope="col">Kode</th><th scope="col">Nama Customer</th><th scope="col">Alias Excel</th><th scope="col">Alamat Gudang</th><th scope="col">Status</th>
                             @if($canManage)<th scope="col">Aksi</th>@endif
                         </tr>
                     </thead>
@@ -55,6 +55,14 @@
                                 <td>{{ $customer->code }}</td>
                                 <th scope="row">{{ $customer->name }}</th>
                                 <td>{{ $customer->aliases->where('kind', 'alias')->pluck('label')->join(', ') ?: 'Belum ada alias tambahan' }}</td>
+                                <td>
+                                    @if($address = $customer->warehouse_address)
+                                        <div class="text-break">{{ $address['line_1'] }}</div>
+                                        <small class="text-body-secondary">{{ implode(', ', array_filter([$address['city'] ?? null, $address['region'] ?? null, $countries[$address['country']]['name'] ?? $address['country']])) }}</small>
+                                    @else
+                                        <span class="text-warning-emphasis">Alamat belum lengkap</span>
+                                    @endif
+                                </td>
                                 <td>{{ $archived ? 'Terarsip' : ($customer->is_active ? 'Aktif' : 'Nonaktif') }}</td>
                                 @if($canManage)
                                     <td>
@@ -78,7 +86,7 @@
                                 @endif
                             </tr>
                         @empty
-                            <tr><td colspan="{{ $canManage ? 5 : 4 }}" class="plan-empty">{{ $archived ? 'Tidak ada customer terarsip yang cocok.' : 'Belum ada customer yang cocok.' }}</td></tr>
+                            <tr><td colspan="{{ $canManage ? 6 : 5 }}" class="plan-empty">{{ $archived ? 'Tidak ada customer terarsip yang cocok.' : 'Belum ada customer yang cocok.' }}</td></tr>
                         @endforelse
                     </tbody>
                 </table>

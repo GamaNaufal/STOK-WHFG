@@ -16,7 +16,9 @@
         <div class="plan-table-scroll" tabindex="0" role="region" aria-label="Daftar rencana delivery">
             <table class="table plan-table"><thead><tr><th scope="col">Kode rencana</th><th scope="col">Customer</th><th scope="col">Batas pengiriman</th><th scope="col">Total PCS</th><th scope="col">Total box</th><th scope="col">Dibuat oleh</th><th scope="col">Aksi</th></tr></thead>
                 <tbody>@forelse($plans as $plan)
-                    <tr><th scope="row">{{ $plan->plan_code ?? '—' }}</th><td>{{ $plan->customer_name }}</td><td>{{ $plan->delivery_deadline->format('d/m/Y') }}</td>
+                    <tr><th scope="row">{{ $plan->plan_code ?? '—' }}
+                        @if($plan->pending_revision_exists)<span class="d-block small text-warning-emphasis">Menunggu Penyesuaian</span>@endif
+                        </th><td>{{ $plan->customer_name }}</td><td>{{ $plan->delivery_deadline->format('d/m/Y') }}</td>
                         <td>{{ number_format($plan->total_pcs, 0, ',', '.') }}</td><td><strong>{{ number_format($plan->total_boxes, 0, ',', '.') }}</strong></td>
                         <td>{{ $plan->creator->name }}</td><td><div class="plan-inline-actions"><a class="btn btn-sm btn-outline-primary" href="{{ route('export.delivery-plans.show', $plan) }}">Lihat rencana</a>@if($plan->status === 'draft' && auth()->user()->canDeleteExportDeliveryPlan())<a class="btn btn-sm btn-outline-danger" href="{{ route('export.delivery-plans.show', $plan) }}#delete-delivery-plan" data-delete-delivery-preview data-preview-url="{{ route('export.delivery-plans.deletion-preview', $plan) }}" aria-label="Hapus rencana {{ $plan->plan_code }}">Hapus</a>@endif</div></td></tr>
                 @empty

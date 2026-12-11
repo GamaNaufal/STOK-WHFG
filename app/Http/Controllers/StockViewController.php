@@ -956,6 +956,8 @@ class StockViewController extends Controller
             'pallet_id' => $pallet->id,
             'pallet_number' => $pallet->pallet_number,
             'location' => $pallet->stockLocation->warehouse_location ?? 'Unknown',
+            'label_url' => $pallet->labelLocationCode() !== null && auth()->user()->canAccessRoute('stock-pallets.label')
+                ? route('stock-pallets.label', $pallet) : null,
             'items' => $items->values(),
             'history' => auth()->user()->canAccess('stock_history') ? $this->buildPalletHistory($pallet) : [],
         ]);

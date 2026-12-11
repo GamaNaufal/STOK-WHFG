@@ -60,6 +60,7 @@ class ExportPalletMoveService
 
     public function inspect(ExportStockPallet $pallet): array
     {
+        \App\Models\ExportDeliveryRevision::assertPalletAvailable($pallet->export_planned_pallet_id);
         $pallet->loadMissing('location', 'plannedPallet.palletPlan.deliveryPlan', 'boxes.fulfillment');
         $source = $pallet->location;
         if ($pallet->retired_at || ! $source || ! $source->is_occupied || $source->current_pallet_id

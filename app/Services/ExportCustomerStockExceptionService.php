@@ -17,6 +17,7 @@ class ExportCustomerStockExceptionService
         $plan = $delivery->palletPlan;
         $item = ExportPlannedPalletItem::with('pallet')->findOrFail($itemId);
         if (! $plan?->isFinalFor($delivery) || $plan->completed_at || $item->pallet->export_pallet_plan_id !== $plan->id || $item->pallet->ready_at) $this->fail('Pilih item pallet final yang belum siap dari delivery ini.');
+        \App\Models\ExportDeliveryRevision::assertPalletAvailable($item->pallet->id);
         if (! app(ExportCustomerStockPolicy::class)->customerId($delivery)) $this->fail('Petakan customer delivery terlebih dahulu sebelum menggunakan pengecualian.');
         return [$delivery, $plan, $item];
     }

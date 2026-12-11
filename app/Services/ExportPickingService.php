@@ -24,6 +24,7 @@ class ExportPickingService
     public function pending(): Builder
     {
         return ExportFulfillmentBox::whereNull('placed_at')->whereHas('stockBox', fn ($b) => $b->whereNotNull('current_pallet_id')->queueReady())
+            ->whereHas('plannedItem', fn ($item) => $item->whereNotIn('export_planned_pallet_id', \App\Models\ExportDeliveryRevision::heldPalletIds()))
             ->whereHas('plannedItem.pallet.palletPlan', fn ($p) => $p->where('status', 'final')
                 ->whereHas('deliveryPlan', fn ($d) => $d->whereColumn('export_delivery_plans.revision', 'export_pallet_plans.delivery_revision')));
     }
@@ -135,6 +136,7 @@ class ExportPickingService
     public function assertCanPlace(ExportStockBox $box, ?ExportFulfillmentBox $f, User $actor): void
     {
         $palletId = $f?->plannedItem?->export_planned_pallet_id;
+        \App\Models\ExportDeliveryRevision::assertPalletAvailable($palletId ? (int) $palletId : null);
         if ($issue = $this->block($actor, $palletId, $box->box_number)) {
             $this->fail('Pengambilan diblokir oleh issue ekspor #'.$issue->id.'. Approval admin dan konfirmasi penempatan pengembalian harus diselesaikan dahulu.');
         }
@@ -164,6 +166,7 @@ class ExportPickingService
 
     private function assertTarget(ExportPlannedPallet $pallet): void
     {
+        \App\Models\ExportDeliveryRevision::assertPalletAvailable($pallet->id);
         $plan = $pallet->palletPlan;
         $delivery = $plan?->deliveryPlan;
         if (! $delivery || ! $plan->isFinalFor($delivery)) {

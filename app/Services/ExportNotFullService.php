@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\ExportDeliveryPlan;
+use App\Models\ExportDeliveryRevision;
 use App\Models\ExportFulfillmentBox;
 use App\Models\ExportNotFullRequest;
 use App\Models\ExportPickingIssue;
@@ -48,6 +49,7 @@ class ExportNotFullService
         if (! $target || $this->reservedCount($r) < $r->required_boxes) {
             return false;
         }
+        ExportDeliveryRevision::assertPalletAvailable($target->export_planned_pallet_id);
         if ($r->status === 'prepared') {
             $before = $r->toArray();
             $r->update(['status' => 'waiting', 'preparation' => null, 'prepared_by' => null, 'revision' => $r->revision + 1]);
@@ -161,6 +163,7 @@ class ExportNotFullService
         if (! $target || $target->pallet->ready_at) {
             $this->fail('Box Not Full hanya dapat dibuat untuk pallet final yang belum dikonfirmasi siap.');
         }
+        ExportDeliveryRevision::assertPalletAvailable($target->export_planned_pallet_id);
         if ($target->fulfillmentBoxes()->count() >= $target->box_quantity) {
             $this->fail('Kebutuhan ini sudah memiliki box direservasi/ditempatkan. Ikuti antrean penempatan, tidak perlu membuat box baru.');
         }

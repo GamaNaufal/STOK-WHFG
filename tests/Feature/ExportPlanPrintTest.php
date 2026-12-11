@@ -2,7 +2,7 @@
 
 namespace Tests\Feature;
 
-use App\Models\{AuditLog, ExportDeliveryPlan, ExportMasterLocation, PartSetting, RoleFeatureAccess, User};
+use App\Models\{AuditLog, ExportCustomer, ExportDeliveryPlan, ExportMasterLocation, PartSetting, RoleFeatureAccess, User};
 use App\Services\{ExportDeliveryPlanService, ExportPalletPlanningService};
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
@@ -49,11 +49,17 @@ class ExportPlanPrintTest extends TestCase
         $this->a->update(['qty_box' => 999]);
         $this->get(route('export.delivery-plans.show',$delivery))->assertOk()->assertSee(route('export.delivery-plans.print',$delivery));
         $this->get(route('export.pallet-plans.show',$delivery))->assertOk()->assertSee('Cetak semua pallet')->assertSee('Cetak pallet');
-        $this->get(route('export.delivery-plans.print',$delivery))->assertOk()->assertSee('PERENCANAAN FINAL')
-            ->assertSee('RD-PRINT-001')->assertSee('Customer Print &amp; Export',false)->assertDontSee('999')->assertSee('Total box:')
+        $this->get(route('export.delivery-plans.print',$delivery))->assertOk()
+            ->assertSeeInOrder(['Customer Print &amp; Export', 'Qty Box', 'Qty Export', 'PRINT-A', 'Delivery Date', 'PREPARED', 'MADE IN INDONESIA'], false)
+            ->assertSee('RD-PRINT-001')->assertDontSee('999')->assertViewHas('addressLines', [])
             ->assertViewHas('delivery',fn ($d) => $d->total_boxes === 14 && $d->items[0]->pcs_per_box === 20);
         $response = $this->get(route('export.pallet-plans.print',$delivery))->assertOk()
             ->assertSeeInOrder(['Pallet 1','Pallet 2'])->assertSee('Nomor part')->assertSee('Jumlah box')
+            ->assertSee('Total PCS')->assertSee('PREPARED')->assertSee('QC OUTGOING')
+            ->assertSee('Kawasan Industri Indotaisei')->assertSee('Blok K - 6, Cikampek')
+            ->assertSee('Jawa Barat - Indonesia 41373')->assertSee('351216')->assertSee('351137')
+            ->assertSee('class="letterhead-logo"', false)->assertDontSee('pallet-label-load')
+            ->assertSee('aria-label="1 of 2"', false)->assertSee('aria-label="2 of 2"', false)
             ->assertDontSee('<form',false)->assertViewHas('pallets',fn ($p) => $p->count() === 2 && $p[0]->items->count() === 2);
         $this->assertStringContainsString('no-store',$response->headers->get('Cache-Control'));
         $this->assertStringContainsString('private',$response->headers->get('Cache-Control'));
@@ -67,9 +73,33 @@ class ExportPlanPrintTest extends TestCase
         $delivery = $this->delivery(); $planning = $this->planning($delivery); $pallet = $planning->pallets()->firstOrFail();
         $this->get(route('export.pallet-plans.print-pallet',['deliveryPlan' => $delivery->id,'pallet' => $pallet->id]))->assertOk()
             ->assertSee('Pallet 1')->assertDontSee('Pallet 2')->assertViewHas('pallets',fn ($p) => $p->count() === 1 && $p[0]->id === $pallet->id);
+        $second = $planning->pallets()->get()->last();
+        $second->update(['position' => 4]);
+        $this->get(route('export.pallet-plans.print-pallet', ['deliveryPlan' => $delivery->id, 'pallet' => $second->id]))
+            ->assertOk()->assertSee('Pallet 4')->assertSee('aria-label="2 of 2"', false);
         $other = $this->delivery(); $otherPlan = $this->planning($other);
         $this->get(route('export.pallet-plans.print-pallet',['deliveryPlan' => $other->id,'pallet' => $pallet->id]))->assertNotFound();
         $this->get(route('export.pallet-plans.print-pallet',['deliveryPlan' => $delivery->id,'pallet' => 'bad']))->assertNotFound();
+    }
+
+    public function test_pallet_label_uses_current_master_address_and_leaves_incomplete_address_blank(): void
+    {
+        $delivery = $this->delivery();
+        $this->planning($delivery);
+        $customer = ExportCustomer::create(['code' => 'PRINT-CUSTOMER', 'name' => 'Customer Print & Export',
+            'is_active' => true, 'revision' => 1, 'warehouse_address' => [
+                'country' => 'US', 'line_1' => '1605 Fortune Drive', 'city' => 'Winchester',
+                'region' => 'KY', 'postal_code' => '40391',
+            ]]);
+        $delivery->customerLink()->create(['export_customer_id' => $customer->id, 'source_name' => $customer->name]);
+        $url = route('export.pallet-plans.print', $delivery);
+        $this->get($url)->assertOk()->assertSee('1605 Fortune Drive')->assertSee('Winchester')
+            ->assertSee('KY 40391')->assertSee('Amerika Serikat');
+        $deliveryPrint = route('export.delivery-plans.print', $delivery);
+        $this->get($deliveryPrint)->assertOk()->assertSeeInOrder(['1605 Fortune Drive', 'Winchester', 'KY 40391', 'Qty Export']);
+        $customer->update(['warehouse_address' => ['country' => 'US', 'line_1' => 'Incomplete street']]);
+        $this->get($url)->assertOk()->assertDontSee('Incomplete street')->assertViewHas('addressLines', []);
+        $this->get($deliveryPrint)->assertOk()->assertDontSee('Incomplete street')->assertViewHas('addressLines', []);
     }
 
     public function test_print_requires_current_final_planning_and_links_disappear_after_reopening(): void

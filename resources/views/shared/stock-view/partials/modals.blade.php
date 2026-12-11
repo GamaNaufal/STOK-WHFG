@@ -105,10 +105,13 @@
                             <p class="text-muted small" style="margin-bottom: 4px; font-weight: 600;">Lokasi</p>
                             <p style="font-size: 18px; font-weight: 700; color: #4b5563; margin: 0;" id="modalPalletLocation">-</p>
                         </div>
-                        <div class="col-12 d-flex justify-content-end">
+                        <div class="col-12 d-flex justify-content-end flex-wrap gap-2">
                             <button type="button" id="printPalletDetailBtn" class="btn btn-sm btn-outline-secondary" disabled>
                                 <i class="bi bi-printer"></i> Print Keterangan Pallet
                             </button>
+                            <a id="printPalletLabelLink" class="btn btn-sm btn-outline-primary" target="_blank" rel="noopener" hidden>
+                                <i class="bi bi-printer" aria-hidden="true"></i> Cetak Label
+                            </a>
                         </div>
                     </div>
 

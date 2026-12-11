@@ -59,6 +59,10 @@ Route::middleware(['auth', 'active', 'features'])->group(function () {
 
     // Export locations retain independent permissions and server-selected scope.
     Route::prefix('export')->name('export.')->group(function () {
+        Route::get('pallet-print/planned/{deliveryPlan}/{pallet}/details', [\App\Http\Controllers\ExportPalletPrintController::class, 'plannedDetails'])->whereNumber(['deliveryPlan', 'pallet'])->name('pallet-print.planned.details');
+        Route::get('pallet-print/planned/{deliveryPlan}/{pallet}/label', [\App\Http\Controllers\ExportPalletPrintController::class, 'plannedLabel'])->whereNumber(['deliveryPlan', 'pallet'])->name('pallet-print.planned.label');
+        Route::get('pallet-print/physical/{physical}/details', [\App\Http\Controllers\ExportPalletPrintController::class, 'physicalDetails'])->whereNumber('physical')->name('pallet-print.physical.details');
+        Route::get('pallet-print/physical/{physical}/label', [\App\Http\Controllers\ExportPalletPrintController::class, 'physicalLabel'])->whereNumber('physical')->name('pallet-print.physical.label');
         Route::get('locations/search', [\App\Http\Controllers\MasterLocationController::class, 'apiSearchAvailable'])->name('locations.search');
         Route::resource('locations', \App\Http\Controllers\MasterLocationController::class)->except(['show', 'create']);
     });
@@ -76,6 +80,9 @@ Route::middleware(['auth', 'active', 'features'])->group(function () {
         Route::post('delivery-plans/import-excel', [\App\Http\Controllers\ExportDeliveryPlanController::class, 'importExcel'])->name('delivery-plans.import-excel');
         Route::get('delivery-plans/{deliveryPlan}/print', [\App\Http\Controllers\ExportPlanPrintController::class, 'delivery'])->whereNumber('deliveryPlan')->name('delivery-plans.print');
         Route::get('delivery-plans/{deliveryPlan}/deletion-preview', [\App\Http\Controllers\ExportDeliveryPlanController::class, 'deletionPreview'])->whereNumber('deliveryPlan')->name('delivery-plans.deletion-preview');
+        Route::get('delivery-plans/{deliveryPlan}/revision', [\App\Http\Controllers\ExportDeliveryPlanController::class, 'revision'])->whereNumber('deliveryPlan')->name('delivery-plans.revision');
+        Route::post('delivery-plans/{deliveryPlan}/revision/{revision}', [\App\Http\Controllers\ExportDeliveryPlanController::class, 'applyRevision'])->whereNumber(['deliveryPlan', 'revision'])->name('delivery-plans.revision-apply');
+        Route::delete('delivery-plans/{deliveryPlan}/revision/{revision}', [\App\Http\Controllers\ExportDeliveryPlanController::class, 'discardRevision'])->whereNumber(['deliveryPlan', 'revision'])->name('delivery-plans.revision-discard');
         Route::resource('delivery-plans', \App\Http\Controllers\ExportDeliveryPlanController::class);
         Route::get('pallet-plans', [\App\Http\Controllers\ExportPalletPlanController::class, 'index'])->name('pallet-plans.index');
         Route::get('pallet-plans/{deliveryPlan}', [\App\Http\Controllers\ExportPalletPlanController::class, 'show'])->name('pallet-plans.show');
@@ -96,6 +103,7 @@ Route::middleware(['auth', 'active', 'features'])->group(function () {
         Route::get('receiving/recommendations/{notice}/pallets/{pallet}/print', [\App\Http\Controllers\ExportReceivingTransactionController::class, 'printRecommendation'])->whereNumber(['notice', 'pallet'])->name('receiving.transactions.recommendation-print');
         Route::get('stock', [\App\Http\Controllers\ExportStockController::class, 'index'])->name('stock.index');
         Route::get('customers/options', [\App\Http\Controllers\ExportCustomerController::class, 'options'])->name('customers.options');
+        Route::get('customers/address-options', [\App\Http\Controllers\ExportCustomerController::class, 'addressOptions'])->name('customers.address-options');
         Route::patch('customers/{customer}/restore', [\App\Http\Controllers\ExportCustomerController::class, 'restore'])->withTrashed()->name('customers.restore');
         Route::resource('customers', \App\Http\Controllers\ExportCustomerController::class)->except(['show']);
         Route::post('stock/customer-reservations', [\App\Http\Controllers\ExportCustomerStockController::class, 'change'])->name('stock.customer-reservations');
@@ -165,6 +173,10 @@ Route::middleware(['auth', 'active', 'features'])->group(function () {
         Route::get('/stock-input/get-pallet-data', [StockInputController::class, 'getCurrentPalletData'])->name('stock-input.get-pallet-data');
         Route::post('/stock-input/clear-session', [StockInputController::class, 'clearSession'])->name('stock-input.clear-session');
         Route::post('/stock-input/store', [StockInputController::class, 'store'])->name('stock-input.store');
+        Route::get('/stock-pallets/{pallet}/label', \App\Http\Controllers\StockPalletLabelController::class)
+            ->whereNumber('pallet')->name('stock-pallets.label');
+        Route::get('/stock-input/label-tujuan', [\App\Http\Controllers\StockPalletLabelController::class, 'destination'])
+            ->name('stock-input.destination-label');
     });
 
     // Box Not Full Request (Warehouse Operator/Admin Warehouse/Admin)

@@ -1,5 +1,6 @@
 <!doctype html>
 <html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Pengantar {{ $handling->reference }}</title>
+<link rel="stylesheet" media="print" href="{{ asset('css/browser-print.css') }}">
 <style>body{font:15px/1.5 system-ui,sans-serif;color:#172b2a;max-width:800px;margin:32px auto;padding:20px}h1{font-size:25px}table{width:100%;border-collapse:collapse;margin:24px 0}th,td{border:1px solid #777;padding:12px;text-align:left}th{width:35%}.blank{height:35px}.signatures{display:flex;justify-content:space-between;margin-top:40px;gap:24px}.signatures p{padding-bottom:65px;border-bottom:1px solid;width:45%}button{padding:12px 20px;cursor:pointer}@page{size:A4;margin:18mm}@media print{body{margin:0;padding:0;font-size:12px}h1{font-size:22px}h2{font-size:16px}table{margin:16px 0}th,td{padding:8px}.signatures{margin-top:24px}.signatures p{padding-bottom:40px}.no-print{display:none}}</style>
 </head><body>
 <button class="no-print" onclick="window.print()">Cetak pengantar</button>

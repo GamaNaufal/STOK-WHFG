@@ -98,6 +98,7 @@ class ExportPalletMergeService
             $this->fail('Merge permintaan hanya tersedia pada perencanaan final yang belum selesai/dibatalkan.');
         }
         if ($plan) {
+            \App\Models\ExportDeliveryRevision::assertDeliveryAvailable($delivery->id);
             $delivery->load('items');
             $planner = app(ExportPalletPlanningService::class);
             foreach ($planner->requirements($delivery, $planner->rows($plan)) as $requirement) {
@@ -114,6 +115,7 @@ class ExportPalletMergeService
             ->where(fn ($q) => $q->whereIn('export_stock_box_id', $boxes->pluck('id')->all())
                 ->orWhereIn('export_planned_pallet_item_id', $items->pluck('id')->all()))->orderBy('id')->get();
         foreach ($commitments as $f) {
+            \App\Models\ExportDeliveryRevision::assertPalletAvailable($f->plannedItem->export_planned_pallet_id);
             if (! $f->placed_at && ($f->picking_verified_at || $f->picking_started_at)) {
                 $this->fail('Pengambilan sudah berjalan. Selesaikan penempatan/pengembalian sebelum merge.');
             }

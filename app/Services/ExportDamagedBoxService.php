@@ -30,6 +30,7 @@ class ExportDamagedBoxService
         $commitment = $box->fulfillment;
         $item = $commitment->plannedItem;
         $pallet = $item->pallet;
+        \App\Models\ExportDeliveryRevision::assertPalletAvailable($pallet->id);
         $plan = $pallet->palletPlan;
         $delivery = $plan->deliveryPlan;
         $physical = $box->currentPallet;
@@ -116,6 +117,7 @@ class ExportDamagedBoxService
             }
             $item = $replacement->item;
             $pallet = $item->pallet;
+            \App\Models\ExportDeliveryRevision::assertPalletAvailable($pallet->id);
             $plan = $pallet->palletPlan;
             $delivery = $plan->deliveryPlan;
             if ($pallet->fulfillment_revision !== (int) $data['pallet_revision'] || $plan->revision !== (int) $data['plan_revision']) {

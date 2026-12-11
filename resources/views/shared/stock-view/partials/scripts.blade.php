@@ -152,10 +152,15 @@
             .replace(/'/g, '&#039;');
     }
 
-    function setPrintPalletButtonState(enabled) {
+    function setPrintPalletButtonState(enabled, labelUrl = null) {
         const printBtn = document.getElementById('printPalletDetailBtn');
-        if (!printBtn) return;
-        printBtn.disabled = !enabled;
+        if (printBtn) printBtn.disabled = !enabled;
+        const labelLink = document.getElementById('printPalletLabelLink');
+        if (labelLink) {
+            labelLink.hidden = !labelUrl;
+            if (labelUrl) labelLink.href = labelUrl;
+            else labelLink.removeAttribute('href');
+        }
     }
 
     function showAutoPopup(message, type = 'success', duration = 1800) {
@@ -242,6 +247,7 @@
             <head>
                 <meta charset="utf-8" />
                 <title>Detail Pallet ${palletNumber}</title>
+                <link rel="stylesheet" media="print" href="{{ asset('css/browser-print.css') }}" />
                 <style>
                     body { font-family: Arial, sans-serif; margin: 24px; color: #111827; }
                     .company-letterhead {
@@ -753,7 +759,7 @@
                 if (requestId !== palletRequest) return;
 
                 currentPalletDetailData = data;
-                setPrintPalletButtonState(true);
+                setPrintPalletButtonState(true, data.label_url);
 
                 document.getElementById('modalPalletNumber').textContent = data.pallet_number;
                 document.getElementById('modalPalletLocation').textContent = data.location;

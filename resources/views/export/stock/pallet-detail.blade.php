@@ -9,6 +9,9 @@
 <div class="delivery-plan-page receiving-page">
     <header class="plan-header"><div><h1>{{ $physicalPallet?->display_name ?? 'Belum ditempatkan' }}</h1><p>{{ $physicalPallet?->location_code }}</p>@if($physicalPallet && !$physicalPallet->export_planned_pallet_id)<p>{{ $physicalPallet->capacityLabel($physicalPallet->boxes_count) }}</p>@endif</div>
         <div class="plan-inline-actions">
+            @if($physicalPallet && !$physicalPallet->retired_at)
+                @include('export.print.pallet-actions', ['physicalTarget' => $physicalPallet])
+            @endif
             @include('export.stock.pallet-admin-action')
             <a class="btn btn-outline-primary" href="{{ route('export.stock.index', array_merge($filters, ['mode' => 'pallet'])) }}">Kembali ke stok</a>
         </div>

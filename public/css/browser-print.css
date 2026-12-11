@@ -1,0 +1,9 @@
+/* Reserve the margin boxes for the document, with no browser-generated text. */
+@page {
+    @top-left { content: ""; }
+    @top-center { content: ""; }
+    @top-right { content: ""; }
+    @bottom-left { content: ""; }
+    @bottom-center { content: ""; }
+    @bottom-right { content: ""; }
+}

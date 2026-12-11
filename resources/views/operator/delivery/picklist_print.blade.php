@@ -3,6 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <title>Persiapan Delivery #{{ $order->id }}</title>
+    <link rel="stylesheet" media="print" href="{{ asset('css/browser-print.css') }}">
     <style>
         body { font-family: DejaVu Sans, sans-serif; font-size: 11px; margin: 10px; }
         .company-letterhead {

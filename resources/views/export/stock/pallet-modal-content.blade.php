@@ -8,5 +8,8 @@
         <p>{{ $physicalPallet->plannedPallet->palletPlan->deliveryPlan->plan_code }}</p>
     @endif
     @include('export.stock.pallet-admin-action')
+    @if($physicalPallet && !$physicalPallet->retired_at)
+        @include('export.print.pallet-actions', ['physicalTarget' => $physicalPallet])
+    @endif
 </div>
 <div class="stock-pallet-contents">@include('export.stock.pallet-boxes')</div>

@@ -1,5 +1,6 @@
 <!doctype html>
 <html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Pengantar packing · {{ $records->count() }} box</title>
+<link rel="stylesheet" media="print" href="{{ asset('css/browser-print.css') }}">
 <style>body{font:14px/1.5 system-ui,sans-serif;color:#172b2a;max-width:1100px;margin:24px auto;padding:16px}h1{font-size:24px}table{width:100%;border-collapse:collapse;margin:20px 0}th,td{border:1px solid #777;padding:10px;text-align:left;vertical-align:top}small{display:block}td.blank{min-width:110px}button{padding:12px 20px}tr{break-inside:avoid}thead{display:table-header-group}.signatures{display:flex;gap:40px;margin-top:30px}.signatures p{width:45%;padding-bottom:60px;border-bottom:1px solid}@page{size:A4 landscape;margin:12mm}@media print{body{margin:0;padding:0;font-size:10px}h1{font-size:20px}th,td{padding:8px}.no-print{display:none}.signatures{break-inside:avoid}}</style>
 </head><body>
 <button class="no-print" onclick="window.print()">Cetak pengantar bersama</button>

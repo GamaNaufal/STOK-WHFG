@@ -8,31 +8,39 @@ class ExportPlanPrintController extends Controller
 {
     private function finalized(ExportDeliveryPlan $delivery): ExportPalletPlan
     {
-        $delivery->load('palletPlan.finalizedBy');
-        abort_unless($delivery->palletPlan?->isFinalFor($delivery), 409,
-            'Cetak tersedia setelah perencanaan pallet difinalisasi sesuai revisi delivery terbaru.');
-        return $delivery->palletPlan;
+        return app(\App\Services\ExportPalletPrintService::class)->finalized($delivery);
     }
 
     public function delivery(ExportDeliveryPlan $deliveryPlan)
     {
-        $planning = $this->finalized($deliveryPlan);
+        $this->finalized($deliveryPlan);
         $deliveryPlan->load('items');
-        $planning->loadCount('pallets');
         return response()->view('export.print.delivery', [
-            'delivery' => $deliveryPlan, 'planning' => $planning, 'printedAt' => now(),
+            'delivery' => $deliveryPlan, 'addressLines' => $this->addressLines($deliveryPlan),
             'returnUrl' => route('export.delivery-plans.show', $deliveryPlan),
         ])->header('Cache-Control', 'private, no-store');
     }
 
-    public function pallets(ExportDeliveryPlan $deliveryPlan, ?int $pallet = null)
+    public function pallets(ExportDeliveryPlan $deliveryPlan, ?int $pallet = null, ?string $returnUrl = null)
     {
         $planning = $this->finalized($deliveryPlan);
+        $palletOrder = $planning->pallets()->pluck('id')->flip()->map(fn ($index) => $index + 1);
         $pallets = $planning->pallets()->with('items', 'fulfillmentBoxes')->when($pallet !== null, fn ($q) => $q->whereKey($pallet))->get();
+        $physicalPallets = \App\Models\ExportStockPallet::whereIn('export_planned_pallet_id', $pallets->modelKeys())
+            ->whereNull('retired_at')->get()->keyBy('export_planned_pallet_id');
         abort_if($pallets->isEmpty(), 404);
         return response()->view('export.print.pallets', [
             'delivery' => $deliveryPlan, 'planning' => $planning, 'pallets' => $pallets, 'printedAt' => now(),
-            'returnUrl' => route('export.pallet-plans.show', $deliveryPlan),
+            'palletOrder' => $palletOrder, 'addressLines' => $this->addressLines($deliveryPlan),
+            'physicalPallets' => $physicalPallets,
+            'returnUrl' => $returnUrl ?? route('export.pallet-plans.show', $deliveryPlan),
         ])->header('Cache-Control', 'private, no-store');
+    }
+
+    private function addressLines(ExportDeliveryPlan $delivery): array
+    {
+        $delivery->loadMissing('customerLink.customer');
+
+        return app(\App\Support\ExportWarehouseAddress::class)->printLines($delivery->customerLink?->customer?->warehouse_address);
     }
 }

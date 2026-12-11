@@ -6,6 +6,15 @@
 <div class="container-fluid stock-input-page">
     @include('operator.stock-input.partials.header')
 
+    @if(auth()->user()->canAccess('stock_input_print') && ($savedLabelPallet = session('stock_input_label_pallet')))
+        <div class="alert alert-success d-flex flex-wrap align-items-center gap-2 mt-3" role="status">
+            <span>Pallet <strong>{{ $savedLabelPallet['number'] }}</strong> sudah tersimpan.</span>
+            <a class="btn btn-outline-primary" href="{{ route('stock-pallets.label', ['pallet' => $savedLabelPallet['id'], 'from' => 'input']) }}" target="_blank" rel="noopener">
+                <i class="bi bi-printer" aria-hidden="true"></i> Cetak Label
+            </a>
+        </div>
+    @endif
+
     <div class="row g-4 mt-0">
         <!-- Main Content -->
         <div class="col-12">
@@ -22,7 +31,7 @@
 @endsection
 
 @section('styles')
-<link rel="stylesheet" href="{{ asset('css/pages/operator-stock-input.css') }}">
+<link rel="stylesheet" href="{{ asset('css/pages/operator-stock-input.css') }}?v={{ filemtime(public_path('css/pages/operator-stock-input.css')) }}">
 @endsection
 
 @section('scripts')
@@ -36,6 +45,8 @@
         searchExistingPalletUrl: '{{ route("stock-input.search-existing-pallet") }}',
         selectExistingPalletUrl: '{{ route("stock-input.select-existing-pallet") }}',
         getPalletDataUrl: '{{ route("stock-input.get-pallet-data") }}',
+        destinationLabelUrl: '{{ route("stock-input.destination-label") }}',
+        browserPrintCssUrl: '{{ asset("css/browser-print.css") }}',
         clearSessionUrl: '{{ route("stock-input.clear-session") }}',
         storeUrl: '{{ route("stock-input.store") }}',
         indexUrl: '{{ route("stock-input.index") }}',

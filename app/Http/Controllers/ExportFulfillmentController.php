@@ -63,7 +63,7 @@ class ExportFulfillmentController extends Controller
     {
         $overview = $service->overview()->where('delivery_id', $deliveryPlan->id)->first();
         abort_unless($overview, 404);
-        $deliveryPlan->load('palletPlan.pallets');
+        $deliveryPlan->load(['palletPlan.pallets', 'pendingRevision.pallets']);
         $items = $service->itemMetrics()->where('pallet.export_pallet_plan_id', $overview->plan_id)
             ->orderBy('pallet.position')->orderBy('item.id')->get();
         foreach ($items as $item) $item->metrics = $service->displayMetrics($item);

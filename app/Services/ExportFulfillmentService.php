@@ -12,7 +12,7 @@ class ExportFulfillmentService
 {
     public const STATES = [
         'waiting' => 'Belum dimulai', 'partial' => 'Dalam pemenuhan',
-        'complete' => 'Terpenuhi', 'paused' => 'Perlu revisi', 'attention' => 'Perlu diperiksa',
+        'complete' => 'Terpenuhi', 'paused' => 'Perlu revisi', 'attention' => 'Perlu diperiksa', 'adjustment' => 'Menunggu Penyesuaian',
     ];
 
     /** Count confirmations per requirement, so excess on one part cannot fill another. */
@@ -75,6 +75,7 @@ class ExportFulfillmentService
             ->selectRaw('COALESCE(totals.remaining_boxes, 0) as remaining_boxes, COALESCE(totals.unreserved_boxes, 0) as unreserved_boxes')
             ->selectRaw('COALESCE(totals.covered_boxes, 0) as covered_boxes')
             ->selectRaw("CASE
+                WHEN EXISTS (SELECT 1 FROM export_delivery_revisions rr WHERE rr.delivery_id = delivery.id AND rr.status = 'pending') THEN 'adjustment'
                 WHEN export_pallet_plans.status <> 'final' OR export_pallet_plans.delivery_revision <> delivery.revision THEN 'paused'
                 WHEN COALESCE(totals.invalid_boxes, 0) > 0 OR COALESCE(totals.excess_boxes, 0) > 0 THEN 'attention'
                 WHEN totals.required_boxes > 0 AND totals.fulfilled_boxes = totals.required_boxes THEN 'complete'

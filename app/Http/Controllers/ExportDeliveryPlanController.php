@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Services\DeliveryAnnouncementService;
 use App\Models\ExportDeliveryPlan;
 use App\Models\PartSetting;
+use App\Services\ExportDeliveryAdjustmentService;
 use App\Services\ExportDeliveryPlanImportService;
 use App\Services\ExportDeliveryPlanService;
 use App\Services\ExportDeliveryPlanDeletionService;
@@ -19,7 +20,7 @@ class ExportDeliveryPlanController extends Controller
     public function index(Request $request)
     {
         $search = trim(mb_substr((string) $request->query('q', ''), 0, 100));
-        $plans = ExportDeliveryPlan::with('creator')
+        $plans = ExportDeliveryPlan::with('creator')->withExists('pendingRevision')
             ->when($search !== '', fn ($query) => $query->where(fn ($match) => $match
                 ->where('customer_name', 'like', '%'.$search.'%')->orWhere('plan_code', 'like', '%'.$search.'%')))
             ->orderByDesc('id')->paginate(15)->withQueryString();
@@ -44,7 +45,9 @@ class ExportDeliveryPlanController extends Controller
             if ($customerId && ! $masterCustomers->contains('id', $customerId)) $masterCustomers->push(\App\Models\ExportCustomer::findOrFail($customerId));
             $masterCustomers->load('aliases');
         }
-        return view('export.delivery-plans.form', compact('plan', 'parts', 'rows', 'customerReady', 'masterCustomers', 'customerId'));
+        $finalPallets = $plan && $plan->palletPlan?->isFinalFor($plan) ? $plan->palletPlan->pallets : collect();
+
+        return view('export.delivery-plans.form', compact('plan', 'parts', 'rows', 'customerReady', 'masterCustomers', 'customerId', 'finalPallets'));
     }
 
     public function create()
@@ -55,14 +58,17 @@ class ExportDeliveryPlanController extends Controller
     public function edit(ExportDeliveryPlan $deliveryPlan)
     {
         abort_unless($deliveryPlan->status === 'draft', 409);
-        $deliveryPlan->load('items');
+        $deliveryPlan->load(['items', 'pendingRevision']);
+        if ($deliveryPlan->pendingRevision && ! session()->hasOldInput()) {
+            session()->flashInput(\Illuminate\Support\Arr::except($deliveryPlan->pendingRevision->payload, ['request_token']));
+        }
 
         return $this->form($deliveryPlan);
     }
 
     public function show(ExportDeliveryPlan $deliveryPlan)
     {
-        $deliveryPlan->load(['items', 'creator', 'palletPlan']);
+        $deliveryPlan->load(['items', 'creator', 'palletPlan', 'pendingRevision']);
 
         return view('export.delivery-plans.show', ['plan' => $deliveryPlan,
             'printReady' => $deliveryPlan->palletPlan?->isFinalFor($deliveryPlan) ?? false]);
@@ -95,6 +101,9 @@ class ExportDeliveryPlanController extends Controller
             'general_customer_name' => 'nullable|string|max:255',
             'reserve_customer_stock' => 'sometimes|boolean',
             'reserve_general_stock' => 'sometimes|boolean',
+            'revision_reason' => 'nullable|string|max:500',
+            'pending_revision_id' => 'nullable|integer|min:1',
+            'additional_pallet_id' => 'nullable|integer|min:1',
             'delivery_deadline' => 'required|date_format:Y-m-d',
             'source_type' => 'required|in:'.implode(',', $sources),
             'source_name' => 'nullable|string|max:255',
@@ -126,8 +135,49 @@ class ExportDeliveryPlanController extends Controller
         try { $plan = $service->save($this->validated($request, $existing), $request->user(), $deliveryPlan); }
         catch (ValidationException $error) { return $this->validationResponse($request, $error); }
 
+        if (! $plan->trashed() && $plan->pendingRevision()->exists()) {
+            return redirect()->route('export.delivery-plans.revision', $plan)
+                ->with('success', 'Usulan revisi disimpan. Selesaikan penyesuaian pallet sebelum perubahan berlaku.');
+        }
         return ($plan->trashed() ? redirect()->route('export.delivery-plans.index') : redirect()->route('export.delivery-plans.show', $plan))
             ->with('success', $plan->trashed() ? 'Penyimpanan sebelumnya sudah tercatat, rencana tersebut sudah diarsipkan.' : $this->savedMessage($plan));
+    }
+
+    public function revision(ExportDeliveryPlan $deliveryPlan, ExportDeliveryAdjustmentService $service)
+    {
+        $revision = $deliveryPlan->pendingRevision()->firstOrFail();
+        $plan = $deliveryPlan->palletPlan;
+        abort_unless($plan?->isFinalFor($deliveryPlan), 409);
+        $impact = $service->preview($deliveryPlan, $plan, $revision->proposal);
+        foreach (array_diff($impact['affected'], $revision->pallets()->pluck('export_planned_pallets.id')->all()) as $palletId) {
+            $impact['blocks'][$palletId] = 'Simpan ulang usulan untuk memperbarui pallet yang menunggu penyesuaian.';
+        }
+        $choices = $impact['returns']->isNotEmpty() && ! $impact['blocks'] ? app(\App\Services\ExportStockViewService::class)->choices() : [];
+        if ($choices) {
+            $choices['pallets'] = $choices['pallets']->whereNull('export_planned_pallet_id');
+        }
+
+        return response()->view('export.delivery-plans.revision',
+            ['delivery' => $deliveryPlan, 'revision' => $revision, 'impact' => $impact] + $choices)
+            ->header('Cache-Control', 'private, no-store');
+    }
+
+    public function applyRevision(Request $request, ExportDeliveryPlan $deliveryPlan, int $revision, ExportDeliveryPlanService $service)
+    {
+        $data = $request->validate([
+            'fingerprint' => 'required|string|size:64', 'return_confirmed' => 'sometimes|accepted',
+            'destination' => ['nullable', 'regex:/^(location|pallet):[1-9][0-9]*$/D'],
+        ]);
+        $service->applyRevision($deliveryPlan->id, $revision, $data, $request->user());
+
+        return redirect()->route('export.delivery-plans.show', $deliveryPlan)->with('success', 'Revisi rencana delivery berlaku. Lanjutkan penempatan dan konfirmasi kesiapan pallet yang berubah.');
+    }
+
+    public function discardRevision(Request $request, ExportDeliveryPlan $deliveryPlan, int $revision, ExportDeliveryPlanService $service)
+    {
+        $service->discardRevision($deliveryPlan->id, $revision, $request->user());
+
+        return redirect()->route('export.delivery-plans.show', $deliveryPlan)->with('success', 'Usulan revisi dibatalkan.');
     }
 
     private function savedMessage(ExportDeliveryPlan $plan): string

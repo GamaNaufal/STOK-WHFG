@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\ExportDeliveryPlan;
+use App\Models\ExportDeliveryRevision;
 use App\Models\ExportFulfillmentBox;
 use App\Models\ExportPalletPlan;
 use App\Models\ExportPickingIssue;
@@ -29,6 +30,7 @@ class ExportStockAllocationService
             ->orderBy('id')->lockForUpdate()->get()->keyBy('export_delivery_plan_id');
         $allocated = 0;
         $changed = [];
+        $held = ExportDeliveryRevision::heldPalletIds()->pluck('h.pallet_id')->flip();
         foreach ($deliveries->sortBy(fn ($d) => [$d->delivery_deadline->format('Y-m-d'), $d->id]) as $delivery) {
             $plan = $plans->get($delivery->id);
             if (! $plan || $plan->delivery_revision !== $delivery->revision) {
@@ -36,7 +38,7 @@ class ExportStockAllocationService
             }
             foreach ($plan->pallets as $pallet) {
                 foreach ($pallet->items as $item) {
-                    if ($pallet->ready_at) {
+                    if ($pallet->ready_at || $held->has($pallet->id)) {
                         continue;
                     }
                     if ($partIds !== null && ! in_array($item->part_setting_id, $partIds, true)) {
@@ -95,7 +97,7 @@ class ExportStockAllocationService
         $deadline = $delivery->delivery_deadline->format('Y-m-d');
         $prior = ExportPlannedPalletItem::where('part_setting_id', $partId)->where('pcs_per_box', $pcs)
             ->whereHas('pallet', function ($row) use ($pallet, $plan, $delivery, $deadline) {
-                $row->whereNull('ready_at')->where(function ($priority) use ($pallet, $plan, $delivery, $deadline) {
+                $row->whereNull('ready_at')->whereNotIn('id', ExportDeliveryRevision::heldPalletIds())->where(function ($priority) use ($pallet, $plan, $delivery, $deadline) {
                     $priority->where(fn ($same) => $same->where('export_pallet_plan_id', $plan->id)->where('position', '<', $pallet->position))
                         ->orWhereHas('palletPlan', fn ($other) => $other->where('status', 'final')->whereHas('deliveryPlan',
                             fn ($d) => $d->whereColumn('export_delivery_plans.revision', 'export_pallet_plans.delivery_revision')

@@ -287,12 +287,7 @@ class ExportFulfillmentRevisionService
             } elseif ($item) {
                 $item->update(['box_quantity' => $row['after']]);
                 if ($row['after'] < $row['before']) {
-                    $uncovered = max(0, $item->box_quantity - $item->fulfillmentBoxes()->count());
-                    $obsolete = $item->pendingReplacements()->count() - $uncovered;
-                    if ($obsolete > 0) {
-                        $ids = $item->pendingReplacements()->orderByDesc('id')->limit($obsolete)->pluck('id');
-                        $item->pendingReplacements()->whereKey($ids->all())->update(['cancelled_at' => now()]);
-                    }
+                    $this->closeExcessReplacements($item);
                 }
             } else {
                 $pallet->items()->create(['part_setting_id' => $row['part_id'], 'part_number' => $row['part_number'],
@@ -300,21 +295,36 @@ class ExportFulfillmentRevisionService
             }
         }
         if (! $pallet->items()->exists()) {
-            $physical = $preview['physical']?->fresh();
-            if ($physical?->boxes()->exists()) {
-                $this->fail('Pallet masih berisi stok. Konfirmasikan pengembalian seluruh box.');
-            }
-            if ($physical) {
-                $physical->update(['master_location_id' => null, 'export_planned_pallet_id' => null, 'retired_at' => now()]);
-                ExportMasterLocation::whereKey($pallet->master_location_id)->update(['is_occupied' => false]);
-            }
-            ExportPalletLocationReservation::where('export_planned_pallet_id', $pallet->id)->delete();
-            $pallet->delete();
+            $this->retireEmptyPallet($pallet);
         }
         $delivery->load('items');
         $delivery->update(['total_boxes' => $delivery->items->sum('box_quantity'), 'total_pcs' => $delivery->items->sum('pcs_quantity'), 'updated_by' => $actor->id]);
 
         return ['boxes' => $returned, 'released_boxes' => $released,
             'returned_box_quantity' => count($returned), 'returned_pcs_quantity' => array_sum(array_column($returned, 'pcs_quantity'))];
+    }
+
+    public function closeExcessReplacements(\App\Models\ExportPlannedPalletItem $item): void
+    {
+        $uncovered = max(0, $item->box_quantity - $item->fulfillmentBoxes()->count());
+        $obsolete = $item->pendingReplacements()->count() - $uncovered;
+        if ($obsolete > 0) {
+            $ids = $item->pendingReplacements()->orderByDesc('id')->limit($obsolete)->pluck('id');
+            $item->pendingReplacements()->whereKey($ids->all())->update(['cancelled_at' => now()]);
+        }
+    }
+
+    public function retireEmptyPallet(ExportPlannedPallet $pallet): void
+    {
+        $physical = ExportStockPallet::where('export_planned_pallet_id', $pallet->id)->whereNull('retired_at')->first();
+        if ($physical?->boxes()->exists()) {
+            $this->fail('Pallet masih berisi stok. Konfirmasikan pengembalian seluruh box.');
+        }
+        if ($physical) {
+            $physical->update(['master_location_id' => null, 'export_planned_pallet_id' => null, 'retired_at' => now()]);
+            ExportMasterLocation::whereKey($pallet->master_location_id)->update(['is_occupied' => false]);
+        }
+        ExportPalletLocationReservation::where('export_planned_pallet_id', $pallet->id)->delete();
+        $pallet->delete();
     }
 }

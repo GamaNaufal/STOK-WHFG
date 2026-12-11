@@ -189,7 +189,7 @@ class ExportPalletPlanningTest extends TestCase
         $this->assertSame(1, $other->palletPlan()->first()->pallets->first()->position);
     }
 
-    public function test_delivery_revisions_keep_allocations_claims_and_flag_shortages_or_excess(): void
+    public function test_delivery_revisions_rebalance_final_requirements_and_keep_pallet_identities_and_claims(): void
     {
         $delivery = $this->delivery();
         [$plan] = $this->finalized($delivery);
@@ -198,21 +198,18 @@ class ExportPalletPlanningTest extends TestCase
         $data['items'] = [['part_number' => 'EXP-A', 'pcs_quantity' => 120], ['part_number' => 'EXP-B', 'pcs_quantity' => 80]];
         $delivery = app(ExportDeliveryPlanService::class)->save($data, $this->operator, $delivery->id);
         $plan->refresh();
-        $this->assertSame('draft', $plan->status);
+        $this->assertSame('final', $plan->status);
+        $this->assertSame($delivery->revision, $plan->delivery_revision);
         $this->assertSame($ids, $plan->pallets->pluck('id')->all());
         $this->assertDatabaseCount('export_pallet_location_reservations', 2);
         $summary = app(ExportPalletPlanningService::class)->requirements($delivery, app(ExportPalletPlanningService::class)->rows($plan));
-        $this->assertSame(2, $summary[0]['remaining']);
-        $this->get(route('export.pallet-plans.show', $delivery))->assertOk()->assertSee('Rencana delivery telah direvisi');
-        $rows = app(ExportPalletPlanningService::class)->rows($plan);
-        $this->save($delivery, $rows, 'finalize')->assertUnprocessable();
-        $rows[1]['items'][0]['box_quantity'] = 6;
-        $this->save($delivery, $rows, 'finalize')->assertRedirect();
-        $this->assertSame('final', $plan->fresh()->status);
+        $this->assertSame(0, $summary[0]['remaining']);
+        $this->assertSame(6, $plan->pallets[1]->items()->where('part_setting_id', $this->a->id)->sole()->box_quantity);
+        $this->get(route('export.pallet-plans.show', $delivery))->assertOk();
         $this->assertSame(1, AuditLog::where('type', 'export_pallet_plan')->where('action', 'delivery_revised')->count());
     }
 
-    public function test_removed_delivery_part_remains_in_draft_until_operator_removes_its_allocation(): void
+    public function test_removed_delivery_part_without_commitments_is_removed_while_other_pallets_stay_final(): void
     {
         $delivery = $this->delivery();
         [$plan] = $this->finalized($delivery);
@@ -220,12 +217,10 @@ class ExportPalletPlanningTest extends TestCase
         $data['items'] = [['part_number' => 'EXP-A', 'pcs_quantity' => 80]];
         $delivery = app(ExportDeliveryPlanService::class)->save($data, $this->operator, $delivery->id);
         $plan->refresh();
-        $this->get(route('export.pallet-plans.edit', $delivery))->assertOk()->assertSee('EXP-B');
-        $rows = app(ExportPalletPlanningService::class)->rows($plan);
-        $this->save($delivery, $rows)->assertRedirect();
-        $this->save($delivery, $rows, 'finalize')->assertUnprocessable();
-        $this->delete(route('part-settings.destroy', $this->b))->assertSessionHas('error');
-        $this->assertDatabaseHas('export_planned_pallet_items', ['part_setting_id' => $this->b->id, 'box_quantity' => 4]);
+        $this->get(route('export.pallet-plans.show', $delivery))->assertOk()->assertDontSee('EXP-B');
+        $this->assertSame('final', $plan->status);
+        $this->assertDatabaseMissing('export_planned_pallet_items', ['part_setting_id' => $this->b->id]);
+        $this->assertSame(8, (int) $plan->load('pallets.items')->pallets->flatMap->items->sum('box_quantity'));
         $this->assertDatabaseCount('export_pallet_location_reservations', 2);
     }
 

@@ -72,7 +72,11 @@ class ExportCustomerService
                 }
                 $normalized[$key] ??= $entry + ['normalized' => $key];
             }
-            $customer->fill(['code' => trim($data['code']), 'name' => trim($data['name']), 'is_active' => (bool) ($data['is_active'] ?? false), 'revision' => $id ? $customer->revision + 1 : 1])->save();
+            $customer->fill(['code' => trim($data['code']), 'name' => trim($data['name']), 'is_active' => (bool) ($data['is_active'] ?? false), 'revision' => $id ? $customer->revision + 1 : 1]);
+            if (isset($data['warehouse_address'])) {
+                $customer->warehouse_address = array_filter($data['warehouse_address'], fn ($value) => $value !== null);
+            }
+            $customer->save();
             $customer->aliases()->delete();
             $customer->aliases()->createMany(array_values($normalized));
             AuditService::record('export_customer', $id ? 'updated' : 'created', 'ExportCustomer', $customer->id, $actor->id, $before, $customer->fresh('aliases')->toArray(), 'Master customer Ekspor disimpan tanpa mengubah snapshot delivery lama.');

@@ -27,6 +27,9 @@
             <ul class="mb-0 mt-2">@foreach($errors->all() as $error)<li>{{ $error }}</li>@endforeach</ul>
         </div>
     @endif
+    @if($plan?->pendingRevision)
+        @include('export.delivery-plans.revision-banner', ['delivery' => $plan])
+    @endif
     <section class="plan-panel" aria-labelledby="plan-import-title">
         <div class="plan-panel-heading"><div><h2 id="plan-import-title"><span class="ui-step" aria-hidden="true">01</span> Mulai dari input atau dokumen</h2><p>Satu dokumen untuk satu customer. Hasil pembacaan dapat dikoreksi sebelum disimpan.</p></div></div>
         <div class="plan-panel-body">
@@ -56,6 +59,7 @@
         <input type="hidden" name="request_token" value="{{ old('request_token', (string)\Illuminate\Support\Str::uuid()) }}">
         @if($plan) @method('PUT') @endif
         <input type="hidden" name="revision" value="{{ old('revision', $plan?->revision ?? 1) }}">
+        @if($plan?->pendingRevision)<input type="hidden" name="pending_revision_id" value="{{ $plan->pendingRevision->id }}">@endif
         <input type="hidden" name="source_type" id="plan-source-type" value="{{ $initialSource }}">
         <input type="hidden" name="source_name" id="plan-source-name" value="{{ old('source_name', $plan?->source_name) }}">
         <section class="plan-panel" aria-labelledby="plan-customer-title">
@@ -118,11 +122,32 @@
                 <span>Total box <strong id="plan-total-boxes">—</strong></span>
             </div>
         </section>
+        @if($finalPallets->isNotEmpty())
+            <section class="plan-panel" aria-labelledby="plan-revision-title">
+                <div class="plan-panel-heading"><h2 id="plan-revision-title">Penyesuaian Revisi</h2></div>
+                <div class="plan-panel-body plan-fields">
+                    <div>
+                        <label class="form-label" for="plan-revision-pallet">Pallet untuk Kebutuhan Tambahan</label>
+                        <select id="plan-revision-pallet" name="additional_pallet_id" class="form-select">
+                            <option value="">Ikuti Pembagian Pallet</option>
+                            @foreach($finalPallets as $pallet)
+                                <option value="{{ $pallet->id }}" @selected((string) old('additional_pallet_id') === (string) $pallet->id)>Pallet {{ $pallet->position }} · {{ $pallet->location_code }}</option>
+                            @endforeach
+                        </select>
+                        <p class="form-text">Sistem mengisi kapasitas kebutuhan yang sudah terbagi. Bagian tambahan yang belum terbagi masuk ke pallet pilihan.</p>
+                    </div>
+                    <div>
+                        <label class="form-label" for="plan-revision-reason">Alasan Revisi</label>
+                        <textarea id="plan-revision-reason" name="revision_reason" class="form-control" maxlength="500" rows="2" required>{{ old('revision_reason') }}</textarea>
+                    </div>
+                </div>
+            </section>
+        @endif
         <section class="plan-review" id="plan-review" @if($initialSource === 'manual') hidden @endif>
             <label for="plan-reviewed"><input class="form-check-input" type="checkbox" name="reviewed" id="plan-reviewed" value="1" @checked(old('reviewed', $plan ? '1' : '') === '1')> Saya sudah mencocokkan kode rencana, customer, tanggal, nomor part, dan jumlah PCS dengan dokumen sumber.</label>
         </section>
         <div class="plan-save-bar">
-            <div><strong>Periksa rencana sebelum menyimpan</strong><p id="plan-save-help">Rencana disimpan sebagai draft. Jumlah box dihitung otomatis.</p></div>
+            <div><strong>Periksa rencana sebelum menyimpan</strong><p id="plan-save-help">{{ $finalPallets->isNotEmpty() ? 'Jika box harus dikembalikan, revisi menunggu konfirmasi penyesuaian dari gudang.' : 'Rencana disimpan sebagai draft. Jumlah box dihitung otomatis.' }}</p></div>
             <div class="plan-inline-actions"><a class="btn btn-outline-secondary" href="{{ route('export.delivery-plans.index') }}">Kembali</a><button type="submit" class="btn btn-primary" id="plan-save" disabled>Simpan rencana</button></div>
         </div>
     </form>

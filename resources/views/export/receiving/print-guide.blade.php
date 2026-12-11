@@ -4,6 +4,7 @@
     <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Panduan peletakan {{ $receipt['code'] }}</title>
     <link rel="stylesheet" href="{{ asset('css/pages/export-placement-guide.css') }}">
+    <link rel="stylesheet" media="print" href="{{ asset('css/browser-print.css') }}">
 </head>
 <body>
     <nav class="guide-toolbar no-print" aria-label="Aksi panduan cetak"><a href="{{ $receipt['detail_url'] }}">Kembali ke transaksi</a><button type="button" id="placement-guide-print">Cetak / simpan PDF</button></nav>

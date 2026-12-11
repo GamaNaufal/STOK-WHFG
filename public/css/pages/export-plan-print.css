@@ -12,38 +12,74 @@ thead { display:table-header-group; }
 tr { break-inside:avoid; page-break-inside:avoid; }
 th,td { text-align:left; vertical-align:top; overflow-wrap:anywhere; word-wrap:break-word; }
 .number { text-align:right; font-variant-numeric:tabular-nums; }
-.delivery-print-heading { border-bottom:2px solid #111; padding-bottom:3mm; margin-bottom:3mm; }
-.delivery-print-heading p { font-size:8pt; font-weight:bold; margin:0 0 2mm; }
-.delivery-print-heading h1 { font-size:20pt; margin:0 0 1mm; }
-.delivery-print-heading>strong { display:inline-block; margin-right:4mm; font-size:14pt; overflow-wrap:anywhere; }
-.final-label { display:inline-block; padding:1mm 2mm; border:1px solid #111; font-size:8pt; }
-.print-meta { margin-bottom:4mm; font-size:8.5pt; }
-.print-meta th,.print-meta td { padding:1mm 2mm 1mm 0; }
-.print-meta th { width:17%; }.print-meta td { width:33%; }
-.delivery-print-table th,.delivery-print-table td { border:1px solid #777; padding:2mm; font-size:9pt; }
-.delivery-print-table thead th { background:#f2f3f4; }
-.delivery-print-table .table-identity { font-size:8pt; background:#fff; }
-.delivery-print-table .col-no { width:7%; }.delivery-print-table .col-part { width:39%; }.delivery-print-table .col-pcs { width:20%; }.delivery-print-table .col-capacity,.delivery-print-table .col-box { width:17%; }
-.delivery-print-total { margin:3mm 0; border-top:2px solid #111; padding-top:2mm; text-align:right; font-size:10pt; break-inside:avoid; page-break-inside:avoid; }
-.print-footnote { font-size:8pt; margin-top:4mm; }
-.pallet-print-card { margin:0 0 4mm; line-height:1.15; break-inside:avoid; page-break-inside:avoid; }
-.pallet-print-card th,.pallet-print-card td { border:1px solid #555; padding:1mm 2.5mm; font-size:9.5pt; }
-.pallet-print-card .pallet-card-identity { border:2px solid #111; padding:2mm 3mm; background:#e8f3f1; }
-.pallet-print-card .col-no { width:9%; }.pallet-print-card .col-part { width:68%; }.pallet-print-card .col-box { width:23%; }
-.pallet-card-identity span { display:block; }
-.pallet-company { font-size:7pt; margin-bottom:1mm; }
-.pallet-card-title { font-size:19pt; line-height:1.25; }
-.pallet-card-title>span { display:inline-block; margin-left:7mm; font-size:16pt; }
-.pallet-delivery-code { font-size:9pt; margin-top:0; }
-.pallet-card-meta { font-size:8pt; font-weight:normal; margin-top:1mm; }
-.pallet-load-note { font-size:8pt; margin-top:1mm; text-decoration:underline; }
-.pallet-print-card thead tr:last-child th { font-size:8pt; background:#f2f3f4; }
-.pallet-print-card tfoot { display:table-row-group; }
-.pallet-print-card tfoot td { padding:1mm 2.5mm; font-size:7pt; }
-@media(max-width:600px) { .print-toolbar { flex-wrap:wrap; }.print-sheet { padding:5mm; }.pallet-card-title>span { display:block; margin-left:0; } }
+.delivery-print-customer { display:grid; grid-template-columns:auto minmax(0, 1fr); gap:5mm; padding:4mm 0; border-top:1px solid #333; break-inside:avoid; font-family:Georgia,"Times New Roman",serif; }
+.delivery-print-customer>span { font-size:14pt; font-style:italic; }
+.delivery-print-customer h1 { margin:0; font-size:16pt; font-weight:normal; line-height:1.25; overflow-wrap:anywhere; }
+.delivery-print-customer address { margin-top:2mm; font-size:12pt; font-style:normal; line-height:1.35; overflow-wrap:anywhere; }
+.delivery-print-table { table-layout:fixed; }
+.delivery-print-part { width:56%; }.delivery-print-box { width:20%; }.delivery-print-pcs { width:24%; }
+.delivery-print-table thead th { border-block:1px solid #333; padding:1.2mm 0; font:11pt Georgia,"Times New Roman",serif; }
+.delivery-print-table tbody th,.delivery-print-table tbody td { padding:1mm 0; font-size:12pt; font-weight:normal; }
+.delivery-print-table small { display:block; font-size:8pt; }
+.delivery-print-footer { margin-top:5mm; padding-top:5mm; border-top:1px solid #333; break-inside:avoid; }
+.delivery-print-footer .pallet-label-signatures { margin-right:1mm; }
+.delivery-print-date { display:flex; align-items:center; flex-wrap:wrap; gap:2mm; font:13pt Georgia,"Times New Roman",serif; }
+.delivery-print-date span { font-style:italic; }.delivery-print-date strong { font-weight:normal; white-space:nowrap; }
+.delivery-print-origin { margin:5mm 0 0; text-align:center; font:15pt Georgia,"Times New Roman",serif; }
+.pallet-print-mode .print-sheet { width:210mm; max-width:none; padding:0; background:transparent; }
+.pallet-label-page { position:relative; width:210mm; height:295mm; padding:10mm; margin-bottom:6mm; background:#fff; overflow:hidden; break-after:page; page-break-after:always; }
+.pallet-label-page:last-child { break-after:auto; page-break-after:auto; margin-bottom:0; }
+.pallet-label-content { position:absolute; top:10mm; left:10mm; width:190mm; min-height:275mm; display:flex; flex-direction:column; }
+.pallet-label-header { border-top:2px solid #111; padding-top:4mm; }
+.pallet-label-caption { font-size:9pt; letter-spacing:.08em; }
+.pallet-label-header h1 { font-size:24pt; line-height:1.15; margin:1mm 0 2mm; overflow-wrap:anywhere; }
+.pallet-label-address { min-height:16mm; font-size:12pt; line-height:1.4; overflow-wrap:anywhere; }
+.pallet-label-meta { display:grid; grid-template-columns:2fr 1fr 1fr 1fr; gap:4mm; margin:5mm 0 4mm; }
+.pallet-label-meta dt { font-size:8pt; }
+.pallet-label-meta dd { margin:1mm 0 0; font-size:10pt; font-weight:bold; overflow-wrap:anywhere; }
+.pallet-label-items { table-layout:fixed; flex:none; }
+.label-col-no { width:6%; }.label-col-part { width:37%; }.label-col-quantity { width:19%; }
+.pallet-label-items th,.pallet-label-items td { padding:2.5mm 2mm; border-bottom:1px solid #aaa; font-size:11pt; }
+.pallet-label-items thead th { border-top:2px solid #111; border-bottom:2px solid #111; font-size:9pt; }
+.pallet-label-items thead span { font-weight:normal; font-size:8pt; }
+.pallet-label-items tfoot th,.pallet-label-items tfoot td { border-top:2px solid #111; border-bottom:0; font-weight:bold; }
+.pallet-label-footer { margin-top:auto; padding-top:10mm; flex:none; }
+.pallet-print-mode .company-letterhead { display:flex; align-items:center; gap:4mm; border-top:2px solid #111; padding-top:4mm; }
+.pallet-print-mode .letterhead-logo { flex:none; width:22mm; }
+.pallet-print-mode .letterhead-logo img { display:block; width:22mm; height:22mm; object-fit:contain; }
+.pallet-print-mode .letterhead-info { flex:1; text-align:center; font-size:9pt; line-height:1.35; }
+.pallet-print-mode .company-name { font-size:19pt; font-weight:bold; margin-bottom:1mm; }
+.pallet-label-sequence { display:flex; align-items:center; justify-content:center; gap:10mm; padding:10mm 0 12mm; font-variant-numeric:tabular-nums; }
+.pallet-label-sequence strong { display:flex; align-items:center; justify-content:center; min-width:43mm; height:37mm; border:2px solid #111; padding:2mm 4mm; font-size:64pt; font-weight:normal; line-height:1; }
+.pallet-label-sequence span { font-size:27pt; font-family:Georgia,"Times New Roman",serif; font-style:italic; }
+.pallet-label-approval { display:flex; align-items:center; justify-content:space-between; gap:10mm; }
+.pallet-label-date span,.pallet-label-date strong { display:block; }
+.pallet-label-date span { font-size:9pt; margin-bottom:2mm; }.pallet-label-date strong { font-size:16pt; }
+.pallet-label-signatures { width:85mm; table-layout:fixed; }
+.pallet-label-signatures th,.pallet-label-signatures td { border:1px solid #111; padding:1.5mm; font-size:8pt; }
+.pallet-label-signatures th { text-align:center; }.pallet-label-signatures .signature-space { height:22mm; }
+.pallet-label-printed { margin:4mm 0 0; font-size:7pt; text-align:right; }
+.pallet-label-compact .pallet-label-items th,.pallet-label-compact .pallet-label-items td { padding:1mm 2mm; font-size:9pt; }
+.pallet-label-compact .pallet-label-footer { padding-top:4mm; }
+.pallet-label-compact .pallet-label-sequence { padding:5mm 0; }
+.pallet-label-compact .pallet-label-sequence strong { font-size:48pt; height:28mm; }
+.location-label { gap:5mm; }
+.location-label-context { font-size:11pt; overflow-wrap:anywhere; }
+.location-label-context strong { display:block; margin-bottom:1mm; }
+.location-label-box { flex:1; border:2px solid #111; padding:6mm 4mm; display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; min-height:85mm; }
+.location-label-box h1,.location-label-box h2 { font-size:14pt; font-weight:normal; letter-spacing:.06em; margin:0 0 7mm; }
+.location-label-code { font-size:49pt; line-height:1.15; overflow-wrap:anywhere; max-width:100%; }
+.location-label-position { font-size:76pt; line-height:1.1; overflow-wrap:anywhere; max-width:100%; }
+.location-label-box p { margin:6mm 0 0; font-size:15pt; }
+.location-label .pallet-label-printed { margin:0; }
+.spare-label-identity { display:flex; flex-direction:column; align-items:center; gap:3mm; padding:10mm 0; }
+.spare-label-identity strong { font-size:30pt; }.spare-label-identity span { font-size:22pt; }
+@media(max-width:600px) { .print-toolbar { flex-wrap:wrap; }.print-sheet { padding:5mm; } }
 @media print {
     body { background:#fff; }
     .no-print { display:none !important; }
     .print-sheet { width:auto; max-width:none; padding:0; margin:0; }
-    .pallet-print-card .pallet-card-identity,.pallet-print-card thead tr:last-child th,.delivery-print-table thead th { background:#fff; }
+    .pallet-print-mode .print-sheet { width:190mm; }
+    .pallet-label-page { width:190mm; height:275mm; padding:0; margin:0; }
+    .pallet-label-content { top:0; left:0; }
 }

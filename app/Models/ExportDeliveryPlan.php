@@ -57,4 +57,9 @@ class ExportDeliveryPlan extends Model
     {
         return $this->hasOne(ExportPalletPlan::class);
     }
+
+    public function pendingRevision()
+    {
+        return $this->hasOne(ExportDeliveryRevision::class, 'delivery_id')->pending();
+    }
 }

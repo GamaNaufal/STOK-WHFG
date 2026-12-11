@@ -30,6 +30,7 @@
         "selectedExistingPalletText",
     );
     const printPalletBtn = document.getElementById("print-pallet-btn");
+    const labelLink = document.getElementById("print-current-pallet-label");
 
     if (!barcodeInput || !partInput || !scanForm) {
         return;
@@ -46,6 +47,13 @@
     let isSaving = false;
     let isScanning = false;
     let isClearing = false;
+
+    function setLabelDestination(url = "") {
+        if (!labelLink) return;
+        labelLink.hidden = !url;
+        if (url) labelLink.href = url;
+        else labelLink.removeAttribute("href");
+    }
 
     function validateBarcodeInput(barcode) {
         if (isScanning) return null;
@@ -255,6 +263,7 @@
             <head>
                 <meta charset="utf-8" />
                 <title>Keterangan Pallet ${escapeHtml(pallet?.pallet_number || "")}</title>
+                <link rel="stylesheet" media="print" href="${escapeHtml(config.browserPrintCssUrl)}" />
                 <style>
                     body { font-family: Arial, sans-serif; margin: 24px; color: #111827; }
                     .company-letterhead {
@@ -370,6 +379,10 @@
             success: function (data) {
                 if (data.success) {
                     const pallet = data.pallet;
+                    if (palletModeExisting?.checked
+                        && Number(selectedExistingPalletId?.value) === Number(pallet.id)) {
+                        setLabelDestination(pallet.label_url);
+                    }
                     currentPalletId = pallet.id;
                     currentPalletHasStoredLocation =
                         !!pallet.has_stock_location;
@@ -649,13 +662,7 @@
             return;
         }
 
-        if (
-            currentPalletSource === "existing" &&
-            Number(currentPalletId) === Number(targetPalletId)
-        ) {
-            return;
-        }
-
+        setLabelDestination();
         isSelectingExistingPallet = true;
         if (existingPalletSearchInput) {
             existingPalletSearchInput.disabled = true;
@@ -684,6 +691,7 @@
                 currentPalletSource = "existing";
                 currentPalletHasStoredLocation = true;
                 currentPalletLocationCode = data.warehouse_location || null;
+                selectedExistingPalletId.value = data.pallet_id;
                 step2.style.display = "block";
                 step3.style.display = "block";
                 loadAndDisplayPalletData();
@@ -810,6 +818,7 @@
             await fetch(config.clearSessionUrl, {
                 method: "POST", headers: { "X-CSRF-TOKEN": config.csrfToken },
             }).then(readResponse);
+            setLabelDestination();
             lastScannedCode = null;
             lastScanTime = 0;
             location.reload();
@@ -1030,8 +1039,14 @@
     );
     let searchTimeout;
 
-    function performSearch(query) {
+    function clearSelectedLocation() {
         selectedLocationId.value = "";
+        selectedLocationCode.value = "";
+        setLabelDestination();
+    }
+
+    function performSearch(query) {
+        clearSelectedLocation();
 
         searchResults.style.display = "block";
         searchResults.innerHTML =
@@ -1055,10 +1070,18 @@
                         item.dataset.value = loc.code;
                         item.onclick = (e) => {
                             e.preventDefault();
+                            if (!palletModeNew?.checked) return;
+                            clearTimeout(searchTimeout);
                             searchInput.value = loc.code;
                             selectedLocationId.value = loc.id;
                             selectedLocationCode.value = loc.code;
                             searchResults.style.display = "none";
+                            if (labelLink && currentPalletId && !currentPalletHasStoredLocation) {
+                                const url = new URL(config.destinationLabelUrl, window.location.href);
+                                url.searchParams.set("pallet_id", currentPalletId);
+                                url.searchParams.set("location_id", loc.id);
+                                setLabelDestination(url.href);
+                            }
                         };
                         searchResults.appendChild(item);
                     });
@@ -1082,6 +1105,7 @@
 
     if (searchInput) {
         searchInput.addEventListener("input", function (e) {
+            clearSelectedLocation();
             clearTimeout(searchTimeout);
             const query = e.target.value.trim();
             searchTimeout = setTimeout(() => {
@@ -1118,6 +1142,8 @@
     if (palletModeNew) {
         palletModeNew.addEventListener("change", function () {
             if (this.checked) {
+                setLabelDestination();
+                selectedExistingPalletId.value = "";
                 currentPalletSource = "new";
                 setPalletModeUI("new");
             }
@@ -1127,6 +1153,8 @@
     if (palletModeExisting) {
         palletModeExisting.addEventListener("change", function () {
             if (this.checked) {
+                setLabelDestination();
+                clearTimeout(searchTimeout);
                 currentPalletSource = "existing";
                 setPalletModeUI("existing");
             }
@@ -1139,6 +1167,7 @@
             const query = e.target.value.trim();
             selectedExistingPalletId.value = "";
             selectedExistingPalletText.value = "";
+            setLabelDestination();
 
             existingPalletSearchTimeout = setTimeout(() => {
                 searchExistingPallet(query);
@@ -1184,6 +1213,7 @@
                     ) {
                         palletModeExisting.checked = true;
                         palletModeNew.checked = false;
+                        selectedExistingPalletId.value = data.pallet.id;
                         setPalletModeUI("existing");
                     }
                     loadAndDisplayPalletData();

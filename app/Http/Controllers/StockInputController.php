@@ -565,6 +565,8 @@ class StockInputController extends Controller
                 'source' => session('current_pallet_source', 'new'),
                 'warehouse_location' => $pallet->stockLocation?->warehouse_location,
                 'has_stock_location' => (bool) $pallet->stockLocation()->exists(),
+                'label_url' => $pallet->labelLocationCode() !== null && $request->user()->canAccess('stock_input_print')
+                    ? route('stock-pallets.label', ['pallet' => $pallet, 'from' => 'input']) : null,
                 'boxes' => $scannedBoxes,
                 'boxes_existing' => $existingBoxes,
                 'boxes_pending' => $pendingBoxes,
@@ -935,7 +937,13 @@ class StockInputController extends Controller
             // Clear session data
             $this->clearStockInputSession();
 
+            $canPrintLabel = $request->user()->canAccess('stock_input_print')
+                && $pallet->load('stockLocation')->labelLocationCode() !== null;
             DB::commit(); // Commit transaction
+
+            if ($canPrintLabel) {
+                $request->session()->flash('stock_input_label_pallet', ['id' => $pallet->id, 'number' => $pallet->pallet_number]);
+            }
 
             return response()->json([
                 'message' => 'Stok berhasil disimpan!',

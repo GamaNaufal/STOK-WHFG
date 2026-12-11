@@ -54,6 +54,7 @@ class ExportPalletPlanController extends Controller
     public function show(ExportDeliveryPlan $deliveryPlan, ExportPalletPlanningService $service)
     {
         if (!$deliveryPlan->palletPlan()->exists()) return redirect()->route('export.pallet-plans.edit', $deliveryPlan);
+        $deliveryPlan->load('pendingRevision');
         $data = $this->context($deliveryPlan, $service);
         $stockNotice = ExportStockAllocationNotice::where('export_pallet_plan_id', $data['planning']->id)
             ->orderByDesc('plan_revision')->first();

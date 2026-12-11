@@ -1,6 +1,134 @@
 # Memo Sistem STOK WHFG untuk Agent
 
-Terakhir diverifikasi dari source code: 10 Desember 2026 (pembaruan inkremental).
+Terakhir diverifikasi dari source code: 11 Desember 2026 (pembaruan inkremental).
+
+**Cetak Rencana Delivery Ekspor, 11 Desember 2026**
+
+- Cetak rencana final memakai A4 portrait dengan nama dan alamat dari Master
+  Customer, tabel Part No., Qty Box dan Qty Export (PCS), tanggal delivery,
+  kotak Prepared Warehouse dan Checked QC Outgoing, serta Made in Indonesia.
+  Alamat yang belum lengkap dikosongkan. Keterangan label/scan, Not Full, dan
+  catatan khusus tetap muncul bila tersedia.
+- Chrome headless memuat 20 baris beserta tanda tangan dalam satu A4. Uji 52
+  baris menghasilkan dua A4 dengan kepala tabel berulang dan kotak tanda
+  tangan pada halaman terakhir.
+
+**Header dan footer browser pada cetakan, 11 Desember 2026**
+
+- Cetak label dan perencanaan, rincian pallet lokal, panduan penempatan Ekspor,
+  picklist, dan pengantar expired memakai `public/css/browser-print.css` untuk
+  mengosongkan kotak margin cetak yang dipakai Chrome untuk judul dan URL.
+  Kop dan footer dokumen aplikasi tetap mengikuti template masing-masing.
+- Chromium terverifikasi dengan opsi header/footer aktif pada label A4 dua
+  halaman dan tabel A4 landscape empat halaman. Hasil raster identik dengan
+  opsi browser dinonaktifkan.
+
+**Label pallet lokal, 11 Desember 2026**
+
+- Input Stok menampilkan Cetak Label di samping Print Keterangan Pallet saat
+  operator memilih tujuan yang sah. Label draft mencantumkan lokasi tujuan dari
+  master lokasi lokal tanpa menyimpan penempatan. Pallet existing menggunakan
+  lokasi tersimpan. Tombol muncul singkat dengan animasi pop-up dan langsung
+  hilang saat pilihan dihapus, mode diganti, atau input dibatalkan. Setelah
+  simpan, konfirmasi penerimaan juga menyediakan tautan cetak label.
+- Stok Lokal menampilkan Cetak Label di modal keterangan pallet, di samping
+  Print Keterangan Pallet. Label A4 portrait memakai kop Yamato dan dua kotak
+  besar untuk kode pallet fisik lokal serta lokasi tersimpan. Nomor dan lokasi
+  dibaca ulang saat cetak. Route `stock-pallets.label` memakai izin cetak Input
+  Stok atau akses baca Stok Lokal.
+
+**Cetak operasional pallet ekspor, 11 Desember 2026**
+
+- Hasil penerimaan per kelompok tujuan, detail Delivery Schedule Ekspor, dan
+  detail pallet Stok Ekspor menyediakan Cetak Rincian Pallet serta Cetak Label.
+  Detail stok mencakup halaman penuh dan modal. Rincian pallet delivery memakai
+  format A4 existing untuk satu pallet, dengan kode fisik sebagai tambahan.
+  Rincian cadangan menghitung jumlah box dan PCS dari seluruh isi fisik pallet.
+- Label satu A4 portrait memakai kop Yamato lengkap di atas dan dua kotak besar
+  untuk kode fisik PLT-EXP serta lokasi. Nomor pallet dalam RD, urutan X OF N,
+  kode RD, customer, dan tenggat menjadi keterangan pendukung. Pallet cadangan
+  juga bisa dicetak. Sebelum penempatan membentuk pallet fisik, label tujuan RD
+  menyatakan Belum terbentuk dan menampilkan lokasi tujuan. Rincian/label
+  cadangan tersedia setelah ada pallet fisik yang ditempati.
+- Route `export.pallet-print.*` memakai akses baca stok, cetak penerimaan,
+  schedule, atau cetak perencanaan. Pemeriksaan final RD, usulan revisi, hubungan
+  pallet-delivery, pallet pensiun, dan lokasi tetap diterapkan di server.
+  Pencetakan membaca keadaan terkini dan tidak mengubah inventory.
+- Chrome headless memverifikasi lima cetakan satu A4, mencakup label delivery,
+  label cadangan, label tujuan yang belum terbentuk, dan kedua jenis rincian.
+  Regresi integrasi lulus 51 tes dengan 661 assertions, termasuk tautan dari
+  transaksi penerimaan, detail stok, modal stok, dan schedule, serta akses yang
+  dicabut dan pencetakan tanpa mutasi stok.
+
+**Cetak satu A4 per pallet ekspor, 11 Desember 2026**
+
+- Cetak semua pallet dan cetak satuan memakai satu lembar A4 portrait untuk
+  setiap pallet. Label memuat nama customer, alamat lengkap dari Master Customer
+  saat cetak, kode RD, posisi pallet rencana, lokasi, revisi, part, PCS per box,
+  jumlah box, total PCS, catatan khusus, tanggal delivery, dan waktu cetak.
+  Customer Umum dan alamat master yang belum lengkap memiliki area alamat kosong.
+- Nomor besar berupa urutan 1 OF N dari seluruh pallet aktif RD, terpisah dari
+  posisi internal pallet. Cetak satuan mempertahankan nomor dan total seluruh RD,
+  termasuk jika posisi internal berlompatan setelah revisi. PREPARED WAREHOUSE
+  dan CHECKED QC OUTGOING menyediakan ruang tanda tangan/stempel dan nama manual.
+- Kop perusahaan memakai partial `shared.partials.print-letterhead`, termasuk
+  logo, alamat Kawasan Industri Indotaisei, telepon, dan fax. Peringatan jumlah
+  muatan dihilangkan dari label cetak sesuai permintaan pengguna.
+- Isi yang panjang dipadatkan dan diperkecil agar satu pallet tetap satu halaman.
+  Verifikasi PDF Chrome memastikan dua pallet menjadi dua halaman A4, cetak
+  satuan menjadi satu halaman, dan 81 baris part tetap termuat satu halaman.
+  Regresi cetak, alamat, serta pengumuman lulus 13 tes dengan 238 assertions.
+
+**Alamat gudang Master Customer Ekspor, 10 Desember 2026**
+
+- Master Data Ekspor → Master Customer → Tambah/Ubah Customer mewajibkan satu
+  alamat gudang per customer. Negara, alamat utama dan komponen wajib negara
+  diperiksa oleh server. Detail gedung dapat diisi dan kode pos disimpan sebagai
+  teks agar angka nol di depan tetap tersimpan.
+- Form customer otomatis mengaktifkan customer saat dibuat atau diperbarui.
+  Server menetapkan status aktif. Checklist aktif dan teks referensi wilayah
+  di bawah alamat dihapus sesuai permintaan pengguna.
+- Data referensi lokal memuat nama negara CLDR, kolom alamat libaddressinput,
+  kota/wilayah GeoNames dan hierarki provinsi, kabupaten/kota, serta kecamatan
+  Indonesia dari cahyadsn/wilayah. Pengguna dapat mengetik wilayah secara manual.
+  Sumber dan petunjuk pembaruan ada di `resources/data/export-address/SOURCES.md`.
+- Migrasi `2026_12_10_000003_add_warehouse_address_to_export_customers` menambah
+  `warehouse_address` nullable untuk customer lama. Daftar menandai Alamat belum
+  lengkap dan editor meminta kelengkapan saat disimpan. Alamat ikut riwayat
+  audit master tanpa mengubah pengaitan customer, alokasi stok, atau RD berjalan.
+- Migrasi terpasang di MySQL lokal `stock`. Regresi Ekspor lulus 407 tes
+  dengan 4.671 assertions. Chrome headless pada 1366 dan 390 px memverifikasi
+  saran Cikarang Selatan, navigasi keyboard, ZIP AS, dan penyimpanan alamat
+  Hong Kong tanpa kode pos. Seluruh 186 tes frontend dan build Vite lulus.
+
+**Revisi fleksibel rencana delivery ekspor, 10 Desember 2026**
+
+- Rencana Delivery → Ubah rencana menerima revisi pada rencana aktif, termasuk
+  saat perencanaan pallet sudah final atau ada pallet siap kirim. Rencana yang
+  sudah selesai tetap diarsipkan dan keluar dari editor aktif.
+- Perubahan jadwal bisa langsung berlaku. Perubahan kebutuhan mempertahankan
+  alokasi yang masih sah, dengan urutan box yang sudah ditempatkan, box yang
+  sedang dipicking, lalu reservasi yang lebih lama. Tambahan kebutuhan memakai
+  FIFO sesuai sumber stok rencana dan prioritas delivery. Pengguna dapat memilih
+  pallet tujuan tambahan. Jika dikosongkan, sistem memakai pallet terakhir yang
+  memuat kebutuhan tersebut atau pallet terakhir dalam rencana untuk varian baru.
+- Reservasi yang belum dipicking dapat dilepas di posisi asal. Jika box perlu
+  dikembalikan secara fisik atau pallet terdampak punya issue yang belum selesai,
+  sistem menyimpan usulan. RD yang berlaku tetap terlihat. Daftar RD dan
+  Pemenuhan Permintaan menampilkan Menunggu Penyesuaian. Tinjau Penyesuaian
+  mencantumkan perubahan jumlah, daftar box, dan tujuan pengembalian.
+- Pallet yang terdampak dibuka kembali dan ditahan selama usulan menunggu.
+  Pallet lain mempertahankan alokasi dan kesiapan. Pengiriman seluruh RD menunggu
+  penyesuaian selesai atau usulan dibatalkan. Konfirmasi pengembalian memerlukan
+  izin revisi pemenuhan dan tinjauan yang masih sesuai dengan keadaan stok.
+  Penerapan memperbarui kebutuhan, klaim lokasi yang relevan, Not Full, FIFO,
+  dan pengumuman dalam satu transaksi inventory. Usulan dan penerapan diaudit.
+- Migrasi `2026_12_10_000002_create_export_delivery_revisions` terpasang di
+  MySQL lokal `stock`. Simulasi MySQL 40 → 20 PCS mempertahankan Pallet 1 siap,
+  mengembalikan satu box Pallet 2, dan melepas satu reservasi yang belum dipicking.
+  Data simulasi dikembalikan dengan rollback transaksi. Regresi SQLite lulus
+  404 tes dengan 4.632 assertions, termasuk empat skenario khusus revisi.
+  Seluruh 186 tes frontend dan build Vite lulus.
 
 **Penggantian box rusak pada delivery ekspor, 10 Desember 2026**
 

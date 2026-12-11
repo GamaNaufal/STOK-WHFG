@@ -52,7 +52,7 @@
             <div class="position-relative" id="locationPickerSection">
                 <div class="input-group">
                     <span class="input-group-text bg-white border-end-0" style="border: 2px solid #e5e7eb; border-right: none; border-radius: 10px 0 0 10px;"><i class="bi bi-search"></i></span>
-                    <input aria-label="Lokasi Penyimpanan" aria-describedby="locationStatusText" type="text" id="locationSearchInput" class="form-control form-control-lg border-start-0 border-end-0"
+                    <input aria-label="Lokasi Penyimpanan" aria-describedby="locationStatusText" type="search" id="locationSearchInput" class="form-control form-control-lg border-start-0 border-end-0"
                            placeholder="Pilih atau ketik kode lokasi..." autocomplete="off"
                            style="border-top: 2px solid #e5e7eb; border-bottom: 2px solid #e5e7eb; padding: 12px 16px; font-size: 16px;">
                     <button class="btn btn-outline-secondary border-start-0" type="button" id="locationDropdownBtn" aria-label="Tampilkan pilihan lokasi"
@@ -118,6 +118,11 @@
                            box-shadow: 0 4px 12px rgba(245, 158, 11, 0.22);">
                     <i class="bi bi-printer"></i> Print Keterangan Pallet
                 </button>
+                @if(auth()->user()->canAccess('stock_input_print'))
+                    <a class="btn btn-lg btn-outline-primary" id="print-current-pallet-label" target="_blank" rel="noopener" hidden>
+                        <i class="bi bi-printer" aria-hidden="true"></i> Cetak Label
+                    </a>
+                @endif
                 <button type="button" class="btn btn-lg" id="save-btn" data-permission="stock_input_save"
                         style="background: linear-gradient(135deg, #0C7779 0%, #249E94 100%);
                                color: white;

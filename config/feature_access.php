@@ -62,6 +62,11 @@ $config = [
     ],
     // Shared read-only lookups are available only to features that consume them.
     'lookups' => [
+        'stock-pallets.label' => ['stock_input_print', 'stock_view'],
+        'export.pallet-print.planned.details' => ['export_stock_view', 'export_receiving_print', 'export_fulfillment', 'export_pallet_print'],
+        'export.pallet-print.planned.label' => ['export_stock_view', 'export_receiving_print', 'export_fulfillment', 'export_pallet_print'],
+        'export.pallet-print.physical.details' => ['export_stock_view', 'export_receiving_print', 'export_fulfillment', 'export_pallet_print'],
+        'export.pallet-print.physical.label' => ['export_stock_view', 'export_receiving_print', 'export_fulfillment', 'export_pallet_print'],
         'export.stock.index' => ['export_stock_input', 'export_stock_manage'],
         'export.stock.show' => ['export_stock_input', 'export_stock_manage'],
         'export.stock.export' => ['export_stock_input', 'export_stock_manage'],
@@ -138,7 +143,7 @@ foreach (['expired-box' => 'expired_box', 'export.expired-box' => 'export_expire
 $config['features']['export_customers'] = ['label' => 'Master Customer', 'group' => 'Master Data Ekspor', 'icon' => 'people',
     'route' => 'export.customers.index', 'routes' => ['export.customers.index'], 'roles' => ['export_operator', 'admin_warehouse', 'supervisi']];
 $config['features']['export_customers_manage'] = ['label' => 'Kelola master customer Ekspor', 'group' => 'Master Data Ekspor',
-    'routes' => ['export.customers.create', 'export.customers.edit', 'export.customers.store', 'export.customers.update', 'export.customers.destroy', 'export.customers.restore'],
+    'routes' => ['export.customers.create', 'export.customers.edit', 'export.customers.store', 'export.customers.update', 'export.customers.destroy', 'export.customers.restore', 'export.customers.address-options'],
     'roles' => [], 'requires' => ['export_customers'], 'description' => 'Menambah, memperbarui, mengarsipkan atau mengaktifkan kembali customer.'];
 $config['features']['export_stock_customer_manage'] = ['label' => 'Kelola reservasi customer Ekspor', 'group' => 'Pengiriman Ekspor',
     'routes' => ['export.stock.customer-reservations', 'export.stock.resolve-legacy', 'export.customer-delivery.link'], 'roles' => [], 'requires' => ['export_stock_view'],
@@ -148,4 +153,5 @@ $config['features']['export_stock_customer_exception'] = ['label' => 'Ambil Dari
     'description' => 'Mengizinkan box dari Stok Umum atau customer lain untuk satu delivery, dengan alasan wajib tanpa mengubah pemilik.'];
 $config['lookups']['export.customers.options'] = ['export_delivery_plans', 'export_stock_input', 'export_stock_view', 'export_customers'];
 $config['lookups']['export.stock.box-manage'] = ['export_stock_edit', 'export_stock_delete_box'];
+$config['lookups']['export.delivery-plans.revision'] = ['export_delivery_edit', 'export_fulfillment_revise'];
 return $config;
