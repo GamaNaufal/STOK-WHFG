@@ -7,6 +7,7 @@ use App\Models\ExportCustomer;
 use App\Models\ExportPickingIssue;
 use App\Models\ExportPlannedPalletItem;
 use App\Models\ExportStockBox;
+use App\Models\ExportStockPallet;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -15,6 +16,9 @@ use Illuminate\Validation\ValidationException;
 class ExportStockQueryService
 {
     public const LIST_RELATIONS = ['currentPallet.plannedPallet', 'fulfillment.allocationNotice', 'fulfillment.plannedItem.pallet.palletPlan.deliveryPlan'];
+
+    private const BOX_SORTS = ['box_number', 'part', 'pcs', 'received', 'location', 'status'];
+    private const PALLET_SORTS = ['pallet', 'location', 'category', 'total_box', 'total_pcs'];
 
     public function filters(Request $request): array
     {
@@ -26,6 +30,8 @@ class ExportStockQueryService
             'pcs_per_box' => 'nullable|integer|min:1|max:4294967295',
             'status' => ['nullable', Rule::in(['stored', 'pending', 'spare', 'reserved', 'free', 'in_progress'])],
             'mode' => ['nullable', Rule::in(['box', 'pallet'])],
+            'sort' => 'nullable|string|max:30',
+            'box_sort' => 'nullable|string|max:30',
             'location_id' => ['nullable', 'integer', 'min:1', Rule::exists('master_locations', 'id')->where('scope', ExportMasterLocation::MASTER_SCOPE)],
         ], ['customer.regex' => 'Pilih customer dari Master Customer.']);
 
@@ -41,10 +47,52 @@ class ExportStockQueryService
             $status = 'spare';
         }
 
+        $mode = $data['mode'] ?? 'box';
+
         return ['q' => trim($data['q'] ?? ''), 'part_number' => trim($data['part_number'] ?? ''), 'pcs_per_box' => $data['pcs_per_box'] ?? null, 'status' => $status,
             'customer' => $customer, 'delivery_status' => $data['delivery_status'] ?? '',
-            'mode' => $data['mode'] ?? 'box',
+            'mode' => $mode,
+            'sort' => $this->normalizeSort($data['sort'] ?? '', $mode === 'pallet' ? self::PALLET_SORTS : self::BOX_SORTS),
+            'box_sort' => $this->normalizeSort($data['box_sort'] ?? '', self::BOX_SORTS),
             'location_id' => ! empty($data['location_id']) ? (int) $data['location_id'] : null];
+    }
+
+    private function normalizeSort(string $sort, array $columns): string
+    {
+        $column = substr($sort, 0, (int) strrpos($sort, '_'));
+
+        return in_array($column, $columns, true) && in_array($sort, [$column.'_asc', $column.'_desc'], true) ? $sort : '';
+    }
+
+    public function orderBoxes(Builder $query, string $sort): Builder
+    {
+        if ($sort === '') {
+            return $query;
+        }
+
+        $direction = str_ends_with($sort, '_desc') ? 'desc' : 'asc';
+        $column = substr($sort, 0, (int) strrpos($sort, '_'));
+        $query->reorder();
+
+        if ($column === 'location') {
+            $location = ExportStockPallet::select('location_code')->whereColumn('id', 'export_stock_boxes.current_pallet_id');
+            $query->orderByRaw('CASE WHEN export_stock_boxes.current_pallet_id IS NULL THEN 1 ELSE 0 END')
+                ->orderBy($location, $direction);
+        } elseif ($column === 'status') {
+            $query->withExists(['fulfillment as sort_ready' => fn ($q) => $q
+                ->whereHas('plannedItem.pallet', fn ($pallet) => $pallet->whereNotNull('ready_at'))])
+                ->withExists('fulfillment as sort_reserved')
+                ->orderBy('sort_ready', $direction)->orderBy('sort_reserved', $direction)->orderBy('state', $direction);
+        } else {
+            $query->orderBy(match ($column) {
+                'box_number' => 'box_number',
+                'part' => 'part_number',
+                'pcs' => 'pcs_quantity',
+                default => 'first_received_at',
+            }, $direction);
+        }
+
+        return $query->orderBy('export_stock_boxes.id');
     }
 
     public function boxes(array $filters): Builder
@@ -155,11 +203,37 @@ class ExportStockQueryService
 
     public function groups(array $filters)
     {
-        return $this->boxes($filters)->withoutEagerLoads()->reorder()->select('current_pallet_id')
+        $query = $this->boxes($filters)->withoutEagerLoads()->reorder()->select('current_pallet_id')
             ->selectRaw('COUNT(*) AS matched_box_count, SUM(pcs_quantity) AS matched_pcs_quantity')
             ->groupBy('current_pallet_id')
-            ->with(['currentPallet' => fn ($p) => $p->withCount('boxes')->with('plannedPallet.palletPlan.deliveryPlan')])
-            ->orderByRaw('CASE WHEN current_pallet_id IS NULL THEN 1 ELSE 0 END')->orderBy('current_pallet_id');
+            ->with(['currentPallet' => fn ($p) => $p->withCount('boxes')->with('plannedPallet.palletPlan.deliveryPlan')]);
+
+        $sort = $filters['sort'] ?? '';
+        $direction = str_ends_with($sort, '_desc') ? 'desc' : 'asc';
+        $column = substr($sort, 0, (int) strrpos($sort, '_'));
+        if (in_array($column, ['pallet', 'location', 'category'], true)) {
+            $query->leftJoin('export_stock_pallets as physical', 'physical.id', '=', 'export_stock_boxes.current_pallet_id');
+            if ($column !== 'location') {
+                $query->leftJoin('export_planned_pallets as planned', 'planned.id', '=', 'physical.export_planned_pallet_id');
+            }
+        }
+
+        match ($column) {
+            'pallet' => $query->orderByRaw('CASE WHEN current_pallet_id IS NULL THEN 1 ELSE 0 END')
+                ->orderByRaw("MIN(CASE WHEN planned.position IS NULL THEN 1 ELSE 0 END) {$direction}")
+                ->orderByRaw("MIN(planned.position) {$direction}")->orderBy('current_pallet_id', $direction),
+            'location' => $query->orderByRaw('CASE WHEN MIN(physical.location_code) IS NULL THEN 1 ELSE 0 END')
+                ->orderByRaw("MIN(physical.location_code) {$direction}"),
+            'category' => $query->orderByRaw("MAX(CASE WHEN planned.ready_at IS NOT NULL THEN 1 ELSE 0 END) {$direction}"),
+            'total_box' => $query->orderBy('matched_box_count', $direction),
+            'total_pcs' => $query->orderBy('matched_pcs_quantity', $direction),
+            default => $query->orderByRaw('CASE WHEN current_pallet_id IS NULL THEN 1 ELSE 0 END'),
+        };
+        if ($column !== 'pallet') {
+            $query->orderBy('current_pallet_id');
+        }
+
+        return $query;
     }
 
     public function reservations(array $filters, array $physicalPalletIds)

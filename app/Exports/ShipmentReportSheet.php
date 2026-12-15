@@ -3,12 +3,13 @@
 namespace App\Exports;
 
 use App\Services\ShipmentReportService;
-use Maatwebsite\Excel\Concerns\{FromQuery, WithMapping, WithHeadings, WithTitle, WithColumnFormatting, WithCustomValueBinder, WithStyles};
+use Generator;
+use Maatwebsite\Excel\Concerns\{FromGenerator, WithMapping, WithHeadings, WithTitle, WithColumnFormatting, WithCustomValueBinder, WithStyles};
 use PhpOffice\PhpSpreadsheet\Cell\{Cell, DataType, DefaultValueBinder, Coordinate};
 use PhpOffice\PhpSpreadsheet\Shared\Date;
 use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
 
-class ShipmentReportSheet extends DefaultValueBinder implements FromQuery, WithMapping, WithHeadings, WithTitle, WithColumnFormatting, WithCustomValueBinder, WithStyles
+class ShipmentReportSheet extends DefaultValueBinder implements FromGenerator, WithMapping, WithHeadings, WithTitle, WithColumnFormatting, WithCustomValueBinder, WithStyles
 {
     private array $columns;
 
@@ -45,6 +46,12 @@ class ShipmentReportSheet extends DefaultValueBinder implements FromQuery, WithM
             'parts' => $service->parts($this->filters, $this->shipment),
             default => $service->selectedLines($this->filters, $this->shipment)->orderBy('event_key')->orderBy('pallet_number')->orderBy('box_number')->orderBy('id'),
         };
+    }
+
+    public function generator(): Generator
+    {
+        // A single ordered query avoids rerunning the report's aggregates for every page.
+        yield from $this->query()->cursor();
     }
 
     public function headings(): array { return array_values($this->columns); }
@@ -96,7 +103,6 @@ class ShipmentReportSheet extends DefaultValueBinder implements FromQuery, WithM
         foreach (array_keys($this->columns) as $index => $key) {
             $sheet->getColumnDimension(Coordinate::stringFromColumnIndex($index + 1))->setWidth(str_contains($key, 'notes') ? 48 : 24);
         }
-        $sheet->getStyle($sheet->calculateWorksheetDimension())->getAlignment()->setVertical('top')->setWrapText(true);
         return [1 => ['font' => ['bold' => true, 'color' => ['rgb' => 'FFFFFF']], 'fill' => ['fillType' => 'solid', 'startColor' => ['rgb' => '0C7779']]]];
     }
 }

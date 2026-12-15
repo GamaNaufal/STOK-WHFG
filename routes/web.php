@@ -326,6 +326,7 @@ Route::middleware(['auth', 'active', 'features'])->group(function () {
         // Audit Trail Report
         Route::get('/audit-trail', [\App\Http\Controllers\AuditController::class, 'index'])->name('audit.index');
         Route::get('/audit-trail/export', [\App\Http\Controllers\AuditController::class, 'export'])->name('audit.export');
+        Route::get('/audit-trail/{log}', [\App\Http\Controllers\AuditController::class, 'show'])->whereNumber('log')->name('audit.show');
 
         // Export
         Route::get('/reports/withdrawal-export', [ReportController::class, 'exportWithdrawalCsv'])->name('reports.withdrawal.export');

@@ -24,7 +24,7 @@
     </div>
     <div class="audit-page-export">
         <span>Ekspor mengikuti filter yang sedang diterapkan.</span>
-        <a data-excel-download href="{{ route('audit.export', array_filter($filters)) }}" class="btn btn-outline-primary">
+        <a data-excel-download href="{{ route('audit.export', array_filter($filters, fn ($value) => filled($value))) }}" class="btn btn-outline-primary">
             <i class="bi bi-download" aria-hidden="true"></i> Export Excel
         </a>
     </div>
@@ -34,7 +34,7 @@
     <div class="audit-overview-heading">
         <div>
             <h2 id="audit-overview-title">Ringkasan aktivitas</h2>
-            <p>Angka mengikuti rentang tanggal, filter jenis, aksi, dan petugas hanya berlaku pada tabel riwayat.</p>
+            <p>Ringkasan mengikuti rentang tanggal. Pencarian dan filter lain berlaku pada daftar riwayat.</p>
         </div>
         <span class="audit-overview-period">
             @if($filters['start_date'] || $filters['end_date'])
@@ -66,9 +66,10 @@
 
 <!-- Filter Form -->
 @php
-    $activeFilterCount = collect(request()->only('start_date', 'end_date', 'type', 'action', 'user_id', 'quick_filter'))
+    $activeFilterCount = collect(request()->only('q', 'start_date', 'end_date', 'type', 'action', 'user_id', 'quick_filter'))
         ->filter(fn ($value) => is_scalar($value) && filled($value))->count();
-    $quickQuery = request()->except('page');
+    $quickQuery = array_filter(request()->except('page', 'q'), fn ($value) => filled($value));
+    $quickSearch = $filters['q'] !== '' ? ['q' => $filters['q']] : [];
     $boxEditQuickActive = $quickQuery == ['quick_filter' => 'box_edit'];
     $boxDeleteQuickActive = $quickQuery == ['type' => 'other', 'action' => 'box_deleted_by_stock_view'];
     $palletDeleteQuickActive = $quickQuery == ['type' => 'other', 'action' => 'pallet_deleted_by_stock_view'];
@@ -77,12 +78,18 @@
     <header class="audit-panel-heading">
         <div>
             <h2 id="audit-filter-title">Filter aktivitas</h2>
-            <p>Persempit riwayat berdasarkan tanggal, jenis, aksi, dan petugas.</p>
         </div>
         <span class="audit-filter-count">{{ $activeFilterCount }} filter aktif</span>
     </header>
     <div class="card-body">
         <form method="GET" action="{{ route('audit.index') }}" class="audit-filter-form">
+            <div class="audit-filter-field audit-search-field">
+                <label for="audit-search" class="form-label">Cari di Audit Trail</label>
+                <input id="audit-search" type="search" class="form-control" name="q" value="{{ $filters['q'] }}"
+                       maxlength="160" placeholder="ID Box, nomor part, pallet, atau lokasi"
+                       aria-describedby="audit-search-hint" enterkeyhint="search">
+                <p id="audit-search-hint" class="audit-search-hint">Bisa juga mencari nomor delivery, referensi batch, customer, atau nama petugas.</p>
+            </div>
             <div class="audit-filter-field">
                 <label for="audit-start-date" class="form-label">Dari tanggal</label>
                 <input id="audit-start-date" type="date" class="form-control" name="start_date" value="{{ $filters['start_date'] ?? '' }}">
@@ -149,15 +156,15 @@
                 </select>
             </div>
             <div class="audit-filter-actions">
-                <button type="submit" class="btn btn-primary"><i class="bi bi-search" aria-hidden="true"></i> Terapkan</button>
+                <button type="submit" class="btn btn-primary"><i class="bi bi-search" aria-hidden="true"></i> Cari</button>
                 <a href="{{ route('audit.index') }}" class="btn btn-outline-secondary">Atur ulang</a>
             </div>
         </form>
         <div class="audit-quick-filters" aria-label="Filter cepat">
             <span>Filter cepat</span>
-            <a href="{{ route('audit.index', ['quick_filter' => 'box_edit']) }}" class="audit-quick-link {{ $boxEditQuickActive ? 'is-active' : '' }}" @if($boxEditQuickActive) aria-current="page" @endif>Perubahan box</a>
-            <a href="{{ route('audit.index', ['type' => 'other', 'action' => 'box_deleted_by_stock_view']) }}" class="audit-quick-link {{ $boxDeleteQuickActive ? 'is-active' : '' }}" @if($boxDeleteQuickActive) aria-current="page" @endif>Hapus box</a>
-            <a href="{{ route('audit.index', ['type' => 'other', 'action' => 'pallet_deleted_by_stock_view']) }}" class="audit-quick-link {{ $palletDeleteQuickActive ? 'is-active' : '' }}" @if($palletDeleteQuickActive) aria-current="page" @endif>Hapus pallet</a>
+            <a href="{{ route('audit.index', ['quick_filter' => 'box_edit'] + $quickSearch) }}" class="audit-quick-link {{ $boxEditQuickActive ? 'is-active' : '' }}" @if($boxEditQuickActive) aria-current="page" @endif>Perubahan box</a>
+            <a href="{{ route('audit.index', ['type' => 'other', 'action' => 'box_deleted_by_stock_view'] + $quickSearch) }}" class="audit-quick-link {{ $boxDeleteQuickActive ? 'is-active' : '' }}" @if($boxDeleteQuickActive) aria-current="page" @endif>Hapus box</a>
+            <a href="{{ route('audit.index', ['type' => 'other', 'action' => 'pallet_deleted_by_stock_view'] + $quickSearch) }}" class="audit-quick-link {{ $palletDeleteQuickActive ? 'is-active' : '' }}" @if($palletDeleteQuickActive) aria-current="page" @endif>Hapus pallet</a>
         </div>
     </div>
 </section>
@@ -189,6 +196,7 @@
                     </thead>
                     <tbody>
                         @foreach($auditLogs as $key => $log)
+                            @php($activityLabel = \App\Support\AuditLogPresenter::activityLabel($log))
                             <tr>
                                 <th scope="row" class="audit-row-number">{{ $auditLogs->firstItem() + $key }}</th>
                                 <td>
@@ -231,7 +239,7 @@
                                 </td>
                                 <td>
                                     <span class="audit-row-action">
-                                        {{ \App\Support\AuditLogPresenter::actionLabel($log->action) }}
+                                        {{ $activityLabel ?? \App\Support\AuditLogPresenter::actionLabel($log->action) }}
                                     </span>
                                 </td>
                                 <td>
@@ -240,12 +248,24 @@
                                     </span>
                                 </td>
                                 <td class="audit-description-cell">
-                                    <div class="audit-description">{{ $log->description ?: '-' }}</div>
+                                    @if($activityLabel)
+                                        @php($boxCount = $log->activity_box_count ?: ($log->getNewValuesArray()['total_box_quantity'] ?? $log->getNewValuesArray()['box_count'] ?? 0))
+                                        @if($boxCount)
+                                            <div class="audit-description">{{ number_format($boxCount) }} box terkait</div>
+                                        @endif
+                                        <a class="btn btn-outline-primary mt-2 audit-detail-trigger"
+                                           href="{{ route('audit.show', ['log' => $log] + request()->query()) }}"
+                                           aria-label="Lihat rincian {{ $activityLabel }} nomor {{ $auditLogs->firstItem() + $key }}">
+                                            <i class="bi bi-list-ul" aria-hidden="true"></i> Lihat rincian
+                                        </a>
+                                    @else
+                                        <div class="audit-description">{{ $log->description ?: '-' }}</div>
                                         <button type="button" class="btn btn-outline-primary mt-2 audit-detail-trigger"
                                             data-bs-toggle="modal" data-bs-target="#detailModal{{ $log->id }}"
                                             aria-label="Lihat rincian aktivitas audit nomor {{ $auditLogs->firstItem() + $key }}">
                                             <i class="bi bi-list-ul" aria-hidden="true"></i> Lihat rincian
                                         </button>
+                                    @endif
                                 </td>
                             </tr>
                         @endforeach
@@ -262,7 +282,7 @@
                 <x-empty-state 
                     icon="bi-file-earmark-text"
                     title="{{ $activeFilterCount ? 'Tidak ada aktivitas sesuai filter' : 'Belum ada data audit' }}"
-                    message="{{ $activeFilterCount ? 'Ubah filter atau atur ulang untuk melihat riwayat lainnya.' : 'Aktivitas sistem akan muncul di sini setelah tercatat.' }}"
+                    message="{{ $activeFilterCount ? 'Coba kata kunci lain atau ubah filter yang dipilih.' : 'Aktivitas sistem akan muncul di sini setelah tercatat.' }}"
                 />
             </div>
         @endif
@@ -271,7 +291,9 @@
 
 <!-- Detail Modals -->
 @foreach($auditLogs as $log)
-    @include('supervisor.audit.partials.detail', ['log' => $log])
+    @unless(\App\Support\AuditLogPresenter::activityLabel($log))
+        @include('supervisor.audit.partials.detail', ['log' => $log])
+    @endunless
 @endforeach
 
 @endsection

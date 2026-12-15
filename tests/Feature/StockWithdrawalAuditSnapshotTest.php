@@ -58,7 +58,8 @@ class StockWithdrawalAuditSnapshotTest extends TestCase
         $rows = AuditLogPresenter::present($log)['tables'][0]['rows'];
         $this->assertSame($f['boxes']->pluck('box_number')->all(), array_column($rows, 0));
         $supervisor = User::factory()->create(['role' => 'supervisi']);
-        $this->actingAs($supervisor)->get(route('audit.index'))->assertOk()->assertSee('00000001')->assertSee('00000005');
+        $this->actingAs($supervisor)->get(route('audit.index'))->assertOk()->assertSee('Selesaikan pengiriman Lokal');
+        $this->get(route('audit.show', $log))->assertOk()->assertSee('00000001')->assertSee('00000005');
         $this->assertSame($f['operator']->id, $log->user_id);
         $this->assertSame(5, StockWithdrawal::where('status', 'completed')->count());
     }

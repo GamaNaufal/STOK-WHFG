@@ -49,7 +49,7 @@ export function initStockBrowser({documentRef = globalThis.document, windowRef =
     const totals = documentRef.getElementById('stock-customer-totals');
     const reset = documentRef.querySelector('[data-stock-reset]');
     const partFilter = form.querySelector('[data-stock-part-filter]');
-    let timer, lastUrl = windowRef.location.href, historyMode = 'replace';
+    let timer, lastUrl = windowRef.location.href, historyMode = 'replace', sortTrigger;
     const format = value => Number(value).toLocaleString('id-ID');
     const state = ({busy, error}) => {
         results.setAttribute('aria-busy', String(busy));
@@ -58,7 +58,11 @@ export function initStockBrowser({documentRef = globalThis.document, windowRef =
         retry.hidden = !error;
     };
     const loader = createStockLoader({fetcher, state, render: (data, url) => {
+        const focusedSort = documentRef.activeElement === sortTrigger ? sortTrigger?.dataset.stockSort : null;
         results.innerHTML = data.html;
+        if (focusedSort) {
+            results.querySelector('[data-stock-sort="' + focusedSort + '"]')?.focus({preventScroll: true});
+        }
         count.textContent = format(data.count);
         if (readiness && typeof data.readiness === 'string') readiness.innerHTML = data.readiness;
         if (totals && data.stockCounts) {
@@ -94,9 +98,9 @@ export function initStockBrowser({documentRef = globalThis.document, windowRef =
         }
         return url.href;
     };
-    const load = (url, mode = 'replace') => {
+    const load = (url, mode = 'replace', trigger = null) => {
         windowRef.clearTimeout(timer);
-        lastUrl = url; historyMode = mode;
+        lastUrl = url; historyMode = mode; sortTrigger = trigger;
         return loader.load(url);
     };
     const apply = delayed => {
@@ -107,7 +111,7 @@ export function initStockBrowser({documentRef = globalThis.document, windowRef =
     };
     const syncForm = url => {
         const params = new URL(url).searchParams;
-        for (const name of ['q', 'part_number', 'pcs_per_box', 'status', 'delivery_status', 'location_id', 'mode', 'customer']) {
+        for (const name of ['q', 'part_number', 'pcs_per_box', 'status', 'delivery_status', 'location_id', 'mode', 'customer', 'sort']) {
             const field = form.elements.namedItem(name);
             if (!field) continue;
             let value = params.get(name) ?? (name === 'mode' ? 'box' : '');
@@ -132,6 +136,10 @@ export function initStockBrowser({documentRef = globalThis.document, windowRef =
         if (['q', 'part_number'].includes(event.target.name)) apply(true);
     });
     form.addEventListener('change', event => {
+        if (event.target.name === 'mode') {
+            const sort = form.elements.namedItem('sort');
+            if (sort) sort.value = '';
+        }
         if (event.target.matches('select') || event.target.name === 'mode') apply(false);
     });
     customer?.addEventListener('change', () => apply(false));
@@ -171,7 +179,13 @@ export function initStockBrowser({documentRef = globalThis.document, windowRef =
     results.addEventListener('click', event => {
         const link = event.target.closest('a[href]');
         if (!link || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-        if (link.closest('.pagination')) {
+        if (link.dataset?.stockSort) {
+            const sort = form.elements.namedItem('sort');
+            if (!sort) return;
+            event.preventDefault();
+            sort.value = new URL(link.href).searchParams.get('sort') ?? '';
+            load(filterUrl(), 'push', link);
+        } else if (link.closest('.pagination')) {
             event.preventDefault(); load(link.href, 'push');
         }
     });

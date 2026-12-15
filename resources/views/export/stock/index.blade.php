@@ -100,6 +100,7 @@
                 <a class="btn stock-reset-button" href="{{ route('export.stock.index', $customer === '' ? [] : ['customer' => $customer]) }}" data-stock-reset><i class="bi bi-arrow-counterclockwise" aria-hidden="true"></i> Reset</a>
             </div>
             <input name="pcs_per_box" type="hidden" value="{{ $filters['pcs_per_box'] }}">
+            <input name="sort" type="hidden" value="{{ $filters['sort'] }}">
             <div class="stock-part-chip" data-stock-part-filter @if($filters['part_number']==='' && !$filters['pcs_per_box']) hidden @endif>
                 <span data-stock-part-label>{{ $filters['part_number'] === '' ? '' : 'Nomor part '.$filters['part_number'] }}{{ $filters['pcs_per_box'] ? ($filters['part_number'] !== '' ? ' · ' : '').$filters['pcs_per_box'].' PCS/box' : '' }}</span>
                 <button type="button" data-stock-clear-part aria-label="Hapus filter nomor part"><i class="bi bi-x-lg" aria-hidden="true"></i></button>

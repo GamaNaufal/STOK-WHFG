@@ -1,6 +1,85 @@
 # Memo Sistem STOK WHFG untuk Agent
 
-Terakhir diverifikasi dari source code: 11 Desember 2026 (pembaruan inkremental).
+Terakhir diverifikasi dari source code: 16 Desember 2026 (pembaruan inkremental).
+
+**Performa Laporan Pengiriman, 16 Desember 2026**
+
+- Query Lokal memisahkan sesi dengan withdrawal, sesi yang masih mengandalkan
+  item picking, dan catatan lama. Withdrawal mencari item picking lewat indeks
+  gabungan ID sesi dan ID box. Fallback hanya berlaku saat sesi belum memiliki
+  catatan withdrawal.
+- Ringkasan Lokal dan Ekspor membaca kolom yang diperlukan untuk menghitung
+  kejadian dan kuantitas. Daftar operator membaca langsung catatan withdrawal,
+  sesi fallback, atau planning Ekspor. Filter, pengelompokan histori, hak akses,
+  rincian, dan Excel mengikuti aturan laporan existing.
+- MySQL 8.4.3 terisolasi dengan 130 sesi, 13.000 box, dan 14.040.000 PCS
+  menghasilkan data setara. Total empat query pada perbandingan akhir turun
+  dari 10,45 menjadi 1,71 detik saat halaman dibuka, dan dari 7,76 menjadi
+  1,43 detik untuk filter satu hari. Angka ini berasal dari data sintetis.
+  Regresi SQLite lulus 33 tes dengan 371 assertions. Tidak ada migrasi baru.
+- Unduhan Excel memakai satu query per sheet dan menerapkan perataan serta
+  pembungkusan teks lewat gaya default workbook. Pada simulasi MySQL yang sama,
+  pembuatan XLSX turun dari 37,0 ke 17,8 detik untuk 13.000 baris box, dengan
+  hasil data ketiga sheet setara. Filter satu hari (900 box) turun dari 3,72
+  ke 2,95 detik. Angka ini belum termasuk transfer file ke browser.
+
+**Pengurutan kolom Lihat Stok Ekspor, 16 Desember 2026**
+
+- Header kolom data pada mode Box, mode Pallet, dan isi pallet dapat diklik
+  untuk berganti arah naik/turun. Mode Box memisahkan ID Box, nomor part, dan
+  PCS. Mode Pallet memisahkan jumlah box dan total PCS sesuai filter.
+- Server menerapkan pengurutan sebelum paginasi. Filter dipertahankan saat
+  arah diganti dan hasil kembali ke halaman pertama. Isi pallet memakai
+  urutan sendiri. Tampilan Box mengikuti waktu penerimaan saat pengurutan
+  belum dipilih.
+- Verifikasi 31 tes Laravel, 14 tes frontend terkait, dan build Vite lulus.
+  Chrome headless dengan data sintetis memeriksa kedua arah lewat Enter,
+  pemulihan fokus, hasil kosong, dan tabel bergulir pada viewport 390 px.
+
+**Audit Trail per kegiatan, 15 Desember 2026**
+
+- Pencarian Audit Trail menemukan kegiatan dari ID Box, nomor part, pallet,
+  lokasi, delivery, referensi batch, customer, petugas, atau keterangan.
+  Kata kunci diperiksa pada snapshot sebelum/sesudah dan detail box terkait.
+  Input Stok Lokal juga bisa ditemukan melalui mapping ID Box yang masih
+  tersedia. Awalan DO, TRX, dan # dapat dipakai untuk mencari referensi persis.
+- Pencarian bekerja bersama filter dan paginasi. Kecocokan pada salah satu
+  catatan membawa seluruh kegiatan ke hasil dan ekspor berdasarkan kata kunci.
+  Karakter persen dan garis bawah diperlakukan sebagai bagian dari kata kunci.
+  Regresi pencarian lulus 41 tes SQLite. MySQL 8.4.3 terisolasi memeriksa
+  14 kata kunci serta ekspor seluruh anggota kegiatan yang ditemukan.
+- Daftar dan ringkasan Audit Trail menghitung kegiatan sebelum paginasi.
+  Detail kegiatan batch menampilkan box dan catatan asli dengan izin audit
+  yang sama. Filter jenis, aksi, petugas, dan tanggal mencari kegiatan lewat
+  catatan anggotanya. Ekspor Excel tetap menyediakan rincian catatan audit.
+- Hapus ID Box Lokal/Ekspor memakai referensi batch yang sudah tersimpan.
+  Pallet Lokal yang otomatis terhapus muncul pada detail batch yang sama.
+  Penerimaan Ekspor memakai keanggotaan transaksi penerimaan. Penanganan box
+  expired memakai ID anggota dan tahap pada catatan batch, termasuk penerimaan
+  packing bertahap. Penyelesaian dan Redo Lokal memakai ID sesi serta aksi.
+- Konfirmasi penempatan dan perubahan pemilik stok Ekspor mencatat satu
+  referensi per tindakan untuk pengelompokan transaksi baru. Catatan lama
+  tanpa referensi yang memastikan keanggotaan tampil sebagai catatan tersendiri.
+  Pengelompokan dilakukan saat membaca audit, tanpa migrasi atau penulisan ulang.
+- Regresi SQLite lulus 104 tes dengan 1.108 assertions. Uji MySQL 8.4.3
+  terisolasi memeriksa hasil pengelompokan, filter, dan pemuatan anggota audit.
+
+**Pencegahan selisih picklist Delivery Lokal, 15 Desember 2026**
+
+- Withdrawal langsung untuk order dengan sesi `scanning` atau `blocked`
+  ditolak dengan HTTP 423, termasuk bila permintaan hanya menyertakan ID
+  item delivery. Pemeriksaan dilakukan setelah mengunci order yang juga
+  dikunci saat memulai picking. Scan terakhir belum menambah jumlah terpenuhi.
+  Selesaikan pengiriman mencatat pemenuhan dan pengeluaran stok bersama.
+- Pemilihan box reservasi dan FIFO untuk picking, pratinjau box dan withdrawal
+  mencocokkan nomor part secara persis, termasuk kapitalisasi dan spasi akhir
+  pada MySQL/MariaDB. Saat penyelesaian, server mengunci detail order dan
+  menampilkan nomor part, order, dan sesi bila part hilang atau sisanya nol.
+  Penolakan ini mempertahankan progres scan. Pembatalan tetap menghapusnya.
+- Tes SQLite mereproduksi withdrawal memakai stok cadangan setelah seluruh
+  box discan pada kode lama. Empat skenario regresi lulus setelah perbaikan.
+  MySQL 8.4.3 terisolasi dengan `utf8mb4_unicode_ci` memverifikasi pemilihan
+  nomor part persis. Perubahan ini tidak memerlukan migrasi.
 
 **Cetak Rencana Delivery Ekspor, 11 Desember 2026**
 

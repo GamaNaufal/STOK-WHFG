@@ -1,5 +1,9 @@
 @php
     $canSelectBoxes = $filters['mode'] === 'box' && auth()->user()->canAccess('export_stock_delete_box');
+    $sortRoute = 'export.stock.index';
+    $sortParams = \Illuminate\Support\Arr::except($filters, ['box_sort']);
+    $sortParam = 'sort';
+    $currentSort = $filters['sort'] ?: ($filters['mode'] === 'box' ? 'received_asc' : '');
 @endphp
 <div class="plan-panel-heading">
     <h2>{{ $filters['mode']==='pallet' ? 'Stok berdasarkan pallet' : 'Daftar stok ekspor' }}</h2>
@@ -18,7 +22,12 @@
 @if($filters['mode']==='pallet')
     <div class="plan-table-scroll stock-pallet-overview" role="region" tabindex="0" aria-label="Daftar pallet ekspor">
         <table class="table plan-table">
-            <thead><tr><th>Pallet</th><th>Lokasi</th><th>Kategori / reservasi</th><th>Jumlah sesuai filter</th><th>Aksi</th></tr></thead>
+            <thead><tr>
+                @foreach(['pallet' => 'Pallet', 'location' => 'Lokasi', 'category' => 'Kategori / reservasi', 'total_box' => 'Jumlah box', 'total_pcs' => 'Total PCS'] as $column => $label)
+                    @include('export.stock.sort-heading')
+                @endforeach
+                <th scope="col">Aksi</th>
+            </tr></thead>
             <tbody>
                 @forelse($palletGroups as $group)
                     @php($pallet = $group->currentPallet)
@@ -38,11 +47,12 @@
                                     · {{ $reservation->reserved_box_count }} box</small>
                             @endforeach
                         </td>
-                        <td><strong>{{ $group->matched_box_count }} box · {{ number_format($group->matched_pcs_quantity, 0, ',', '.') }} PCS</strong>@if($pallet && $hasFilters)<small class="fulfillment-customer">dari {{ $pallet->boxes_count }} box fisik di pallet</small>@endif</td>
+                        <td><strong>{{ number_format($group->matched_box_count, 0, ',', '.') }} box</strong>@if($pallet && $hasFilters)<small class="fulfillment-customer">dari {{ $pallet->boxes_count }} box fisik di pallet</small>@endif</td>
+                        <td>{{ number_format($group->matched_pcs_quantity, 0, ',', '.') }} PCS</td>
                         <td><a class="btn btn-sm btn-outline-primary" href="{{ $contentsUrl }}" data-export-stock-pallet="{{ $contentsUrl }}" aria-label="Lihat detail {{ $pallet?->display_name ?? 'box belum ditempatkan' }}{{ $pallet ? ' di lokasi '.$pallet->location_code : '' }}" aria-haspopup="dialog" aria-controls="export-stock-box-modal">Lihat detail</a></td>
                     </tr>
                 @empty
-                    <tr><td colspan="5">@include('export.stock.empty')</td></tr>
+                    <tr><td colspan="6">@include('export.stock.empty')</td></tr>
                 @endforelse
             </tbody>
         </table>

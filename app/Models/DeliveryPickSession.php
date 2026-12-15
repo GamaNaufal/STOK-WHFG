@@ -14,6 +14,8 @@ use Illuminate\Database\Eloquent\Model;
  */
 class DeliveryPickSession extends Model
 {
+    public const ACTIVE_LOCK_STATUSES = ['scanning', 'blocked'];
+
     protected $fillable = [
         'delivery_order_id',
         'created_by',

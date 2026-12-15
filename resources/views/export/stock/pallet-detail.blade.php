@@ -4,6 +4,7 @@
 <link rel="stylesheet" href="{{ asset('css/pages/export-delivery-plans.css') }}">
 <link rel="stylesheet" href="{{ asset('css/pages/export-fulfillment.css') }}">
 <link rel="stylesheet" href="{{ asset('css/pages/export-receiving.css') }}">
+<link rel="stylesheet" href="{{ asset('css/pages/export-stock.css') }}?v={{ filemtime(public_path('css/pages/export-stock.css')) }}">
 @endsection
 @section('content')
 <div class="delivery-plan-page receiving-page">

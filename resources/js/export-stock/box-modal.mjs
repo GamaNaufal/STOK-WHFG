@@ -9,7 +9,7 @@ export function initBoxModal({documentRef = globalThis.document, Modal = globalT
     let activeRequest = null, version = 0, lastTrigger = null;
     let currentKind = 'box', palletContext = null, backContext = null;
 
-    const open = async (url, trigger, {kind = 'box', back = null} = {}) => {
+    const open = async (url, trigger, {kind = 'box', back = null, focusSort = null} = {}) => {
         const current = ++version;
         activeRequest?.abort();
         const controller = new AbortController(); activeRequest = controller;
@@ -33,13 +33,14 @@ export function initBoxModal({documentRef = globalThis.document, Modal = globalT
             if (typeof data.html !== 'string') throw new Error('Respons detail box tidak dapat dibaca. Coba lagi.');
             if (current !== version) return;
             content.innerHTML = data.html;
+            if (focusSort) content.querySelector('[data-stock-sort="' + focusSort + '"]')?.focus({preventScroll: true});
         } catch (error) {
             if (current !== version || error.name === 'AbortError') return;
             const alert = documentRef.createElement('div'), message = documentRef.createElement('p'), retry = documentRef.createElement('button');
             alert.className = 'alert alert-danger mb-0'; alert.setAttribute('role', 'alert');
             message.textContent = error.message || 'Koneksi bermasalah. Coba lagi.';
             retry.type = 'button'; retry.className = 'btn btn-outline-primary'; retry.textContent = 'Coba lagi';
-            retry.addEventListener('click', () => open(url, trigger, {kind, back}));
+            retry.addEventListener('click', () => open(url, trigger, {kind, back, focusSort}));
             alert.append(message, retry); content.replaceChildren(alert);
         } finally {
             if (current === version) { content.removeAttribute('aria-busy'); activeRequest = null; }
@@ -59,8 +60,8 @@ export function initBoxModal({documentRef = globalThis.document, Modal = globalT
             return open(trigger.dataset.exportStockBox, back?.trigger ?? trigger, {back});
         }
         const link = event.target.closest('a[href]');
-        if (currentKind === 'pallet' && link && content.contains(link) && link.closest('.pagination')) {
-            event.preventDefault(); return open(link.href, palletContext.trigger, {kind: 'pallet'});
+        if (currentKind === 'pallet' && link && content.contains(link) && (link.dataset?.stockSort || link.closest('.pagination'))) {
+            event.preventDefault(); return open(link.href, palletContext.trigger, {kind: 'pallet', focusSort: link.dataset?.stockSort});
         }
     });
     backButton?.addEventListener('click', () => {

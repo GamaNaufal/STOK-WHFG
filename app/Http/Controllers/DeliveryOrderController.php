@@ -20,7 +20,7 @@ use Illuminate\Support\Facades\DB;
 
 class DeliveryOrderController extends Controller
 {
-    private const ACTIVE_LOCK_STATUSES = ['scanning', 'blocked'];
+    private const ACTIVE_LOCK_STATUSES = DeliveryPickSession::ACTIVE_LOCK_STATUSES;
 
     private function applyStoredLocationExistsFilter($query)
     {

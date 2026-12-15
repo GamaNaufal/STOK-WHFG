@@ -184,6 +184,15 @@ class ExportReceivingBatchTest extends TestCase
         $this->assertDatabaseCount('export_stock_pallets',1); $this->assertDatabaseCount('export_stock_movements',2);
         $this->assertSame(2,ExportStockBox::where('state','stored')->count());
         $this->postJson(route('export.receiving.place-bulk'),$data)->assertRedirect(); $this->assertDatabaseCount('export_stock_movements',2);
+
+        $supervisor = User::factory()->create(['role' => 'supervisi']);
+        $this->actingAs($supervisor)->get(route('audit.index'))
+            ->assertOk()->assertViewHas('auditLogs', fn ($page) => $page->total() === 2)
+            ->assertSee('Penerimaan batch Ekspor')->assertSee('Penempatan batch Ekspor');
+        $receipt = AuditLog::where('type', 'export_receiving_batch')->sole();
+        $this->get(route('audit.show', $receipt))->assertOk()->assertSee('00000001')->assertSee('00000002')->assertDontSee('SPARE');
+        $placement = AuditLog::where('type', 'export_stock_placement')->firstOrFail();
+        $this->get(route('audit.show', $placement))->assertOk()->assertSee('00000001')->assertSee('00000002')->assertSee('SPARE');
     }
     public function test_group_confirmation_updates_fulfillment_atomically_and_rejects_stale_member(): void
     {

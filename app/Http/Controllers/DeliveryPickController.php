@@ -31,7 +31,7 @@ class DeliveryPickController extends Controller
 
     private const SESSION_RECALC_MESSAGE = 'Sesi picking ini perlu dihitung ulang karena ada order dengan prioritas tanggal lebih awal.';
 
-    private const ACTIVE_LOCK_STATUSES = ['scanning', 'blocked'];
+    private const ACTIVE_LOCK_STATUSES = DeliveryPickSession::ACTIVE_LOCK_STATUSES;
 
     public function __construct(
         private readonly LocationAssignmentService $locationAssignmentService,
@@ -1178,7 +1178,8 @@ class DeliveryPickController extends Controller
                     return ['success' => false, 'message' => 'Masih ada box yang belum discan.', 'status' => 422];
                 }
 
-                $order = DeliveryOrder::with('items')->whereKey($session->delivery_order_id)->lockForUpdate()->firstOrFail();
+                $order = DeliveryOrder::with(['items' => fn ($items) => $items->lockForUpdate()])
+                    ->whereKey($session->delivery_order_id)->lockForUpdate()->firstOrFail();
                 $sessionItems = DeliveryPickItem::query()
                     ->where('pick_session_id', $session->id)
                     ->lockForUpdate()
@@ -1196,10 +1197,15 @@ class DeliveryPickController extends Controller
                     ->map(fn ($items) => (int) $items->sum('pcs_quantity'));
 
                 foreach ($pickedByPart as $partNumber => $pickedQty) {
-                    if (! $requiredByPart->has((string) $partNumber) || (int) $requiredByPart->get((string) $partNumber) === 0) {
+                    $remaining = $requiredByPart->get($partNumber);
+                    if ($remaining === null || $remaining === 0) {
+                        $reason = $remaining === null
+                            ? "Part {$partNumber} tidak ada di detail delivery."
+                            : "Sisa kebutuhan part {$partNumber} sudah 0 PCS.";
+
                         return [
                             'success' => false,
-                            'message' => 'Picklist mengandung part yang sudah tidak dibutuhkan. Hitung ulang sesi picking.',
+                            'message' => "{$reason} Periksa delivery #{$order->id} dan picklist sesi #{$session->id} sebelum menghitung ulang.",
                             'status' => 409,
                         ];
                     }
@@ -2390,7 +2396,7 @@ class DeliveryPickController extends Controller
     {
         $query = Box::query()
             ->with(['pallets.stockLocation'])
-            ->where('boxes.part_number', $partNumber)
+            ->forExactPart($partNumber)
             ->where('boxes.is_withdrawn', false)
             ->where(function ($q) {
                 \App\Models\Box::applyUsableExpiryFilter($q, 'boxes');
@@ -2417,7 +2423,7 @@ class DeliveryPickController extends Controller
     private function getBoxesByFIFO(string $partNumber, int $requestedPcs, $deliveryDate = null, bool $lockRows = false)
     {
         $query = Box::query()
-            ->where('part_number', $partNumber)
+            ->forExactPart($partNumber)
             ->where('is_withdrawn', false)
             ->where(function ($q) {
                 \App\Models\Box::applyUsableExpiryFilter($q, '');

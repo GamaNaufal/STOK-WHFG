@@ -12,6 +12,7 @@ use App\Models\ExportStockMovement;
 use App\Models\ExportStockPallet;
 use App\Models\PartSetting;
 use App\Models\User;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
 class ExportStockReceivingService
@@ -131,9 +132,9 @@ class ExportStockReceivingService
         });
     }
 
-    private function placeValidated(int $boxId, array $data, User $actor, array $reusableLocations = [], bool $allowExpiredReturn = false): ExportStockBox
+    private function placeValidated(int $boxId, array $data, User $actor, array $reusableLocations = [], bool $allowExpiredReturn = false, ?string $activityReference = null): ExportStockBox
     {
-        return app(ExportInventoryService::class)->transaction(function () use ($boxId, $data, $actor, $reusableLocations, $allowExpiredReturn) {
+        return app(ExportInventoryService::class)->transaction(function () use ($boxId, $data, $actor, $reusableLocations, $allowExpiredReturn, $activityReference) {
             $locationId = ! empty($data['location_id']) ? (int) $data['location_id'] : null;
             $palletId = ! empty($data['pallet_id']) ? (int) $data['pallet_id'] : null;
             $boxLimit = (int) ($data['box_limit'] ?? 0) ?: null;
@@ -272,12 +273,16 @@ class ExportStockReceivingService
                 $sourceLocation->update(['is_occupied' => false]);
             }
             app(ExportPickingService::class)->requireForSource($target->id);
-            AuditService::record('export_stock_placement', 'placed', 'ExportStockBox', $box->id, $actor->id,
-                $before, $box->only(['current_pallet_id', 'state', 'revision']) + [
+            $audit = $box->only(['current_pallet_id', 'state', 'revision']) + [
                     'box_number' => $box->box_number, 'from_location' => $source?->location_code,
                     'to_location' => $location->code, 'fulfillment_id' => $commitment?->id,
-                    'first_received_at' => $box->first_received_at->toDateTimeString(), 'pallet_box_limit' => $target->spareBoxLimit()],
-                'Penempatan fisik box ekspor dikonfirmasi.');
+                    'first_received_at' => $box->first_received_at->toDateTimeString(), 'pallet_box_limit' => $target->spareBoxLimit(),
+            ];
+            if ($activityReference !== null) {
+                $audit += ['activity_reference' => $activityReference] + $box->only(['part_number', 'pcs_quantity']);
+            }
+            AuditService::record('export_stock_placement', 'placed', 'ExportStockBox', $box->id, $actor->id,
+                $before, $audit, 'Penempatan fisik box ekspor dikonfirmasi.');
 
             return $box->fresh();
         });
@@ -291,8 +296,9 @@ class ExportStockReceivingService
             // choice for this confirmation, including after its first box moves.
             app(ExportSparePlacementPolicy::class)->assertPlacements($rows);
             $reusable = [];
+            $activityReference = (string) Str::uuid();
             foreach ($rows as $row) {
-                $this->placeValidated((int) $row['id'], $row, $actor, $reusable);
+                $this->placeValidated((int) $row['id'], $row, $actor, $reusable, activityReference: $activityReference);
                 if (! empty($row['location_id'])) {
                     $movement = ExportStockMovement::where('request_token', $row['request_token'])->firstOrFail();
                     $pallet = ExportStockPallet::findOrFail($movement->to_pallet_id);

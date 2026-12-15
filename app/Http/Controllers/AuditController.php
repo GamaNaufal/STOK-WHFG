@@ -5,45 +5,24 @@ namespace App\Http\Controllers;
 use App\Exports\AuditTrailExport;
 use App\Models\AuditLog;
 use App\Models\User;
-use App\Services\AuditService;
+use App\Services\AuditTrailActivities;
+use App\Support\AuditLogPresenter;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 
 class AuditController extends Controller
 {
-    public function index(Request $request)
+    public function index(Request $request, AuditTrailActivities $activities)
     {
         $user = Auth::user();
         if (! $user->canAccess('audit')) {
             return redirect()->route('dashboard')->with('error', 'Unauthorized.');
         }
 
-        $quickFilter = $request->input('quick_filter');
+        $filters = $this->filters($request);
 
-        // Get filters from request
-        $filters = [
-            'start_date' => $request->input('start_date'),
-            'end_date' => $request->input('end_date'),
-            'type' => $request->input('type'),
-            'action' => $request->input('action'),
-            'user_id' => $request->input('user_id'),
-            'quick_filter' => $quickFilter,
-        ];
-
-        if ($quickFilter === 'box_edit') {
-            $filters['type'] = 'other';
-            $filters['action'] = 'box_updated_by_admin_warehouse';
-        } elseif ($quickFilter === 'stock_delete') {
-            $filters['type'] = 'other';
-        }
-
-        // Get audit logs dengan filters
-        $auditLogs = AuditService::getAuditTrail($filters, 50);
-
-        // Get summary statistics
-        $startDate = $filters['start_date'] ? $filters['start_date'].' 00:00:00' : null;
-        $endDate = $filters['end_date'] ? $filters['end_date'].' 23:59:59' : null;
-        $summary = AuditService::getSummary($startDate, $endDate);
+        $auditLogs = $activities->paginate($filters);
+        $summary = $activities->summary($request->only('start_date', 'end_date'));
 
         // Get all users untuk dropdown
         $users = User::orderBy('name')->get();
@@ -51,49 +30,43 @@ class AuditController extends Controller
         return view('supervisor.audit.index', compact('auditLogs', 'filters', 'summary', 'users'));
     }
 
-    public function export(Request $request)
+    public function show(Request $request, string $log, AuditTrailActivities $activities)
+    {
+        abort_unless($request->user()->canAccess('audit'), 403);
+
+        $log = AuditLog::findOrFail($log);
+        $entries = $activities->members($log);
+        $detail = AuditLogPresenter::presentActivity($log, $entries);
+        $filters = $request->only('q', 'start_date', 'end_date', 'type', 'action', 'user_id', 'quick_filter', 'page');
+
+        return view('supervisor.audit.activity', compact('log', 'entries', 'detail', 'filters'));
+    }
+
+    public function export(Request $request, AuditTrailActivities $activities)
     {
         $user = Auth::user();
         if (! $user->canAccess('audit')) {
             return redirect()->route('dashboard')->with('error', 'Unauthorized.');
         }
 
-        $quickFilter = $request->input('quick_filter');
+        $filters = $this->filters($request);
 
-        // Get filters
-        $filters = [
-            'start_date' => $request->input('start_date'),
-            'end_date' => $request->input('end_date'),
-            'type' => $request->input('type'),
-            'action' => $request->input('action'),
-            'user_id' => $request->input('user_id'),
-            'quick_filter' => $quickFilter,
-        ];
-
-        if ($quickFilter === 'box_edit') {
-            $filters['type'] = 'other';
-            $filters['action'] = 'box_updated_by_admin_warehouse';
-        } elseif ($quickFilter === 'stock_delete') {
-            $filters['type'] = 'other';
-        }
-
-        // Get all audit logs (no pagination for export)
-        $query = AuditLog::query();
-
-        if (! empty($filters['type'])) {
-            $query->where('type', $filters['type']);
-        }
-        if (! empty($filters['action'])) {
-            $query->where('action', $filters['action']);
-        }
-        if (! empty($filters['user_id'])) {
-            $query->where('user_id', $filters['user_id']);
-        }
-        if (! empty($filters['start_date'])) {
-            $query->where('created_at', '>=', $filters['start_date'].' 00:00:00');
-        }
-        if (! empty($filters['end_date'])) {
-            $query->where('created_at', '<=', $filters['end_date'].' 23:59:59');
+        if ($filters['q'] !== '') {
+            $query = $activities->searchExport($filters);
+        } else {
+            // Exports without a keyword retain the selection of individual audit records.
+            $query = AuditLog::query();
+            foreach (['type', 'action', 'user_id'] as $column) {
+                if (! empty($filters[$column])) {
+                    $query->where($column, $filters[$column]);
+                }
+            }
+            if (! empty($filters['start_date'])) {
+                $query->where('created_at', '>=', $filters['start_date'].' 00:00:00');
+            }
+            if (! empty($filters['end_date'])) {
+                $query->where('created_at', '<=', $filters['end_date'].' 23:59:59');
+            }
         }
 
         $auditLogs = $query->with('user')->orderBy('created_at', 'desc')->get();
@@ -102,5 +75,24 @@ class AuditController extends Controller
         $fileName = 'audit-trail-'.now()->format('Y-m-d-H-i-s').'.xlsx';
 
         return (new AuditTrailExport($auditLogs))->download($fileName);
+    }
+
+    private function filters(Request $request): array
+    {
+        $keys = ['q', 'start_date', 'end_date', 'type', 'action', 'user_id', 'quick_filter'];
+        $filters = array_fill_keys($keys, null);
+        foreach ($request->only($keys) as $key => $value) {
+            $filters[$key] = is_scalar($value) ? $value : null;
+        }
+        $filters['q'] = mb_substr(trim((string) $filters['q']), 0, 160);
+
+        if ($filters['quick_filter'] === 'box_edit') {
+            $filters['type'] = 'other';
+            $filters['action'] = 'box_updated_by_admin_warehouse';
+        } elseif ($filters['quick_filter'] === 'stock_delete') {
+            $filters['type'] = 'other';
+        }
+
+        return $filters;
     }
 }

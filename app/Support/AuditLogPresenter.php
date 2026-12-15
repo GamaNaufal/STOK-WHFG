@@ -4,6 +4,7 @@ namespace App\Support;
 
 use App\Models\AuditLog;
 use Carbon\CarbonImmutable;
+use Illuminate\Support\Collection;
 
 class AuditLogPresenter
 {
@@ -100,6 +101,101 @@ class AuditLogPresenter
             'pallet_location_moved' => 'Pemindahan lokasi pallet', 'pallet_merged' => 'Penggabungan pallet',
             default => 'Aktivitas stok',
         };
+    }
+
+    public static function activityLabel(AuditLog $log): ?string
+    {
+        return match (explode(':', $log->activity_key ?? 'record:', 2)[0]) {
+            'delete-local' => 'Hapus ID Box batch Lokal',
+            'delete-export' => 'Hapus ID Box batch Ekspor',
+            'receive-export' => 'Penerimaan batch Ekspor',
+            'place-export' => 'Penempatan batch Ekspor',
+            'owner-export' => 'Perubahan pemilik stok Ekspor',
+            'delivery-complete' => $log->activity_member_count > 1 ? 'Selesaikan pengiriman Lokal' : null,
+            'delivery-redo' => $log->activity_member_count > 1 ? 'Redo pengiriman Lokal' : null,
+            'expired' => match ($log->action) {
+                'bulk_start' => 'Penyerahan box expired ke QA',
+                'bulk_qa' => 'Simpan hasil QA box expired',
+                'bulk_packing' => 'Penyerahan box expired ke packing',
+                'bulk_receive' => 'Terima box dari packing',
+                default => 'Penanganan box expired',
+            },
+            default => null,
+        };
+    }
+
+    /** @param Collection<int, AuditLog> $entries */
+    public static function presentActivity(AuditLog $log, Collection $entries): array
+    {
+        $title = self::activityLabel($log);
+        if ($title === null) {
+            return self::present($log) + ['title' => self::actionLabel($log->action)];
+        }
+
+        $key = explode(':', $log->activity_key, 2)[0];
+        $details = ['title' => $title, 'description' => null, 'facts' => [], 'changes' => [], 'tables' => []];
+        if (in_array($key, ['delivery-complete', 'delivery-redo'], true)) {
+            $snapshot = $entries->firstWhere('type', 'stock_withdrawal') ?? $log;
+
+            return ['title' => $title] + self::present($snapshot);
+        }
+
+        $boxColumns = ['box_number' => 'ID Box', 'part_number' => 'Nomor part', 'pcs_quantity' => 'PCS'];
+        $columns = $boxColumns + match ($key) {
+            'delete-local', 'delete-export' => ['warehouse_location' => 'Lokasi', 'pallet' => 'Pallet'],
+            'place-export' => ['from_location' => 'Lokasi asal', 'to_location' => 'Lokasi tujuan'],
+            'owner-export' => ['previous_owner' => 'Pemilik sebelum aksi', 'current_owner' => 'Pemilik setelah aksi'],
+            'expired' => ['status' => 'Hasil tahap', 'replacement_box_number' => 'ID Box pengganti', 'qa_notes' => 'Catatan QA'],
+            default => [],
+        };
+
+        $boxes = [];
+        $pallets = [];
+        $reason = null;
+        $reference = null;
+        foreach ($entries as $entry) {
+            $old = self::normalize($entry->old_values);
+            $new = self::normalize($entry->new_values);
+            $reference ??= $new['batch_reference'] ?? $new['activity_reference'] ?? $new['transaction_id'] ?? null;
+            if (in_array($entry->model, ['Pallet', 'ExportStockPallet'], true)) {
+                $pallets[] = [$old['pallet_number'] ?? ('#'.$entry->model_id), $old['location'] ?? 'Tidak tercatat'];
+                continue;
+            }
+
+            $reason ??= $new['reason'] ?? ($key === 'owner-export' ? $entry->description : null);
+            $box = $new + $old;
+            if ($key === 'expired') {
+                if ($entry->action === 'replacement_created') {
+                    continue;
+                }
+                $box['box_number'] = $new['source_box_number'] ?? null;
+            }
+            if (! isset($box['box_number'])) {
+                continue;
+            }
+            if ($key === 'owner-export') {
+                $box['previous_owner'] = $old['customer_name'] ?? 'Stok Umum';
+                $box['current_owner'] = $new['customer_name'] ?? 'Stok Umum';
+            }
+            $box['warehouse_location'] ??= $box['location'] ?? $box['location_code'] ?? null;
+            $box['pallet'] ??= $box['pallet_number'] ?? (isset($box['pallets']) ? self::format('pallets', $box['pallets']) : null);
+            $boxes[] = array_map(fn ($field) => isset($box[$field]) ? self::format($field, $box[$field]) : 'Tidak tercatat', array_keys($columns));
+        }
+
+        if ($reference !== null) {
+            $details['facts'][] = ['label' => 'Referensi kegiatan', 'value' => $reference];
+        }
+        if ($reason !== null) {
+            $details['facts'][] = ['label' => 'Alasan', 'value' => $reason];
+        }
+        if ($boxes) {
+            $details['tables'][] = ['title' => 'Box terkait', 'columns' => array_values($columns), 'rows' => $boxes];
+        }
+        if ($pallets) {
+            $details['tables'][] = ['title' => 'Pallet yang dikosongkan', 'columns' => ['Pallet', 'Lokasi'], 'rows' => $pallets];
+        }
+
+        return $details;
     }
 
     public static function present(AuditLog $log): array
@@ -266,6 +362,8 @@ class AuditLogPresenter
                 'warning' => 'Peringatan', 'approved' => 'Disetujui', 'rejected' => 'Ditolak',
                 'input_error' => 'Salah input tanpa box fisik',
                 'scanning' => 'Sedang dipindai', 'blocked' => 'Diblokir',
+                'at_qa' => 'Di QA', 'awaiting_packing' => 'Menunggu packing',
+                'at_packing' => 'Di packing',
                 default => ucfirst(str_replace('_', ' ', (string) $value)),
             };
         }

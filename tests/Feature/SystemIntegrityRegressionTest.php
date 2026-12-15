@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\Box;
 use App\Models\DeliveryOrder;
 use App\Models\DeliveryOrderItem;
+use App\Models\DeliveryPickSession;
 use App\Models\Pallet;
 use App\Models\PalletItem;
 use App\Models\PartSetting;
@@ -17,11 +18,101 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Schema;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 class SystemIntegrityRegressionTest extends TestCase
 {
     use RefreshDatabase;
+
+    public function test_direct_withdrawal_cannot_fulfill_an_order_during_picking_even_with_spare_stock(): void
+    {
+        $operator = User::factory()->create(['role' => 'warehouse_operator']);
+        $part = 'P-LOCK-01';
+        PartSetting::create(['part_number' => $part, 'qty_box' => 10]);
+        $order = DeliveryOrder::create([
+            'sales_user_id' => $operator->id, 'customer_name' => 'Picking',
+            'delivery_date' => now()->addDay(), 'status' => 'approved',
+        ]);
+        $item = $order->items()->create(['part_number' => $part, 'quantity' => 10]);
+        [, $picked] = $this->createStoredBox($operator, $part, 10, '92110101', 'LOCK-01');
+        $picked->update(['assigned_delivery_order_id' => $order->id]);
+        [, $spare] = $this->createStoredBox($operator, $part, 10, '92110102', 'LOCK-02');
+
+        $this->actingAs($operator);
+        $session = $this->postJson(route('delivery.pick.start', $order))->assertOk()->json('session_id');
+        $this->postJson(route('delivery.pick.scan.submit', $session), ['box_number' => $picked->box_number])
+            ->assertOk()->assertJsonPath('success', true);
+
+        $payload = ['part_number' => $part, 'pcs_quantity' => 10, 'delivery_order_item_id' => $item->id];
+        $this->postJson(route('stock-withdrawal.confirm'), $payload)->assertStatus(423);
+        DeliveryPickSession::whereKey($session)->update(['status' => 'blocked']);
+        $this->postJson(route('stock-withdrawal.confirm'), $payload + ['delivery_order_id' => $order->id])
+            ->assertStatus(423);
+        $this->assertSame(0, (int) $item->fresh()->fulfilled_quantity);
+        $this->assertFalse($spare->fresh()->is_withdrawn);
+        $this->assertDatabaseCount('stock_withdrawals', 0);
+
+        DeliveryPickSession::whereKey($session)->update(['status' => 'scanning']);
+        $this->postJson(route('delivery.pick.complete', $session))->assertOk()->assertJsonPath('success', true);
+        $this->assertTrue($picked->fresh()->is_withdrawn);
+        $this->assertFalse($spare->fresh()->is_withdrawn);
+        $this->assertDatabaseCount('stock_withdrawals', 1);
+    }
+
+    public function test_picklist_skips_similar_reserved_and_older_fifo_part_numbers(): void
+    {
+        $operator = User::factory()->create(['role' => 'warehouse_operator']);
+        $part = 'Exact-A';
+        PartSetting::create(['part_number' => $part, 'qty_box' => 10]);
+        $order = DeliveryOrder::create([
+            'sales_user_id' => $operator->id, 'customer_name' => 'Exact part',
+            'delivery_date' => now()->addDay(), 'status' => 'approved',
+        ]);
+        $order->items()->create(['part_number' => $part, 'quantity' => 10]);
+        [, $reserved] = $this->createStoredBox($operator, 'EXACT-A', 10, '92110103', 'PART-01');
+        $reserved->update(['assigned_delivery_order_id' => $order->id]);
+        [, $older] = $this->createStoredBox($operator, 'Exact-A ', 10, '92110104', 'PART-02');
+        $older->update(['created_at' => now()->subDay()]);
+
+        $this->actingAs($operator);
+        $this->postJson(route('delivery.pick.start-verification', $order))->assertStatus(422);
+        $this->assertDatabaseCount('delivery_pick_sessions', 0);
+        [, $exact] = $this->createStoredBox($operator, $part, 10, '92110105', 'PART-03');
+        $session = $this->postJson(route('delivery.pick.start', $order))->assertOk()->json('session_id');
+        $this->assertSame($exact->id, DeliveryPickSession::findOrFail($session)->items()->sole()->box_id);
+    }
+
+    public static function obsoletePicklistReasons(): array
+    {
+        return [
+            'missing part' => ['Other', 0, 'tidak ada'],
+            'already fulfilled' => ['P-OLD', 10, '0 PCS'],
+        ];
+    }
+
+    #[DataProvider('obsoletePicklistReasons')]
+    public function test_obsolete_picklist_identifies_the_part_and_preserves_scans(string $currentPart, int $fulfilled, string $reason): void
+    {
+        $operator = User::factory()->create(['role' => 'warehouse_operator']);
+        $order = DeliveryOrder::create([
+            'sales_user_id' => $operator->id, 'customer_name' => 'Existing session',
+            'delivery_date' => now()->addDay(), 'status' => 'approved',
+        ]);
+        $item = $order->items()->create(['part_number' => 'P-OLD', 'quantity' => 10]);
+        [, $box] = $this->createStoredBox($operator, 'P-OLD', 10, '92110106', 'OLD-01');
+        $this->actingAs($operator);
+        $session = $this->postJson(route('delivery.pick.start', $order))->assertOk()->json('session_id');
+        $this->postJson(route('delivery.pick.scan.submit', $session), ['box_number' => $box->box_number])->assertOk();
+        $item->update(['part_number' => $currentPart, 'fulfilled_quantity' => $fulfilled]);
+
+        $response = $this->postJson(route('delivery.pick.complete', $session))->assertStatus(409);
+        $this->assertStringContainsString('P-OLD', $response->json('message'));
+        $this->assertStringContainsString($reason, $response->json('message'));
+        $this->assertDatabaseHas('delivery_pick_items', ['pick_session_id' => $session, 'status' => 'scanned']);
+        $this->assertFalse($box->fresh()->is_withdrawn);
+        $this->assertDatabaseCount('stock_withdrawals', 0);
+    }
 
     public function test_direct_withdrawal_rejects_unapproved_closed_and_archived_deliveries_without_changing_stock(): void
     {

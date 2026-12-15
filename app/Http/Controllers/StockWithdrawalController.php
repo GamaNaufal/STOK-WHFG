@@ -6,6 +6,7 @@ use App\Services\DeliveryAnnouncementService;
 use App\Models\Box;
 use App\Models\DeliveryOrder;
 use App\Models\DeliveryOrderItem;
+use App\Models\DeliveryPickSession;
 use App\Models\MasterLocation;
 use App\Models\NotFullBoxRequest;
 use App\Models\Pallet;
@@ -23,6 +24,8 @@ use Illuminate\Support\Str;
 class StockWithdrawalController extends Controller
 {
     private const DELIVERY_APPROVAL_PENDING_MESSAGE = 'Delivery diblokir: masih ada request box not full yang menunggu approval supervisi.';
+
+    private const PICKING_ACTIVE_MESSAGE = 'Withdrawal langsung ditolak karena sesi picking delivery ini masih aktif. Lanjutkan dari sesi picking tersebut.';
 
     public function __construct(
         private readonly LocationAssignmentService $locationAssignmentService
@@ -143,7 +146,7 @@ class StockWithdrawalController extends Controller
         }
 
         $fifoQuery = Box::query()
-            ->where('boxes.part_number', $partNumber)
+            ->forExactPart($partNumber)
             ->where('boxes.is_withdrawn', false)
             ->where(function ($q) {
                 \App\Models\Box::applyUsableExpiryFilter($q, 'boxes');
@@ -437,26 +440,25 @@ class StockWithdrawalController extends Controller
         }
 
         try {
-            $withdrawals = DB::transaction(function () use ($partNumber, $requestedQty, $notes, $request) {
+            $deliveryOrderItemId = (int) $request->input('delivery_order_item_id');
+            $deliveryOrderId = (int) $request->input('delivery_order_id');
+            if ($deliveryOrderId <= 0 && $deliveryOrderItemId > 0) {
+                $deliveryOrderId = (int) DeliveryOrderItem::whereKey($deliveryOrderItemId)->value('delivery_order_id');
+            }
+
+            $withdrawals = DB::transaction(function () use ($partNumber, $requestedQty, $notes, $deliveryOrderId, $deliveryOrderItemId) {
                 $batchId = Str::uuid();
                 $withdrawals = [];
                 $deliveryItem = null;
-                $deliveryOrderItemId = (int) $request->input('delivery_order_item_id');
-                if ($deliveryOrderItemId > 0) {
-                    $deliveryItem = DeliveryOrderItem::whereKey($deliveryOrderItemId)
-                        ->first();
-                }
 
-                $deliveryOrderId = (int) $request->input('delivery_order_id');
-                if ($deliveryOrderId <= 0 && $deliveryItem) {
-                    $deliveryOrderId = (int) $deliveryItem->delivery_order_id;
-                }
-
-                // Match the picking flow: lock the parent before its items and stock.
+                // Picking starts under the same order lock. Read sessions only after acquiring it.
                 if ($deliveryOrderId > 0) {
                     $order = DeliveryOrder::whereKey($deliveryOrderId)->lockForUpdate()->first();
                     if (! $order || ! in_array($order->status, ['approved', 'processing', 'partial'], true)) {
                         throw new \RuntimeException('Delivery belum disetujui atau sudah tidak dapat diproses.');
+                    }
+                    if ($order->pickSessions()->whereIn('status', DeliveryPickSession::ACTIVE_LOCK_STATUSES)->exists()) {
+                        throw new \RuntimeException(self::PICKING_ACTIVE_MESSAGE);
                     }
                 }
                 if ($deliveryOrderItemId > 0) {
@@ -471,7 +473,7 @@ class StockWithdrawalController extends Controller
                         throw new \RuntimeException('Part withdrawal tidak sesuai dengan item delivery.');
                     }
 
-                    if ($deliveryOrderId > 0 && (int) $deliveryItem->delivery_order_id !== $deliveryOrderId) {
+                    if ((int) $deliveryItem->delivery_order_id !== $deliveryOrderId) {
                         throw new \RuntimeException('Item delivery tidak sesuai dengan delivery order.');
                     }
 
@@ -613,7 +615,7 @@ class StockWithdrawalController extends Controller
             ]);
         } catch (\Throwable $e) {
             $message = (string) $e->getMessage();
-            $statusCode = str_contains($message, self::DELIVERY_APPROVAL_PENDING_MESSAGE)
+            $statusCode = in_array($message, [self::DELIVERY_APPROVAL_PENDING_MESSAGE, self::PICKING_ACTIVE_MESSAGE], true)
                 ? 423
                 : ($e instanceof \RuntimeException ? 422 : 500);
 
@@ -973,9 +975,7 @@ class StockWithdrawalController extends Controller
      */
     private function getTotalStockForPart($partNumber, bool $excludeAssigned = false)
     {
-        $boxTotalQuery = DB::table('boxes')
-            ->whereNull('boxes.deleted_at')
-            ->where('boxes.part_number', $partNumber)
+        $boxTotalQuery = Box::query()->forExactPart($partNumber)->toBase()
             ->where('boxes.is_withdrawn', false)
             ->where(function ($q) {
                 \App\Models\Box::applyUsableExpiryFilter($q, 'boxes');
@@ -1049,7 +1049,7 @@ class StockWithdrawalController extends Controller
 
         $storedPivotSubquery = $this->getStoredLocationPivotSubquery();
 
-        $boxRows = DB::table('boxes')
+        $boxRows = Box::query()->forExactPart($partNumber)->toBase()
             ->joinSub($storedPivotSubquery, 'stored_box', function ($join) {
                 $join->on('stored_box.box_id', '=', 'boxes.id');
             })
@@ -1057,8 +1057,6 @@ class StockWithdrawalController extends Controller
             ->join('pallets', 'pallets.id', '=', 'pb.pallet_id')
             ->join('stock_locations', 'stock_locations.pallet_id', '=', 'pallets.id')
             ->whereNull('pallets.deleted_at')
-            ->whereNull('boxes.deleted_at')
-            ->where('boxes.part_number', $partNumber)
             ->where('boxes.is_withdrawn', false)
             ->where(function ($q) {
                 \App\Models\Box::applyUsableExpiryFilter($q, 'boxes');
@@ -1170,7 +1168,7 @@ class StockWithdrawalController extends Controller
     {
         $query = Box::query()
             ->with(['pallets.stockLocation'])
-            ->where('boxes.part_number', $partNumber)
+            ->forExactPart($partNumber)
             ->where('boxes.is_withdrawn', false)
             ->where(function ($q) {
                 \App\Models\Box::applyUsableExpiryFilter($q, 'boxes');

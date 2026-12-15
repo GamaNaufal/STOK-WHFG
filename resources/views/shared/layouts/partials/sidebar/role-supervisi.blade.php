@@ -39,7 +39,7 @@
                 </a>
             </li>
             <li class="nav-item">
-                <a class="nav-link {{ request()->routeIs('audit.index') ? 'active' : '' }}"
+                <a class="nav-link {{ request()->routeIs('audit.*') ? 'active' : '' }}"
                    href="{{ route('audit.index') }}">
                     <i class="bi bi-arrow-right-short"></i> Audit Trail
                 </a>

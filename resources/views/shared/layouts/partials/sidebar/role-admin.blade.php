@@ -21,7 +21,7 @@
         || request()->routeIs('part-settings*')
         || request()->routeIs('users*');
 
-    $adminReportsActive = request()->routeIs('reports*') || request()->routeIs('audit.index');
+    $adminReportsActive = request()->routeIs('reports*') || request()->routeIs('audit.*');
 @endphp
 
 <li class="nav-item">
@@ -181,7 +181,7 @@
                 </a>
             </li>
             <li class="nav-item">
-                <a class="nav-link {{ request()->routeIs('audit.index') ? 'active' : '' }}" href="{{ route('audit.index') }}">
+                <a class="nav-link {{ request()->routeIs('audit.*') ? 'active' : '' }}" href="{{ route('audit.index') }}">
                     <i class="bi bi-arrow-right-short"></i> Audit Trail
                 </a>
             </li>

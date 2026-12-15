@@ -27,7 +27,7 @@ class ExportStockController extends Controller
             $resultCount = $stock->boxes($filters)->count();
             $reservationGroups = $stock->reservations($filters, $palletGroups->pluck('current_pallet_id')->all());
         } else {
-            $boxes = $stock->boxes($filters)->paginate(20, ['*'], 'stock_page')->withQueryString();
+            $boxes = $stock->orderBoxes($stock->boxes($filters), $filters['sort'])->paginate(20, ['*'], 'stock_page')->withQueryString();
             $resultCount = $boxes->total();
         }
         $hasFilters = $customer !== '' || $filters['delivery_status'] !== '' || $filters['q'] !== '' || $filters['part_number'] !== '' || $filters['status'] !== '' || $filters['location_id'] || $filters['pcs_per_box'];
@@ -66,6 +66,8 @@ class ExportStockController extends Controller
         if ($filters['mode'] === 'pallet') {
             $query->reorder()->orderByRaw('CASE WHEN current_pallet_id IS NULL THEN 1 ELSE 0 END')
                 ->orderBy('current_pallet_id')->orderBy('first_received_at')->orderBy('id');
+        } else {
+            $stock->orderBoxes($query, $filters['sort']);
         }
 
         $response = Excel::download(new ExportStockExport($query), 'stok_ekspor_'.now()->format('Ymd_His').'.xlsx');
@@ -77,7 +79,8 @@ class ExportStockController extends Controller
     {
         $filters = $stock->filters($request);
         $physicalPallet = $pallet === 'unplaced' ? null : ExportStockPallet::with('plannedPallet.palletPlan.deliveryPlan')->withCount('boxes')->findOrFail($pallet);
-        $boxes = $stock->boxes($filters)->where('current_pallet_id', $physicalPallet?->id)
+        $query = $stock->boxes($filters)->where('current_pallet_id', $physicalPallet?->id);
+        $boxes = $stock->orderBoxes($query, $filters['box_sort'])
             ->paginate(20, ['*'], 'box_page')->withQueryString();
         $data = compact('boxes', 'physicalPallet', 'filters');
         if (!$request->expectsJson()) return response()->view('export.stock.pallet-detail', $data + ['selected' => null])

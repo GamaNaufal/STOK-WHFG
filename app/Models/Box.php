@@ -47,6 +47,17 @@ class Box extends Model
             ->whereDoesntHave('expiredHandling', fn ($qa) => $qa->whereIn('status', ['completed', 'rejected']));
     }
 
+    public function scopeForExactPart($query, string $partNumber)
+    {
+        // Keep the indexed lookup, then exclude variants accepted by legacy collations.
+        $query->where('boxes.part_number', $partNumber);
+        if (in_array($query->getConnection()->getDriverName(), ['mysql', 'mariadb'], true)) {
+            $query->whereRaw('CAST(boxes.part_number AS BINARY) = ?', [$partNumber]);
+        }
+
+        return $query;
+    }
+
     protected $fillable = [
         'box_number',
         'part_number',

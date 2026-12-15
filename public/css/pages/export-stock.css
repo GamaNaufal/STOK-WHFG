@@ -216,6 +216,20 @@
 .stock-part-chip button:active { background: var(--ui-surface, #fff); }
 .export-stock-page .plan-panel-heading { padding: .875rem 1rem; }
 .export-stock-page .plan-panel-heading > span { color: var(--ui-muted, #595d65); font-size: .8125rem; }
+.plan-table .export-stock-sort-link {
+    display: inline-flex;
+    align-items: center;
+    gap: .375rem;
+    min-height: 28px;
+    color: inherit;
+    text-decoration: none;
+}
+.plan-table .export-stock-sort-link:is(:hover, :focus-visible, .is-active) { color: var(--ui-accent, #0b7072); }
+.plan-table .export-stock-sort-link:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.plan-table .export-stock-sort-link .bi { flex: none; }
+@media (pointer: coarse) {
+    .plan-table .export-stock-sort-link { min-height: 44px; }
+}
 
 @media (max-width: 1199.98px) {
     .stock-filter-row { grid-template-columns: repeat(3, minmax(0, 1fr)); }

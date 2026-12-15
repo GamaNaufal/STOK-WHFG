@@ -2,11 +2,12 @@
 
 namespace App\Exports;
 
-use Maatwebsite\Excel\Concerns\{WithMultipleSheets, WithEvents};
+use Maatwebsite\Excel\Concerns\{WithMultipleSheets, WithEvents, WithDefaultStyles};
 use Maatwebsite\Excel\Events\{BeforeExport, BeforeWriting};
 use PhpOffice\PhpSpreadsheet\Cell\Cell;
+use PhpOffice\PhpSpreadsheet\Style\Style;
 
-class ShipmentReportExport implements WithMultipleSheets, WithEvents
+class ShipmentReportExport implements WithMultipleSheets, WithEvents, WithDefaultStyles
 {
     private $previousBinder;
     public function __construct(public readonly array $filters, public readonly ?string $shipment = null) {}
@@ -14,6 +15,11 @@ class ShipmentReportExport implements WithMultipleSheets, WithEvents
     public function sheets(): array
     {
         return array_map(fn ($kind) => new ShipmentReportSheet($this->filters, $kind, $this->shipment), ['summary', 'parts', 'boxes']);
+    }
+
+    public function defaultStyles(Style $defaultStyle): array
+    {
+        return ['alignment' => ['vertical' => 'top', 'wrapText' => true]];
     }
 
     public function registerEvents(): array

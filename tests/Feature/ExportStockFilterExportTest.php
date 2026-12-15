@@ -218,7 +218,8 @@ class ExportStockFilterExportTest extends TestCase
         $this->box('00000022', $second); $this->box('00000023');
         $groups = $this->getJson(route('export.stock.index', ['mode' => 'pallet']))->assertOk()
             ->assertJsonPath('count', 23)->json('html');
-        $this->assertStringContainsString('21 box · 2.100 PCS', $groups);
+        $this->assertStringContainsString('21 box', $groups);
+        $this->assertStringContainsString('2.100 PCS', $groups);
         $this->assertStringContainsString('Lihat detail Pallet cadangan di lokasi A1', $groups);
         $this->assertStringNotContainsString('<details', $groups);
         $this->assertSame(3, substr_count($groups, 'data-export-stock-pallet='));
@@ -431,7 +432,8 @@ class ExportStockFilterExportTest extends TestCase
             ->assertSee('Customer pemilik · Customer Alpha Baru')->assertSee('Customer pemilik · Umum')->assertSee('Tanpa delivery');
         $groups = $this->getJson(route('export.stock.index', $filters + ['mode' => 'pallet']))->assertOk()
             ->assertJsonPath('count', 3)->json('html');
-        $this->assertStringContainsString('3 box · 300 PCS', $groups);
+        $this->assertStringContainsString('3 box', $groups);
+        $this->assertStringContainsString('300 PCS', $groups);
         $this->assertStringContainsString('customer%3A'.$alpha->id, $groups);
         $contents = $this->getJson(route('export.stock.pallet-boxes', ['pallet' => $source->id] + $filters))->assertOk()->json('html');
         foreach (['00000001', '00000002', '00000003'] as $number) $this->assertStringContainsString($number, $contents);
@@ -539,5 +541,65 @@ class ExportStockFilterExportTest extends TestCase
         $this->assertStringContainsString('Lihat detail Pallet cadangan di lokasi A11', $last);
         $this->assertStringContainsString('Belum ditempatkan', $last);
         $this->assertStringNotContainsString('Lihat detail Pallet cadangan di lokasi A10', $last);
+    }
+
+    public function test_stock_box_headers_sort_filtered_rows_before_paginating(): void
+    {
+        for ($i = 1; $i <= 22; $i++) {
+            $this->box(sprintf('%08d', $i), extra: ['pcs_quantity' => $i * 3]);
+        }
+        $params = ['q' => $this->part->part_number, 'sort' => 'pcs_desc'];
+        $this->get(route('export.stock.index', $params + ['stock_page' => 2]))->assertOk()
+            ->assertViewHas('boxes', fn ($boxes) => $boxes->pluck('box_number')->all() === ['00000002', '00000001'])
+            ->assertSee('aria-sort="descending"', false)
+            ->assertSee('sort=pcs_asc', false);
+        $this->get(route('export.stock.index', ['sort' => 'box_number_asc']))->assertOk()
+            ->assertViewHas('boxes', fn ($boxes) => $boxes->first()->box_number === '00000001');
+        $this->get(route('export.stock.index', ['sort' => 'not_a_column_desc']))->assertOk()
+            ->assertViewHas('filters', fn ($filters) => $filters['sort'] === '');
+    }
+
+    public function test_pallet_headers_sort_grouped_totals_categories_and_physical_locations(): void
+    {
+        $two = $this->plannedPallet('SORT-C', 2);
+        $ten = $this->plannedPallet('SORT-A', 10);
+        $ten->plannedPallet->update(['ready_at' => now()]);
+        $large = $this->box('00000031', $two, ['pcs_quantity' => 90]);
+        $this->box('00000032', $ten, ['pcs_quantity' => 10]);
+        $this->box('00000033', $ten, ['pcs_quantity' => 20]);
+        $this->box('00000034', extra: ['pcs_quantity' => 5]);
+
+        foreach ([
+            'pallet_asc' => [$two->id, $ten->id, null],
+            'pallet_desc' => [$ten->id, $two->id, null],
+            'location_asc' => [$ten->id, $two->id, null],
+            'location_desc' => [$two->id, $ten->id, null],
+            'total_pcs_desc' => [$two->id, $ten->id, null],
+            'total_box_desc' => [$ten->id, null, $two->id],
+            'category_desc' => [$ten->id, null, $two->id],
+        ] as $sort => $order) {
+            $this->get(route('export.stock.index', ['mode' => 'pallet', 'sort' => $sort]))->assertOk()
+                ->assertViewHas('palletGroups', fn ($groups) => $groups->pluck('current_pallet_id')->all() === $order);
+        }
+
+        $this->get(route('export.stock.index', ['sort' => 'location_asc']))->assertOk()
+            ->assertViewHas('boxes', fn ($boxes) => $boxes->pluck('box_number')->all() === ['00000032', '00000033', '00000031', '00000034']);
+        $this->commit($large, null, 'SORT-STATUS')->palletPlan->pallets()->first()->update(['ready_at' => now()]);
+        $this->get(route('export.stock.index', ['sort' => 'status_desc']))->assertOk()
+            ->assertViewHas('boxes', fn ($boxes) => $boxes->first()->box_number === $large->box_number);
+    }
+
+    public function test_sorting_pallet_contents_keeps_the_overview_sort_in_the_back_link(): void
+    {
+        $pallet = $this->pallet('SORT-PC');
+        $this->box('00000041', $pallet);
+        $this->box('00000042', $pallet);
+        $params = ['pallet' => $pallet, 'mode' => 'pallet', 'sort' => 'total_pcs_desc', 'box_sort' => 'box_number_desc'];
+        $this->get(route('export.stock.pallet-boxes', $params))->assertOk()
+            ->assertViewHas('boxes', fn ($boxes) => $boxes->pluck('box_number')->all() === ['00000042', '00000041'])
+            ->assertSee('sort=total_pcs_desc', false)
+            ->assertSee('box_sort=box_number_asc', false);
+        $html = $this->getJson(route('export.stock.pallet-boxes', $params))->assertOk()->json('html');
+        $this->assertStringContainsString('aria-sort="descending"', $html);
     }
 }

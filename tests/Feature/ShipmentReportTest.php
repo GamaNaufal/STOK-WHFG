@@ -121,6 +121,31 @@ class ShipmentReportTest extends TestCase
         $this->get(route('reports.shipments.show', ['shipment' => 'local-s'.$session->id]))->assertOk()->assertSee('00000001');
     }
 
+    public function test_report_operators_and_totals_use_withdrawals_or_the_picking_fallback(): void
+    {
+        $withdrawalOperator = User::factory()->create(['role' => 'warehouse_operator']);
+        $fallbackOperator = User::factory()->create(['role' => 'warehouse_operator']);
+        $session = $this->local();
+        $withdrawals = StockWithdrawal::where('pick_session_id', $session->id)->orderBy('id')->get();
+        $withdrawals[0]->update(['user_id' => $withdrawalOperator->id]);
+        $withdrawals[1]->forceDelete();
+        $fallback = $this->local(withdrawals: false);
+        $fallback->update(['created_by' => $fallbackOperator->id]);
+        $unfinished = $this->local();
+        $unfinished->update(['status' => 'pending', 'completion_status' => 'pending', 'completed_at' => null]);
+
+        $service = app(ShipmentReportService::class);
+        $rows = $service->query($this->filters())->get()->keyBy('event_key');
+        $this->assertCount(2, $rows);
+        $this->assertSame(10, (int) $rows['local-s'.$session->id]->pcs_quantity);
+        $this->assertSame(30, (int) $rows['local-s'.$fallback->id]->pcs_quantity);
+        $summary = $service->summary('domestic');
+        $this->assertSame(40, (int) $summary->shipped_pcs);
+        $this->assertSame(3, (int) $summary->shipped_boxes);
+        $this->assertEqualsCanonicalizing([$withdrawalOperator->id, $fallbackOperator->id],
+            $service->operators('domestic')->pluck('id')->all());
+    }
+
     public function test_reports_detail_and_exports_have_independent_permissions_and_do_not_mutate_stock(): void
     {
         $session = $this->local();
@@ -139,7 +164,15 @@ class ShipmentReportTest extends TestCase
     {
         $session = $this->local();
         $filters = $this->filters(['q' => '00000001']);
-        $bytes = Excel::raw(new ShipmentReportExport($filters), \Maatwebsite\Excel\Excel::XLSX);
+        config(['excel.exports.chunk_size' => 1]);
+        DB::enableQueryLog();
+        try {
+            $bytes = Excel::raw(new ShipmentReportExport($filters), \Maatwebsite\Excel\Excel::XLSX);
+            $this->assertCount(3, DB::getQueryLog());
+        } finally {
+            DB::disableQueryLog();
+            DB::flushQueryLog();
+        }
         $file = tempnam(sys_get_temp_dir(), 'shipment-');
         file_put_contents($file, $bytes);
         try {
@@ -156,9 +189,14 @@ class ShipmentReportTest extends TestCase
             $this->assertSame('=Customer 001', $summary->getCell('D2')->getValue());
             $this->assertSame(DataType::TYPE_STRING, $summary->getCell('D2')->getDataType());
             $this->assertSame(DataType::TYPE_NUMERIC, $summary->getCell('E2')->getDataType());
+            $this->assertSame('dd/mm/yyyy hh:mm', $summary->getStyle('E2')->getNumberFormat()->getFormatCode());
             $this->assertSame(DataType::TYPE_STRING, $boxes->getCell('U2')->getDataType());
             $this->assertStringContainsString('Catatan box lengkap', $boxes->getCell('U2')->getValue());
             $this->assertSame('A2', $boxes->getFreezePane());
+            $this->assertSame('A1:X3', $boxes->getAutoFilter()->getRange());
+            $this->assertSame('0C7779', $boxes->getStyle('U1')->getFill()->getStartColor()->getRGB());
+            $this->assertTrue($boxes->getStyle('U2')->getAlignment()->getWrapText());
+            $this->assertSame('top', $boxes->getStyle('U2')->getAlignment()->getVertical());
             $this->assertSame('Penggunaan ID Box', $boxes->getCell('X1')->getValue());
             $this->assertSame(1, (int) $boxes->getCell('X2')->getValue());
             $this->assertSame(DataType::TYPE_NUMERIC, $boxes->getCell('X2')->getDataType());
@@ -190,6 +228,8 @@ class ShipmentReportTest extends TestCase
             ->assertOk()->assertSee('00123456')->assertSee('001-DOC')->assertSee('EX-LOC');
         $service = app(ShipmentReportService::class);
         $this->assertSame(1, (int) $service->summary('export')->completed_deliveries);
+        $this->assertSame(10, (int) $service->summary('export')->shipped_pcs);
+        $this->assertSame([$this->operator->id], $service->operators('export')->pluck('id')->all());
         $plan->update(['completed_at' => null]);
         $this->assertSame(0, $service->query($this->filters(['scope' => 'export']))->count());
     }

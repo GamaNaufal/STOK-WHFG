@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\{ExportBoxCustomerReservation, ExportCustomer, ExportNotFullRequest, ExportPickingIssue, ExportStockBox, User};
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
 class ExportCustomerReservationService
@@ -43,20 +44,24 @@ class ExportCustomerReservationService
         app(ExportFulfillmentCompletionService::class)->assertPalletUnlocked($box->currentPallet);
     }
 
-    public function event(ExportStockBox $box, string $action, int $actorId, array $before, array $after, string $reason): void
+    public function event(ExportStockBox $box, string $action, int $actorId, array $before, array $after, string $reason, ?string $activityReference = null): void
     {
         $snapshot = ['box_number' => $box->box_number, 'identity_cycle' => $box->identity_cycle, 'part_number' => $box->part_number, 'pcs_quantity' => $box->pcs_quantity, 'first_received_at' => $box->first_received_at?->toDateTimeString()];
         DB::table('export_customer_stock_events')->insert(['stock_box_id' => $box->id, 'box_number' => $box->box_number, 'identity_cycle' => $box->identity_cycle,
             'action' => $action, 'actor_id' => $actorId, 'before' => json_encode($before, JSON_THROW_ON_ERROR), 'after' => json_encode($after + $snapshot, JSON_THROW_ON_ERROR), 'reason' => $reason, 'created_at' => now()]);
-        AuditService::record('export_customer_stock', $action, 'ExportStockBox', $box->id, $actorId, $before, $after + $snapshot, $reason);
+        $audit = $after + $snapshot;
+        if ($activityReference !== null) {
+            $audit['activity_reference'] = $activityReference;
+        }
+        AuditService::record('export_customer_stock', $action, 'ExportStockBox', $box->id, $actorId, $before, $audit, $reason);
     }
 
     /** Caller holds inventory mutex; also used before receipt allocation and for source lineage. */
-    public function attach(ExportStockBox $box, int $customerId, User $actor, string $reason, bool $allowInactive = false): void
+    public function attach(ExportStockBox $box, int $customerId, User $actor, string $reason, bool $allowInactive = false, ?string $activityReference = null): void
     {
         $customer = $allowInactive ? ExportCustomer::findOrFail($customerId) : app(ExportCustomerService::class)->active($customerId);
         ExportBoxCustomerReservation::create(['export_stock_box_id' => $box->id, 'export_customer_id' => $customerId, 'changed_by' => $actor->id, 'reason' => $reason]);
-        $this->event($box, 'reserved', $actor->id, [], ['customer_id' => $customerId, 'customer_name' => $customer->name], $reason);
+        $this->event($box, 'reserved', $actor->id, [], ['customer_id' => $customerId, 'customer_name' => $customer->name], $reason, $activityReference);
     }
 
     public function inherit(ExportStockBox $source, ExportStockBox $replacement, User $actor): void
@@ -77,6 +82,7 @@ class ExportCustomerReservationService
             $boxes = ExportStockBox::with('currentPallet')->whereIn('id', $ids)->orderBy('id')->lockForUpdate()->get();
             if ($boxes->count() !== count($ids)) throw ValidationException::withMessages(['boxes' => 'Daftar box tidak lengkap. Muat ulang stok.']);
             $changed = 0;
+            $activityReference = (string) Str::uuid();
             foreach ($boxes as $box) {
                 $this->assertEditable($box);
                 if ($box->revision !== (int) $data['boxes'][$box->id]) throw ValidationException::withMessages(['boxes' => 'Box '.$box->box_number.' berubah, pilih ulang stok.']);
@@ -88,16 +94,16 @@ class ExportCustomerReservationService
                     continue;
                 }
                 if ($customerId && ! $reservation) {
-                    $this->attach($box, $customerId, $actor, $reason);
+                    $this->attach($box, $customerId, $actor, $reason, activityReference: $activityReference);
                 } else {
                     $before = ['customer_id' => $reservation->export_customer_id, 'customer_name' => $reservation->customer->name];
                     if ($customer) {
                         $reservation->update(['export_customer_id' => $customer->id, 'changed_by' => $actor->id, 'reason' => $reason]);
                         $this->event($box, 'owner_changed', $actor->id, $before,
-                            ['customer_id' => $customer->id, 'customer_name' => $customer->name], $reason);
+                            ['customer_id' => $customer->id, 'customer_name' => $customer->name], $reason, $activityReference);
                     } else {
                         $reservation->delete();
-                        $this->event($box, 'released', $actor->id, $before, ['customer_id' => null], $reason);
+                        $this->event($box, 'released', $actor->id, $before, ['customer_id' => null], $reason, $activityReference);
                     }
                 }
                 $box->increment('revision');

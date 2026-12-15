@@ -3,7 +3,6 @@
 namespace App\Http\Controllers;
 
 use App\Exports\ShipmentReportExport;
-use App\Models\User;
 use App\Services\ShipmentReportService;
 use App\Support\ReportPageResponse;
 use Illuminate\Http\Request;
@@ -18,7 +17,7 @@ class ShipmentReportController extends Controller
         $filters = $service->filters($request);
         $rows = $service->query($filters)->paginate(15)->withQueryString();
         $summary = $service->summary($filters['scope']);
-        $users = User::whereIn('id', $service->lines($filters['scope'])->select('actor_id'))->orderBy('name')->get(['id', 'name']);
+        $users = $service->operators($filters['scope']);
         return ReportPageResponse::make($request, 'operator.reports.shipments', compact('filters', 'rows', 'summary', 'users')
             + ['withdrawals' => $rows, 'statuses' => $service::STATUSES]);
     }

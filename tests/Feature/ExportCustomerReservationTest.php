@@ -276,6 +276,9 @@ class ExportCustomerReservationTest extends TestCase
             'boxes' => [$first->id => $first->fresh()->revision]]))->assertRedirect();
         $this->assertNull($first->fresh()->customerReservation);
         $this->assertDatabaseHas('export_customer_stock_events', ['stock_box_id' => $first->id, 'action' => 'owner_changed']);
+        $audit = AuditLog::where('type', 'export_customer_stock')->where('action', 'owner_changed')->sole();
+        $this->get(route('audit.show', $audit))->assertOk()->assertSee($first->box_number)->assertSee($second->box_number)
+            ->assertSee('PT Alpha')->assertSee('PT Beta');
     }
 
     public function test_reservation_search_respects_owner_and_process_filters(): void
