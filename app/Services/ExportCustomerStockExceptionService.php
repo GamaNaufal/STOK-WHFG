@@ -64,7 +64,8 @@ class ExportCustomerStockExceptionService
                 if ($sourceId === app(ExportCustomerStockPolicy::class)->customerId($delivery)) $this->fail('Customer sumber harus berbeda dari customer delivery.');
             }
             if (trim($data['reason'] ?? '') === '') $this->fail('Alasan penggunaan stok lain wajib diisi.');
-            $previousNotice = \App\Models\ExportStockAllocationNotice::where('export_pallet_plan_id', $plan->id)->where('plan_revision', $plan->revision)->lockForUpdate()->first();
+            $previousNotice = \App\Models\ExportStockAllocationNotice::where('export_pallet_plan_id', $plan->id)->where('plan_revision', $plan->revision)
+                ->where('automatic_preparation', false)->lockForUpdate()->first();
             $plan->increment('revision');
             if ($previousNotice && ! $previousNotice->acknowledged_at) {
                 // Preserve pending membership, but reject an ACK from the old review revision.

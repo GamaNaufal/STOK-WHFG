@@ -22,7 +22,11 @@ class ExportStockAllocationService
     /** Caller holds ExportInventoryService's lock. Existing commitments are retained. */
     public function allocate(User $actor, ?array $partIds = null, ?ExportStockAllocationNotice $notice = null): int
     {
-        $deliveries = ExportDeliveryPlan::whereHas('palletPlan', fn ($q) => $q->where('status', 'final'))
+        if ($notice === null) {
+            return $this->allocateCompletePallets($actor, $partIds);
+        }
+
+        $deliveries = ExportDeliveryPlan::whereHas('palletPlan', fn ($q) => $q->whereKey($notice->export_pallet_plan_id)->where('status', 'final'))
             ->orderBy('id')->lockForUpdate()->get();
         $plans = ExportPalletPlan::whereIn('export_delivery_plan_id', $deliveries->modelKeys())
             ->where('status', 'final')->with(['reservations', 'pallets.location',
@@ -66,15 +70,120 @@ class ExportStockAllocationService
             }
         }
 
-        if ($notice) {
-            $this->persistPickingRequirements($notice);
-        }
+        $this->persistPickingRequirements($notice);
 
         if ($changed) {
             app(DeliveryAnnouncementService::class)->syncOrders($changed);
         }
 
         return $allocated;
+    }
+
+    private function allocateCompletePallets(User $actor, ?array $partIds): int
+    {
+        $plans = ExportPalletPlan::where('status', 'final')->whereNull('completed_at')
+            ->whereHas('deliveryPlan', fn ($query) => $query->whereColumn('export_delivery_plans.revision', 'export_pallet_plans.delivery_revision'))
+            ->when($partIds !== null, fn ($query) => $query->whereHas('pallets.items', fn ($items) => $items->whereIn('part_setting_id', $partIds)))
+            ->with(['deliveryPlan', 'reservations', 'pallets.location',
+                'pallets.items' => fn ($query) => $query->withCount(['fulfillmentBoxes', 'pendingReplacements'])])
+            ->orderBy('id')->lockForUpdate()->get()
+            ->sortBy(fn ($plan) => [$plan->deliveryPlan->delivery_deadline->format('Y-m-d'), $plan->export_delivery_plan_id]);
+        $held = \App\Models\ExportDeliveryRevision::heldPalletIds()->pluck('h.pallet_id')->flip();
+        $allocated = 0;
+        $changed = [];
+
+        foreach ($plans as $plan) {
+            $delivery = $plan->deliveryPlan;
+            foreach ($plan->pallets as $pallet) {
+                $claim = $plan->reservations->firstWhere('export_planned_pallet_id', $pallet->id);
+                if ($pallet->ready_at || $held->has($pallet->id) || ! $pallet->location
+                    || ! $claim || (int) $claim->master_location_id !== (int) $pallet->master_location_id) {
+                    continue;
+                }
+                $items = $pallet->items->filter(fn ($item) => $item->fulfillment_boxes_count < $item->box_quantity);
+                if ($items->isEmpty() || $items->contains(fn ($item) => $item->pending_replacements_count > 0)
+                    || ($partIds !== null && ! $items->contains(fn ($item) => in_array((int) $item->part_setting_id, $partIds, true)))) {
+                    continue;
+                }
+                $selections = [];
+                foreach ($items as $item) {
+                    $needed = $item->box_quantity - $item->fulfillment_boxes_count;
+                    $boxes = $this->placementCandidates($item, $delivery)->limit($needed)->lockForUpdate()->get();
+                    if ($boxes->count() !== $needed) {
+                        continue 2;
+                    }
+                    $selections[$item->id] = $boxes;
+                }
+
+                $notice = app(ExportStockAllocationNoticeService::class)->preparation($plan, $actor);
+                foreach ($items as $item) {
+                    foreach ($selections[$item->id] as $box) {
+                        $this->reserve($delivery, $pallet, $item, $box, $actor, $notice, automatic: true);
+                        $allocated++;
+                    }
+                }
+                app(ExportPickingService::class)->applyPreparationScanRules($pallet, $notice->id);
+                $changed[$delivery->id] = $delivery;
+            }
+        }
+        if ($changed) {
+            app(DeliveryAnnouncementService::class)->syncOrders($changed);
+        }
+
+        return $allocated;
+    }
+
+    public function placementCandidates(ExportPlannedPalletItem $item, ExportDeliveryPlan $delivery): Builder
+    {
+        return $this->storedFreeBoxes($this->availableBoxes($item->part_setting_id, $item->pcs_per_box, $delivery))
+            ->whereHas('currentPallet', fn ($pallet) => $pallet->whereNull('export_planned_pallet_id')
+                ->orWhere('export_planned_pallet_id', $item->export_planned_pallet_id));
+    }
+
+    private function storedFreeBoxes(Builder $query): Builder
+    {
+        return $query->where('export_stock_boxes.state', 'stored')->whereNotNull('export_stock_boxes.stored_at')->whereNotNull('export_stock_boxes.stored_by')
+            ->whereHas('currentPallet', fn ($pallet) => $pallet->whereNull('retired_at')->whereNotNull('master_location_id'))
+            ->whereHas('currentPallet.location', fn ($location) => $location->where('is_occupied', true)
+                ->whereNull('current_pallet_id')->whereDoesntHave('stockLocations'));
+    }
+
+    public function placementStockCounts(array $partIds): Collection
+    {
+        $query = $this->storedFreeBoxes($this->freeBoxes())->whereIn('export_stock_boxes.part_setting_id', $partIds)
+            ->join('export_stock_pallets as source', 'source.id', '=', 'export_stock_boxes.current_pallet_id')
+            ->select(['export_stock_boxes.part_setting_id', 'export_stock_boxes.pcs_quantity', 'source.export_planned_pallet_id'])
+            ->selectRaw('COUNT(*) as box_count')->groupBy('export_stock_boxes.part_setting_id', 'export_stock_boxes.pcs_quantity', 'source.export_planned_pallet_id');
+        if (app(ExportCustomerStockPolicy::class)->ready()) {
+            $query->leftJoin('export_box_customer_reservations as owner', 'owner.export_stock_box_id', '=', 'export_stock_boxes.id')
+                ->addSelect('owner.export_customer_id')->groupBy('owner.export_customer_id');
+        }
+
+        return $query->toBase()->get()->groupBy(fn ($row) => ExportBoxRequirements::key($row->part_setting_id, $row->pcs_quantity));
+    }
+
+    /** Not Full splitting must leave suitable boxes for outstanding full-box demand. */
+    public function stockNeededForFullBoxes(int $partId, int $pcs): array
+    {
+        $held = \App\Models\ExportDeliveryRevision::heldPalletIds();
+        $items = ExportPlannedPalletItem::where('part_setting_id', $partId)->where('pcs_per_box', $pcs)
+            ->whereNotIn('export_planned_pallet_id', $held)
+            ->whereHas('pallet', fn ($pallet) => $pallet->whereNull('ready_at'))
+            ->whereHas('pallet.palletPlan', fn ($plan) => $plan->where('status', 'final')->whereNull('completed_at')
+                ->whereHas('deliveryPlan', fn ($delivery) => $delivery->whereColumn('export_delivery_plans.revision', 'export_pallet_plans.delivery_revision')))
+            ->with('pallet.palletPlan.deliveryPlan')->withCount(['fulfillmentBoxes', 'pendingReplacements'])->get()
+            ->sortBy(fn ($item) => [$item->pallet->palletPlan->deliveryPlan->delivery_deadline->toDateString(),
+                $item->pallet->palletPlan->export_delivery_plan_id, $item->pallet->position]);
+        $ids = [];
+        foreach ($items as $item) {
+            $need = $item->box_quantity - $item->fulfillment_boxes_count - $item->pending_replacements_count;
+            if ($need > 0) {
+                $ids = array_merge($ids, $this->placementCandidates($item, $item->pallet->palletPlan->deliveryPlan)
+                    ->whereNotIn('export_stock_boxes.id', $ids)->limit($need)->pluck('export_stock_boxes.id')->all());
+            }
+        }
+
+        return $ids;
     }
 
     public function availableBoxes(int $partId, int $pcs, ?ExportDeliveryPlan $delivery = null): Builder
@@ -84,9 +193,14 @@ class ExportStockAllocationService
 
     public function unassignedBoxes(int $partId, int $pcs): Builder
     {
-        return ExportStockBox::where('part_setting_id', $partId)->where('pcs_quantity', $pcs)->eligible()
-            ->whereDoesntHave('fulfillment')->whereNotIn('box_number', ExportPickingIssue::open()->select('box_number'))
+        return $this->freeBoxes()->where('part_setting_id', $partId)->where('pcs_quantity', $pcs)
             ->with('currentPallet')->orderBy('first_received_at')->orderBy('id');
+    }
+
+    private function freeBoxes(): Builder
+    {
+        return ExportStockBox::eligible()
+            ->whereDoesntHave('fulfillment')->whereNotIn('export_stock_boxes.box_number', ExportPickingIssue::open()->select('box_number'));
     }
 
     /** Preview only the added need. Leave FIFO stock for earlier unmet demand. */

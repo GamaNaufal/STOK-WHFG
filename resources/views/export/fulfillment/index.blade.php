@@ -34,6 +34,9 @@
                 @endforeach
             </select>
         </div>
+        <div>
+            <a class="btn btn-outline-primary" href="{{ route('export.fulfillment.placement-queue') }}"><i class="bi bi-list-task" aria-hidden="true"></i> Antrean Penempatan</a>
+        </div>
         <div class="plan-inline-actions">
             <button class="btn btn-primary" type="submit">Tampilkan</button>
             <a class="btn btn-outline-secondary" id="schedule-reset" href="{{ route('export.fulfillment.index', ['month' => $month->format('Y-m')]) }}" @if($search === '' && $status === '') hidden @endif>Reset filter</a>

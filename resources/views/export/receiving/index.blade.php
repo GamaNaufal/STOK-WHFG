@@ -7,13 +7,13 @@
 @endsection
 @section('content')
 <div class="delivery-plan-page receiving-page" id="export-receiving">
-    <header class="plan-header"><div><span class="plan-eyebrow">Pengiriman ekspor</span><h1>Penerimaan Transfer Box Ekspor</h1><p>Scan banyak box terlebih dahulu, lalu proses untuk melihat pembagian lokasi dan pallet.</p></div><a class="btn btn-outline-primary" href="{{ route('export.stock.index') }}">Stok ekspor</a></header>
+    <header class="plan-header"><div><span class="plan-eyebrow">Stok ekspor</span><h1>Penerimaan Transfer Box Ekspor</h1><p>Scan box, proses daftar penerimaan, lalu konfirmasi penempatan ke stok.</p></div><a class="btn btn-outline-primary" href="{{ route('export.stock.index') }}">Stok ekspor</a></header>
     @if($errors->any())<div class="alert alert-danger" id="receiving-errors" role="alert" tabindex="-1"><strong>Daftar belum berhasil diproses.</strong><ul class="mb-0 mt-2">@foreach($errors->all() as $message)<li>{{ $message }}</li>@endforeach</ul></div>@endif
 
         @if($customerReady)
         <section class="plan-panel mb-3 customer-receipt-context" aria-labelledby="receipt-customer-title"><div class="plan-panel-heading"><h2 id="receipt-customer-title">Pemilik stok untuk scan berikutnya</h2></div><div class="plan-panel-body">
-            <label class="form-label" for="receiving-customer">Reservasi customer</label><select class="form-select" id="receiving-customer" aria-describedby="receiving-customer-help"><option value="">Umum, tidak dikhususkan untuk customer</option>@foreach($masterCustomers as $masterCustomer)<option value="{{ $masterCustomer->id }}">{{ $masterCustomer->code }} · {{ $masterCustomer->name }}</option>@endforeach</select>
-            <p class="plan-help mb-0" id="receiving-customer-help">Pilihan melekat per box saat ditambahkan. Mengganti pilihan menyiapkan ulang kolom scan dan mengarahkan fokus ke ID Box, baris yang sudah ada tetap memakai customer awal. Customer disimpan sebelum alokasi FIFO.</p>
+            <label class="form-label" for="receiving-customer">Customer pemilik stok</label><select class="form-select" id="receiving-customer" aria-describedby="receiving-customer-help"><option value="">Umum, tidak dikhususkan untuk customer</option>@foreach($masterCustomers as $masterCustomer)<option value="{{ $masterCustomer->id }}">{{ $masterCustomer->code }} · {{ $masterCustomer->name }}</option>@endforeach</select>
+            <p class="plan-help mb-0" id="receiving-customer-help">Pilihan berlaku untuk box yang ditambahkan berikutnya. Box dalam daftar tetap memakai pilihan saat discan.</p>
         </div></section>
         @endif
         <div class="receiving-workspace receiving-bulk-workspace">
@@ -44,7 +44,7 @@
                     <button class="btn btn-primary" type="submit" id="process-batch-button" data-permission="export_receiving_process" disabled>Proses penerimaan</button>
                     <button class="btn btn-outline-danger" type="button" id="discard-batch-button" data-permission="export_receiving_clear" disabled>Kosongkan daftar</button>
                 </form>
-                <p class="plan-help receiving-table-note">Tujuan lokasi/pallet muncul setelah Proses penerimaan. Scan belum menambah stok fisik atau pemenuhan.</p>
+                <p class="plan-help receiving-table-note">Pilih lokasi atau pallet stok setelah proses penerimaan, lalu konfirmasi setelah box diletakkan.</p>
             </section>
         </div>
         <script type="application/json" id="receiving-batch-bootstrap">@json($state)</script>

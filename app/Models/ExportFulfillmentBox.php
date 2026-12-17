@@ -44,14 +44,19 @@ class ExportFulfillmentBox extends Model
     {
         return $query->whereNotNull('export_fulfillment_boxes.allocation_notice_id')
             ->whereHas('stockBox', fn ($box) => $box->whereNotNull('current_pallet_id'))
-            ->where(fn ($required) => $required->where('export_fulfillment_boxes.picking_required', true)
-                ->orWhereHas('stockBox.currentPallet', fn ($pallet) => $pallet->mixed())
-                ->orWhereHas('plannedItem', fn ($item) => $item->whereExists(fn ($other) => $other
-                    ->selectRaw('1')->from('export_fulfillment_boxes as other_pick')
-                    ->join('export_planned_pallet_items as other_item', 'other_item.id', '=', 'other_pick.export_planned_pallet_item_id')
-                    ->whereColumn('other_pick.allocation_notice_id', 'export_fulfillment_boxes.allocation_notice_id')
-                    ->whereColumn('other_pick.part_setting_id', 'export_fulfillment_boxes.part_setting_id')
-                    ->whereColumn('other_item.export_planned_pallet_id', '<>', 'export_planned_pallet_items.export_planned_pallet_id'))));
+            ->where(function ($required) {
+                $required->where('export_fulfillment_boxes.picking_required', true)
+                    ->orWhereHas('stockBox.currentPallet', fn ($pallet) => $pallet->mixed())
+                    ->orWhere(function ($legacy) {
+                        $legacy->whereHas('allocationNotice', fn ($notice) => $notice->where('automatic_preparation', false))
+                            ->whereHas('plannedItem', fn ($item) => $item->whereExists(fn ($other) => $other
+                                ->selectRaw('1')->from('export_fulfillment_boxes as other_pick')
+                                ->join('export_planned_pallet_items as other_item', 'other_item.id', '=', 'other_pick.export_planned_pallet_item_id')
+                                ->whereColumn('other_pick.allocation_notice_id', 'export_fulfillment_boxes.allocation_notice_id')
+                                ->whereColumn('other_pick.part_setting_id', 'export_fulfillment_boxes.part_setting_id')
+                                ->whereColumn('other_item.export_planned_pallet_id', '<>', 'export_planned_pallet_items.export_planned_pallet_id')));
+                    });
+            });
     }
 
     public function plannedItem() { return $this->belongsTo(ExportPlannedPalletItem::class, 'export_planned_pallet_item_id'); }

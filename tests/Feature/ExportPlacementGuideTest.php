@@ -33,8 +33,10 @@ class ExportPlacementGuideTest extends TestCase
             'part_number' => $part->part_number, 'revision' => $batch->revision, 'scan_token' => (string) Str::uuid()], $actor);
         $batch = $service->process($batch->id, $batch->revision, $actor); $audits = AuditLog::count();
         $this->get(route('export.receiving.transactions.show', $batch))->assertOk()->assertSee('Antarkan box ke')->assertSee('Cetak panduan');
-        $this->get(route('export.receiving.transactions.print', $batch))->assertOk()->assertSee('LOKASI: GUIDE-A1')
-            ->assertSee('Pallet 1')->assertSee('00000101')->assertSee('00000102')
+        $stock = ExportMasterLocation::create(['code' => 'GUIDE-STOCK']);
+        $this->get(route('export.receiving.transactions.print', ['batch' => $batch, 'spare_destination' => 'location:'.$stock->id]))
+            ->assertOk()->assertSee('LOKASI: GUIDE-STOCK')->assertDontSee('GUIDE-A1')
+            ->assertSee('00000101')->assertSee('00000102')
             ->assertSee('paper-check')->assertDontSee('<form', false)
             ->assertViewHas('guideWarning', null)->assertViewHas('printGroups', fn ($g) => count($g) === 1 && count($g[0]['rows']) === 2);
         $this->assertSame($audits, AuditLog::count());

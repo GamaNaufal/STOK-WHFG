@@ -3,7 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\{Box, ExportFulfillmentBox, ExportMasterLocation, PartSetting, ExportPickingIssue, ExportPickingScan, ExportStockBox, ExportStockMovement, ExportStockPallet, MasterLocation, RoleFeatureAccess, User};
-use App\Services\{ExportDeliveryPlanService, ExportPalletPlanningService, ExportPickingService, ExportStockAllocationNoticeService, ExportStockReceivingService};
+use App\Services\{ExportDeliveryPlanService, ExportPalletPlanningService, ExportPickingService, ExportStockReceivingService};
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Str;
 use Tests\TestCase;
@@ -43,9 +43,14 @@ class ExportPickingVerificationTest extends TestCase
         $loc = ExportMasterLocation::create(['code' => 'TARGET']);
         $plan = app(ExportPalletPlanningService::class)->save($delivery->id, ['revision' => 0, 'delivery_revision' => 1, 'action' => 'finalize',
             'pallets' => [['master_location_id' => $loc->id, 'items' => [['part_setting_id' => $this->part->id, 'box_quantity' => $quantity]]]]], $this->operator);
-        $notice = \App\Models\ExportStockAllocationNotice::where('export_pallet_plan_id', $plan->id)->sole();
-        app(ExportStockAllocationNoticeService::class)->acknowledge($delivery->id, $notice->id, $plan->revision, $this->operator);
         return $plan->pallets()->firstOrFail();
+    }
+
+    private function startPreparation($pallet): void
+    {
+        $noticeId = $pallet->fulfillmentBoxes()->firstOrFail()->allocation_notice_id;
+        $picking = app(ExportPickingService::class);
+        $picking->start($pallet->id, $noticeId, $picking->startFingerprint($picking->rows($pallet->id, $noticeId)), $this->operator);
     }
 
     private function mixed(): array
@@ -56,7 +61,9 @@ class ExportPickingVerificationTest extends TestCase
         $this->place($first, ['location_id' => $loc->id]);
         $source = $first->fresh()->currentPallet;
         foreach ([$second, $third] as $box) $this->place($box, ['pallet_id' => $source->id]);
-        return [$this->plan(), $first->fresh(), $second->fresh(), $source];
+        $pallet = $this->plan();
+        $this->startPreparation($pallet);
+        return [$pallet, $first->fresh(), $second->fresh(), $source];
     }
 
     private function scan($pallet, string $number, ?string $token = null)
@@ -280,7 +287,7 @@ class ExportPickingVerificationTest extends TestCase
         $this->assertSame('awaiting_return', $issue->fresh()->status);
     }
 
-    public function test_single_part_pallet_can_supply_36_of_72_boxes_without_any_unit_scans(): void
+    public function test_partial_single_part_pallet_requires_scanning_the_oldest_36_of_72_boxes(): void
     {
         $boxes = collect(); for ($i = 0; $i < 72; $i++) $boxes->push($this->receive());
         $sourceLocation = ExportMasterLocation::create(['code' => 'SINGLE']);
@@ -289,15 +296,14 @@ class ExportPickingVerificationTest extends TestCase
         $pallet = $this->plan(36);
         $selected = ExportStockBox::whereHas('fulfillment')->orderBy('id')->get();
         $this->assertSame($boxes->take(36)->pluck('id')->all(), $selected->pluck('id')->all());
-        $this->assertSame(0, ExportFulfillmentBox::where('picking_required', true)->count());
-        $this->get(route('export.picking.index'))->assertOk()->assertSee('Tanpa scan satuan');
-        $picking = app(\App\Services\ExportPickingService::class);
-        $noticeId = $selected->first()->fulfillment()->sole()->allocation_notice_id;
-        $picking->start($pallet->id, $noticeId, $picking->startFingerprint($picking->rows($pallet->id, $noticeId)), $this->operator);
+        $this->assertSame(36, ExportFulfillmentBox::where('picking_required', true)->count());
+        $this->startPreparation($pallet);
+        $this->blockedPlacement($selected->first());
+        foreach ($selected as $box) $this->scan($pallet, $box->box_number)->assertOk();
         app(ExportStockReceivingService::class)->placeMany($selected->map(fn ($box) => ['id' => $box->id, 'revision' => $box->revision,
             'request_token' => (string) Str::uuid()])->all(), $this->operator);
         $this->assertSame(36, ExportFulfillmentBox::whereNotNull('placed_at')->count());
-        $this->assertDatabaseCount('export_picking_scans', 0);
+        $this->assertDatabaseCount('export_picking_scans', 36);
         $this->assertSame(36, ExportStockPallet::where('master_location_id', $sourceLocation->id)->sole()->boxes()->count());
     }
 
@@ -393,6 +399,7 @@ class ExportPickingVerificationTest extends TestCase
         $other = $this->receive($otherPart); $this->place($other, ['pallet_id' => $first->fresh()->current_pallet_id]);
         $this->assertTrue($first->fresh()->fulfillment->picking_required);
         $this->blockedPlacement($first);
+        $this->startPreparation($pallet);
         $this->scan($pallet, $first->box_number)->assertOk()->assertJsonPath('success', true);
         $this->place($first);
     }
@@ -432,9 +439,8 @@ class ExportPickingVerificationTest extends TestCase
         $loc = ExportMasterLocation::create(['code' => 'SECOND-TARGET']);
         $plan = app(ExportPalletPlanningService::class)->save($delivery->id, ['revision' => 0, 'delivery_revision' => 1, 'action' => 'finalize',
             'pallets' => [['master_location_id' => $loc->id, 'items' => [['part_setting_id' => $this->part->id, 'box_quantity' => 1]]]]], $this->operator);
-        $notice = \App\Models\ExportStockAllocationNotice::where('export_pallet_plan_id', $plan->id)->sole();
-        app(ExportStockAllocationNoticeService::class)->acknowledge($delivery->id, $notice->id, $plan->revision, $this->operator);
         $otherTarget = $plan->pallets()->firstOrFail();
+        $this->startPreparation($otherTarget);
         $this->assertSame([$otherTarget->id, $pallet->id], app(ExportPickingService::class)->tasks()->pluck('export_planned_pallets.id')->all());
         $this->scan($otherTarget, $wrong->box_number)->assertOk()->assertJsonPath('success', true);
         $this->assertNotNull($wrong->fresh()->fulfillment->picking_verified_at);
@@ -446,7 +452,7 @@ class ExportPickingVerificationTest extends TestCase
         $this->place($wrong);
     }
 
-    public function test_new_bulk_receipts_after_the_plan_need_no_picking_scan_even_when_destination_is_mixed(): void
+    public function test_new_bulk_receipts_wait_for_stock_placement_before_creating_picking_tasks(): void
     {
         $this->plan(2);
         $service = app(\App\Services\ExportReceivingBatchService::class);
@@ -458,18 +464,18 @@ class ExportPickingVerificationTest extends TestCase
         $batch = $service->process($batch->id, $batch->revision, $this->operator);
         $boxes = ExportStockBox::with('fulfillment')->whereIn('box_number', ['00000101', '00000102'])->orderBy('id')->get();
         foreach ($boxes as $box) {
-            $this->assertNull($box->fulfillment->allocation_notice_id);
-            $this->assertFalse($box->fulfillment->picking_required);
+            $this->assertNull($box->fulfillment);
         }
-        $this->place($boxes[0]);
+        $stock = ExportMasterLocation::create(['code' => 'PLACEMENT-STOCK']);
+        $this->place($boxes[0], ['location_id' => $stock->id]);
         $otherPart = PartSetting::create(['part_number' => 'NEW-OTHER', 'qty_box' => 20]);
         $other = $this->receive($otherPart);
         $this->place($other, ['pallet_id' => $boxes[0]->fresh()->current_pallet_id]);
         $this->assertTrue(ExportStockPallet::whereKey($boxes[0]->fresh()->current_pallet_id)->mixed()->exists());
         $this->get(route('export.receiving.transactions.show', $batch))->assertOk()
-            ->assertSee('Konfirmasi 1 box sudah ditempatkan')->assertSee('Penerimaan box baru tidak memerlukan verifikasi pengambilan tambahan.');
-        $this->place($boxes[1]);
-        $this->assertSame(2, ExportFulfillmentBox::whereNotNull('placed_at')->count());
+            ->assertSee('Konfirmasi 1 box sudah ditempatkan');
+        $this->place($boxes[1], ['pallet_id' => $boxes[0]->fresh()->current_pallet_id]);
+        $this->assertSame(2, ExportFulfillmentBox::whereNull('placed_at')->where('picking_required', true)->count());
         $this->assertSame(0, app(ExportPickingService::class)->tasks()->count());
         $this->assertDatabaseCount('export_picking_scans', 0);
         $this->assertDatabaseCount('export_picking_issues', 0);
@@ -485,8 +491,9 @@ class ExportPickingVerificationTest extends TestCase
         $source = ExportMasterLocation::create(['code' => 'LATER-SOURCE']);
         $this->place($first, ['location_id' => $source->id]);
         $this->place($other, ['pallet_id' => $first->fresh()->current_pallet_id]);
-        app(\App\Services\ExportInventoryService::class)->transaction(fn () => app(\App\Services\ExportStockAllocationService::class)->allocate($this->operator));
         $f = $first->fresh()->fulfillment;
+        $f->update(['allocation_notice_id' => null, 'picking_required' => false]);
+        $f->refresh();
         $this->assertNull($f->allocation_notice_id); $this->assertFalse($f->picking_required);
         app(ExportPickingService::class)->requireForSource($first->fresh()->current_pallet_id);
         $this->assertFalse($f->fresh()->picking_required);

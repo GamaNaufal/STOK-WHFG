@@ -3,7 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\{AuditLog, ExportMasterLocation, PartSetting, ExportStockAllocationNotice, ExportStockBox, RoleFeatureAccess, User};
-use App\Services\{ExportDeliveryPlanService, ExportPalletPlanningService, ExportReceivingBatchService, ExportStockAllocationNoticeService};
+use App\Services\{ExportDeliveryPlanService, ExportInventoryService, ExportPalletPlanningService, ExportReceivingBatchService, ExportStockAllocationNoticeService, ExportStockAllocationService};
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Str;
 use Tests\TestCase;
@@ -38,6 +38,19 @@ class ExportStockAllocationNoticeTest extends TestCase
         $location = ExportMasterLocation::create(['code' => 'FIFO-TARGET-'.$delivery->id]);
         $planning = app(ExportPalletPlanningService::class)->save($delivery->id,['revision' => 0,'delivery_revision' => 1,'action' => $final?'finalize':'draft',
             'pallets' => [['master_location_id' => $location->id,'items' => [['part_setting_id' => $this->part->id,'box_quantity' => $count]]]]],$this->operator);
+        if ($final) {
+            // Existing FIFO reviews remain actionable after switching the normal workflow.
+            app(ExportInventoryService::class)->transaction(function () use ($planning) {
+                $notice = ExportStockAllocationNotice::where('export_pallet_plan_id', $planning->id)->where('automatic_preparation', true)->first();
+                if ($notice) {
+                    $notice->update(['automatic_preparation' => false, 'acknowledged_at' => null, 'acknowledged_by' => null]);
+                    $notice->boxes()->update(['picking_required' => false]);
+                } else {
+                    $notice = app(ExportStockAllocationNoticeService::class)->create($planning, $this->operator);
+                }
+                app(ExportStockAllocationService::class)->allocate($this->operator, notice: $notice);
+            });
+        }
         return [$delivery,$planning];
     }
 
@@ -63,8 +76,8 @@ class ExportStockAllocationNoticeTest extends TestCase
             ->assertDontSee('Tinjau nanti')->assertDontSee('Tutup tinjauan')->assertSee('data-bs-backdrop="static"',false)
             ->assertSee('data-bs-keyboard="false"',false)->assertViewHas('stockReviewRequired',true);
         $this->get(route('export.receiving.index'))->assertViewHas('transactions',fn ($p) => $p->isEmpty());
-        $this->get(route('export.receiving.transactions.show',$batch))->assertViewHas('groups',fn ($g) =>
-            $g->sum(fn ($group) => $group['waiting']->count()) === 2 && $g->sum(fn ($group) => count($group['placements'])) === 0);
+        $this->get(route('export.receiving.transactions.show',$batch))->assertViewHas('receipt',fn ($receipt) => $receipt['placed'] === 3);
+        $this->get(route('export.fulfillment.placement-queue'))->assertOk()->assertSee('Menunggu tinjauan FIFO');
         $this->postJson(route('export.receiving.place-bulk'),['return_batch' => $batch->id,
             'placements_json' => json_encode($rows(collect([$boxes[1]])))])->assertUnprocessable()->assertJsonValidationErrors('allocation');
         $this->assertDatabaseCount('export_stock_movements',3);
@@ -75,8 +88,8 @@ class ExportStockAllocationNoticeTest extends TestCase
         $this->assertDatabaseCount('export_stock_movements',3); $this->assertSame($audits+1,AuditLog::count());
         $this->post($this->ackUrl($delivery,$notice),['revision' => $plan->revision])->assertRedirect();
         $this->assertSame($audits+1,AuditLog::count());
-        $this->get(route('export.receiving.index'))->assertViewHas('transactions',fn ($p) => $p->total() === 1 && $p[0]->kind === 'recommendation' && (int) $p[0]->transaction_id === $notice->id
-            && (int) $p[0]->pending_boxes === 2 && (int) $p[0]->placed_boxes === 0);
+        $this->get(route('export.receiving.index'))->assertViewHas('transactions',fn ($p) => $p->isEmpty());
+        $this->get(route('export.fulfillment.placement-queue'))->assertOk()->assertSee('1 antrean penempatan')->assertSee('2 box · Menunggu penempatan');
         $pallet = $plan->pallets()->first();
         $receipt = $this->get(route('export.receiving.transactions.recommendation', [$notice, $pallet]))->assertOk()->viewData('receipt');
         $this->post(route('export.receiving.transactions.start-picking', [$notice, $pallet]), ['fingerprint' => $receipt['picking_fingerprint']])->assertSessionHasNoErrors();
@@ -101,13 +114,11 @@ class ExportStockAllocationNoticeTest extends TestCase
         $this->assertDatabaseCount('export_stock_allocation_notices',0);
         $service = app(ExportPalletPlanningService::class);
         $plan = $service->save($delivery->id,['revision' => $plan->revision,'delivery_revision' => 1,'action' => 'finalize','pallets' => $service->rows($plan)],$this->operator);
-        $notice = ExportStockAllocationNotice::sole();
-        $this->get(route('export.pallet-plans.show',$delivery))->assertOk()->assertSee('Belum ada stok yang dapat dialokasikan')
-            ->assertViewHas('stockAssignments',fn ($p) => $p->total() === 0);
+        $this->assertDatabaseCount('export_stock_allocation_notices', 0);
+        $this->get(route('export.pallet-plans.show',$delivery))->assertOk()->assertViewHas('stockNotice', null);
         $batch = $this->batch(1); $box = $batch->items()->first()->stockBox;
-        $this->assertNull($box->fulfillment->allocation_notice_id);
+        $this->assertNull($box->fulfillment);
         $this->get(route('export.receiving.index'))->assertViewHas('transactions',fn ($p) => $p->total() === 1);
-        $this->post($this->ackUrl($delivery,$notice),['revision' => $plan->revision])->assertRedirect();
         $this->assertDatabaseCount('export_stock_movements',0);
     }
 
@@ -123,7 +134,7 @@ class ExportStockAllocationNoticeTest extends TestCase
         $this->assertNull($notice->fresh()->acknowledged_at); $this->assertSame($audits,AuditLog::count());
         $this->get(route('export.receiving.index'))->assertViewHas('transactions',fn ($p) => $p->total() === 0);
         $this->post($this->ackUrl($delivery,$notice),['revision' => $plan->revision])->assertRedirect();
-        $this->get(route('export.receiving.index'))->assertViewHas('transactions',fn ($p) => $p->total() === 1 && $p[0]->kind === 'recommendation' && (int) $p[0]->total_boxes === 101);
+        $this->get(route('export.fulfillment.placement-queue'))->assertOk()->assertSee('101 box · Menunggu penempatan');
         $audits = AuditLog::count();
         $this->get(route('export.pallet-plans.show',['deliveryPlan' => $delivery->id,'review_stock' => 1,'stock_page' => 2]))->assertOk()
             ->assertViewHas('stockReviewRequired',false)->assertViewHas('stockAssignments',fn ($p) => $p->total() === 101 && $p->count() === 1)
@@ -147,25 +158,33 @@ class ExportStockAllocationNoticeTest extends TestCase
         $this->assertSame($this->operator->id,(int) $notice->fresh()->acknowledged_by); $this->assertSame($audits,AuditLog::count());
     }
 
-    public function test_existing_reservations_without_a_notice_keep_their_original_queue_behavior(): void
+    public function test_existing_reservations_without_a_notice_can_be_placed_from_delivery_queue(): void
     {
         $batch = $this->batch(1); [$delivery] = $this->demand(1);
         $box = $batch->items()->first()->stockBox; $box->fulfillment->update(['allocation_notice_id' => null]);
-        $this->get(route('export.receiving.index'))->assertViewHas('transactions',fn ($p) => $p->total() === 1);
-        $this->get(route('export.receiving.transactions.show',$batch))->assertViewHas('groups',fn ($g) => $g[0]['actionable']->count() === 1 && $g[0]['waiting']->isEmpty());
+        $this->get(route('export.receiving.index'))->assertViewHas('transactions',fn ($p) => $p->isEmpty());
+        $pallet = $delivery->palletPlan->pallets()->firstOrFail();
+        $this->get(route('export.fulfillment.placement-queue'))->assertOk()->assertSee(route('export.fulfillment.placement-legacy', $pallet));
+        $this->get(route('export.fulfillment.placement-legacy', $pallet))->assertOk()
+            ->assertViewHas('groups',fn ($g) => $g[0]['actionable']->count() === 1 && $g[0]['waiting']->isEmpty());
         $this->assertFalse($box->fresh()->fulfillment->awaitsQueueAcknowledgment());
+        $data = ['return_delivery_pallet' => $pallet->id, 'placements_json' => json_encode([
+            ['id' => $box->id, 'revision' => $box->revision, 'request_token' => (string) Str::uuid()],
+        ])];
+        $this->post(route('export.receiving.place-bulk'), $data)->assertRedirect(route('export.fulfillment.placement-legacy', $pallet));
+        $this->assertNotNull($box->fresh()->fulfillment->placed_at);
     }
 
     public function test_mixed_receipts_separate_ready_waiting_and_placed_counts_and_print_marks_held_boxes(): void
     {
         $batch = $this->batch(2); [$delivery,$plan] = $this->demand(1); $notice = ExportStockAllocationNotice::sole();
         $this->get(route('export.receiving.index'))->assertViewHas('transactions',fn ($p) => $p->total() === 1 && (int) $p[0]->total_boxes === 2
-            && (int) $p[0]->pending_boxes === 1 && (int) $p[0]->waiting_boxes === 1 && (int) $p[0]->placed_boxes === 0);
-        $this->get(route('export.receiving.transactions.print',$batch))->assertOk()->assertSee('Menunggu Oke FIFO');
-        $this->get(route('export.receiving.transactions.show',$batch))->assertOk()->assertSee('Buka tinjauan perencanaan')
-            ->assertViewHas('groups',fn ($groups) => $groups->sum(fn ($g) => $g['actionable']->count()) === 1 && $groups->sum(fn ($g) => $g['waiting']->count()) === 1);
+            && (int) $p[0]->pending_boxes === 1 && (int) $p[0]->delivery_boxes === 1 && (int) $p[0]->placed_boxes === 0);
+        $this->get(route('export.receiving.transactions.print',$batch))->assertOk();
+        $this->get(route('export.receiving.transactions.show',$batch))->assertOk()->assertSee('Buka antrean delivery')
+            ->assertViewHas('receipt',fn ($receipt) => $receipt['pending'] === 1 && $receipt['redirected'] === 1);
         $this->post($this->ackUrl($delivery,$notice),['revision' => $plan->revision])->assertRedirect();
-        $this->get(route('export.receiving.index'))->assertViewHas('transactions',fn ($p) => $p->total() === 2 && (int) $p->sum('pending_boxes') === 2
-            && (int) $p->sum('waiting_boxes') === 0 && (int) $p->sum('placed_boxes') === 0 && (int) $p->firstWhere('kind', 'batch')->recommendation_boxes === 1);
+        $this->get(route('export.receiving.index'))->assertViewHas('transactions',fn ($p) => $p->total() === 1 && (int) $p->sum('pending_boxes') === 1);
+        $this->get(route('export.fulfillment.placement-queue'))->assertOk()->assertSee('1 antrean penempatan');
     }
 }

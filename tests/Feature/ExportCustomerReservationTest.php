@@ -85,7 +85,7 @@ class ExportCustomerReservationTest extends TestCase
         $this->postJson(route('export.delivery-plans.store'), [
             'request_token' => (string) Str::uuid(), 'plan_code' => 'STOCK-SOURCES', 'customer_name' => $this->a->name,
             'customer_id' => $this->a->id, 'customer_reference_version' => 1, 'delivery_deadline' => '2026-11-20', 'source_type' => 'manual',
-            'items' => [['part_number' => $this->part->part_number, 'pcs_quantity' => 30]],
+            'items' => [['part_number' => $this->part->part_number, 'pcs_quantity' => 10 * count($expected)]],
             'reserve_customer_stock' => $customer, 'reserve_general_stock' => $general,
         ])->assertRedirect();
         $delivery = ExportDeliveryPlan::sole();
@@ -95,7 +95,7 @@ class ExportCustomerReservationTest extends TestCase
         $location = ExportMasterLocation::create(['code' => 'STOCK-SOURCES']);
         $planning = app(ExportPalletPlanningService::class);
         $data = ['revision' => 0, 'delivery_revision' => 1, 'action' => 'draft',
-            'pallets' => [['master_location_id' => $location->id, 'items' => [['part_setting_id' => $this->part->id, 'box_quantity' => 3]]]]];
+            'pallets' => [['master_location_id' => $location->id, 'items' => [['part_setting_id' => $this->part->id, 'box_quantity' => count($expected)]]]]];
         $draft = $planning->save($delivery->id, $data, $this->admin);
         $this->assertDatabaseCount('export_fulfillment_boxes', 0);
         $data['revision'] = $draft->revision;
@@ -151,12 +151,14 @@ class ExportCustomerReservationTest extends TestCase
             'receive_token' => (string) Str::uuid()], $this->admin);
 
         $this->assertNull($alpha->fresh()->fulfillment);
-        $this->assertTrue($received->fulfillment->automatic_general_stock);
+        app(ExportStockReceivingService::class)->place($received->id, ['revision' => $received->revision,
+            'request_token' => (string) Str::uuid(), 'pallet_id' => $beta->current_pallet_id], $this->admin);
+        $this->assertNull($received->fresh()->fulfillment);
         $this->assertNull($received->customerReservation);
-        $this->assertNull($received->fulfillment->allocation_notice_id);
         $this->get(route('export.delivery-plans.show', $delivery))->assertOk()->assertSee('>Box Umum</strong>', false);
 
         $this->postJson(route('export.customer-exceptions.store', $delivery), $this->exceptionPayload($delivery, $beta))->assertRedirect();
+        $this->assertTrue($received->fresh()->fulfillment->automatic_general_stock);
         $this->assertFalse($beta->fresh()->fulfillment->automatic_general_stock);
         $this->assertSame($beta->id, ExportCustomerStockException::sole()->export_stock_box_id);
     }
@@ -178,11 +180,11 @@ class ExportCustomerReservationTest extends TestCase
         $beta = $this->stock($this->b, '2026-06-01');
         $common = $this->stock(null, '2026-07-01');
         $alpha = $this->stock($this->a, '2026-10-01');
-        $delivery = $this->plan($this->a);
+        $delivery = $this->plan($this->a, 1);
         $this->assertSame([$alpha->id], ExportFulfillmentBox::orderBy('id')->pluck('export_stock_box_id')->all());
         $this->assertNull($common->fresh()->fulfillment);
         $this->assertNull($beta->fresh()->fulfillment);
-        $general = $this->plan(null);
+        $general = $this->plan(null, 1);
         $this->assertSame($general->palletPlan->pallets->first()->items->first()->id, $common->fresh()->fulfillment->export_planned_pallet_item_id);
         $this->assertNull($beta->fresh()->fulfillment);
         $this->assertSame('2026-10-01', $alpha->fresh()->first_received_at->toDateString());

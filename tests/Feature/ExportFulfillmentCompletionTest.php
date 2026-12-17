@@ -5,7 +5,6 @@ namespace Tests\Feature;
 use App\Models\AuditLog;
 use App\Models\ExportDeliveryPlan;
 use App\Models\ExportMasterLocation;
-use App\Models\ExportStockAllocationNotice;
 use App\Models\ExportStockBox;
 use App\Models\ExportStockPallet;
 use App\Models\MasterLocation;
@@ -23,7 +22,7 @@ use Tests\TestCase;
 
 class ExportFulfillmentCompletionTest extends TestCase
 {
-    use RefreshDatabase;
+    use RefreshDatabase, \Tests\Concerns\SeedsExistingExportStock;
 
     private User $operator;
 
@@ -42,9 +41,10 @@ class ExportFulfillmentCompletionTest extends TestCase
 
     private function receive(?PartSetting $part = null): ExportStockBox
     {
-        return app(ExportStockReceivingService::class)->receive(['box_number' => str_pad((string) ++$this->sequence, 8, '0', STR_PAD_LEFT),
+        $box = app(ExportStockReceivingService::class)->receive(['box_number' => str_pad((string) ++$this->sequence, 8, '0', STR_PAD_LEFT),
             'part_number' => ($part ?? $this->part)->part_number, 'receive_token' => (string) Str::uuid()], $this->operator,
             receivedAt: now()->subDays(20 - $this->sequence));
+        return $this->seedLegacyExportCommitment($box, $this->operator);
     }
 
     private function place(ExportStockBox $box, array $destination = []): void
@@ -61,7 +61,7 @@ class ExportFulfillmentCompletionTest extends TestCase
         $plan = app(ExportPalletPlanningService::class)->save($delivery->id, ['revision' => 0, 'delivery_revision' => 1, 'action' => 'finalize',
             'pallets' => array_map(fn ($count, $index) => ['master_location_id' => ExportMasterLocation::create(['code' => $code.'-'.$index])->id,
                 'items' => [['part_setting_id' => $this->part->id, 'box_quantity' => $count]]], $counts, array_keys($counts))], $this->operator);
-        $notice = ExportStockAllocationNotice::where('export_pallet_plan_id', $plan->id)->sole();
+        $notice = $this->seedLegacyExportReview($plan, $this->operator);
         app(ExportStockAllocationNoticeService::class)->acknowledge($delivery->id, $notice->id, $plan->revision, $this->operator);
         if ($fill) {
             for ($i = 0; $i < array_sum($counts); $i++) {
@@ -672,7 +672,7 @@ class ExportFulfillmentCompletionTest extends TestCase
         $location = ExportMasterLocation::create(['code' => 'MIXED-FINAL']);
         $plan = app(ExportPalletPlanningService::class)->save($delivery->id, ['revision' => 0, 'delivery_revision' => 1, 'action' => 'finalize', 'pallets' => [
             ['master_location_id' => $location->id, 'items' => [['part_setting_id' => $this->part->id, 'box_quantity' => 3], ['part_setting_id' => $b->id, 'box_quantity' => 2]]]]], $this->operator);
-        $notice = ExportStockAllocationNotice::where('export_pallet_plan_id', $plan->id)->sole();
+        $notice = $this->seedLegacyExportReview($plan, $this->operator);
         app(ExportStockAllocationNoticeService::class)->acknowledge($delivery->id, $notice->id, $plan->revision, $this->operator);
         foreach ([$this->part, $this->part, $this->part, $b, $b] as $part) {
             $this->place($this->receive($part));

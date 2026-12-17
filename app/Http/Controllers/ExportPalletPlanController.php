@@ -57,6 +57,7 @@ class ExportPalletPlanController extends Controller
         $deliveryPlan->load('pendingRevision');
         $data = $this->context($deliveryPlan, $service);
         $stockNotice = ExportStockAllocationNotice::where('export_pallet_plan_id', $data['planning']->id)
+            ->where('automatic_preparation', false)
             ->orderByDesc('plan_revision')->first();
         $stockReviewRequired = $stockNotice && $data['printReady']
             && $stockNotice->plan_revision === $data['planning']->revision && !$stockNotice->acknowledged_at;
@@ -72,7 +73,7 @@ class ExportPalletPlanController extends Controller
     {
         $data = $request->validate(['revision' => 'required|integer|min:1']);
         $service->acknowledge($deliveryPlan->id, $notice->id, (int) $data['revision'], $request->user());
-        $message = 'Tinjauan stok FIFO selesai. Tugas yang ditemukan sudah aktif di antrean penempatan/pemindahan.';
+        $message = 'Tinjauan stok FIFO selesai. Buka Antrean Penempatan di Delivery Schedule Ekspor.';
         if ($request->expectsJson()) return response()->json(['message' => $message]);
         return redirect()->route('export.pallet-plans.show', $deliveryPlan)->with('success', $message);
     }

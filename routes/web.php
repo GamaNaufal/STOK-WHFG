@@ -93,6 +93,12 @@ Route::middleware(['auth', 'active', 'features'])->group(function () {
         Route::post('pallet-plans/{deliveryPlan}/transition', [\App\Http\Controllers\ExportPalletPlanController::class, 'transition'])->name('pallet-plans.transition');
         Route::post('pallet-plans/{deliveryPlan}/stock-allocation/{notice}/acknowledge', [\App\Http\Controllers\ExportPalletPlanController::class, 'acknowledgeStock'])->whereNumber('notice')->name('pallet-plans.acknowledge-stock');
         Route::get('fulfillment', [\App\Http\Controllers\ExportFulfillmentController::class, 'index'])->name('fulfillment.index');
+        Route::get('fulfillment/placement-queue', [\App\Http\Controllers\ExportFulfillmentController::class, 'placementQueue'])->name('fulfillment.placement-queue');
+        Route::get('fulfillment/placement-queue/{notice}/pallets/{pallet}', [\App\Http\Controllers\ExportReceivingTransactionController::class, 'recommendation'])->whereNumber(['notice', 'pallet'])->name('fulfillment.placement.show');
+        Route::post('fulfillment/placement-queue/{notice}/pallets/{pallet}/start', [\App\Http\Controllers\ExportReceivingTransactionController::class, 'startPicking'])->whereNumber(['notice', 'pallet'])->name('fulfillment.placement.start');
+        Route::get('fulfillment/placement-queue/{notice}/pallets/{pallet}/print', [\App\Http\Controllers\ExportReceivingTransactionController::class, 'printRecommendation'])->whereNumber(['notice', 'pallet'])->name('fulfillment.placement.print');
+        Route::get('fulfillment/placement-queue/pallets/{pallet}', [\App\Http\Controllers\ExportReceivingTransactionController::class, 'previousDeliveryPlacement'])->whereNumber('pallet')->name('fulfillment.placement-legacy');
+        Route::get('fulfillment/placement-queue/pallets/{pallet}/print', [\App\Http\Controllers\ExportReceivingTransactionController::class, 'printPreviousDeliveryPlacement'])->whereNumber('pallet')->name('fulfillment.placement-legacy-print');
         Route::get('receiving', [\App\Http\Controllers\ExportStockReceivingController::class, 'index'])->name('receiving.index');
         Route::get('receiving/transactions/{batch}', [\App\Http\Controllers\ExportReceivingTransactionController::class, 'show'])->whereNumber('batch')->name('receiving.transactions.show');
         Route::match(['get', 'post'], 'receiving/transactions/{batch}/print', [\App\Http\Controllers\ExportReceivingTransactionController::class, 'printBatch'])->whereNumber('batch')->name('receiving.transactions.print');

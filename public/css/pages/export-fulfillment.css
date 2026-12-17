@@ -74,3 +74,12 @@
     .revision-part { grid-template-columns:minmax(0,1fr) minmax(5rem,6rem); }
     .revision-quantity { flex-wrap:wrap; }
 }
+.export-placement-queue progress {
+    accent-color: var(--ui-accent, #0b7072);
+}
+
+@media (pointer: coarse) {
+    .export-placement-queue .btn {
+        min-height: 2.75rem;
+    }
+}

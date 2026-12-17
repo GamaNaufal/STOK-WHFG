@@ -2,8 +2,8 @@
 namespace Tests\Feature;
 
 use App\Exports\WarehouseRecordsExport;
-use App\Models\{AuditLog, Box, ExportDeliveryPlan, ExportMasterLocation, PartSetting, ExportStockAllocationNotice, ExportStockBox, RoleFeatureAccess, User};
-use App\Services\{ExportDeliveryPlanService, ExportFulfillmentCompletionService, ExportPalletPlanningService, ExportReceivingBatchService, ExportStockAllocationNoticeService, ExportStockReceivingService, WarehouseReportService};
+use App\Models\{AuditLog, Box, ExportDeliveryPlan, ExportMasterLocation, PartSetting, ExportStockBox, RoleFeatureAccess, User};
+use App\Services\{ExportDeliveryPlanService, ExportFulfillmentCompletionService, ExportPalletPlanningService, ExportReceivingBatchService, ExportStockReceivingService, WarehouseReportService};
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Str;
 use Maatwebsite\Excel\Facades\Excel;
@@ -11,7 +11,7 @@ use Tests\TestCase;
 
 class WarehouseScopedReportsTest extends TestCase
 {
-    use RefreshDatabase;
+    use RefreshDatabase, \Tests\Concerns\SeedsExistingExportStock;
     private User $operator;
     private User $reporter;
     protected function setUp(): void
@@ -26,11 +26,13 @@ class WarehouseScopedReportsTest extends TestCase
         $location=ExportMasterLocation::create(['code'=>'RPT-LOC']);$back=ExportMasterLocation::create(['code'=>'RPT-BACK']);
         $delivery=app(ExportDeliveryPlanService::class)->save(['plan_code'=>'RPT-DELIVERY','customer_name'=>'Customer Report','delivery_deadline'=>'2026-11-20','source_type'=>'manual','items'=>[['part_number'=>'RPT-A','pcs_quantity'=>30]]],$this->operator);
         $plan=app(ExportPalletPlanningService::class)->save($delivery->id,['revision'=>0,'delivery_revision'=>1,'action'=>'finalize','pallets'=>[['master_location_id'=>$location->id,'items'=>[['part_setting_id'=>$part->id,'box_quantity'=>3]]]]],$this->operator);
-        $notice=ExportStockAllocationNotice::where('export_pallet_plan_id',$plan->id)->sole();app(ExportStockAllocationNoticeService::class)->acknowledge($delivery->id,$notice->id,1,$this->operator);
         $bulk=app(ExportReceivingBatchService::class);$batch=$bulk->start($this->operator)->fresh();
         foreach(['00000001','00000002','00000003']as$number)$batch=$bulk->scan($batch->id,['box_number'=>$number,'part_number'=>'RPT-A','revision'=>$batch->revision,'scan_token'=>(string)Str::uuid()],$this->operator);
         $bulk->process($batch->id,$batch->revision,$this->operator);
-        foreach(ExportStockBox::get()as$box)app(ExportStockReceivingService::class)->place($box->id,['revision'=>$box->revision,'request_token'=>(string)Str::uuid()],$this->operator);
+        foreach (ExportStockBox::get() as $box) {
+            $this->seedLegacyExportCommitment($box, $this->operator);
+            app(ExportStockReceivingService::class)->place($box->id, ['revision' => $box->revision, 'request_token' => (string) Str::uuid()], $this->operator);
+        }
         if($finish){
             $pallet=$plan->pallets()->sole();$item=$pallet->items()->sole();$service=app(ExportFulfillmentCompletionService::class);
             $preview=$service->reduction($pallet,[$item->id=>2]);

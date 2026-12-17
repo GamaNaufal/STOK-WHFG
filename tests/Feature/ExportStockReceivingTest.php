@@ -40,6 +40,22 @@ class ExportStockReceivingTest extends TestCase
         ], $overrides));
     }
 
+    private function stock(ExportStockBox $box, string $destination): ExportStockBox
+    {
+        $location = ExportMasterLocation::create(['code' => $destination]);
+        $this->placement($box, 'location:'.$location->id, ['box_limit' => 1])->assertRedirect();
+
+        return $box->refresh();
+    }
+
+    private function startPreparation(ExportStockBox $box): void
+    {
+        $f = $box->fresh()->fulfillment;
+        $picking = app(\App\Services\ExportPickingService::class);
+        $palletId = $f->plannedItem->export_planned_pallet_id;
+        $picking->start($palletId, $f->allocation_notice_id, $picking->startFingerprint($picking->rows($palletId, $f->allocation_notice_id)), $this->operator);
+    }
+
     private function plan(string $code = 'EX-PLAN', string $deadline = '2026-11-20', int $pallets = 2)
     {
         $delivery = app(ExportDeliveryPlanService::class)->save(['plan_code' => $code, 'customer_name' => 'Customer '.$code,
@@ -119,12 +135,14 @@ class ExportStockReceivingTest extends TestCase
         $late = $this->plan('LATE', '2026-12-01', 1);
         $early = $this->plan('EARLY', '2026-11-01', 2);
         $a = $this->receive(); $b = $this->receive(); $c = $this->receive(); $extra = $this->receive();
+        $this->assertDatabaseCount('export_fulfillment_boxes', 0);
+        foreach ([$a, $b, $c, $extra] as $index => $box) $this->stock($box, 'PRIORITY-'.$index);
         $this->assertSame($early->palletPlan->pallets[0]->items[0]->id, $a->fulfillment->export_planned_pallet_item_id);
         $this->assertSame($early->palletPlan->pallets[1]->items[0]->id, $b->fulfillment->export_planned_pallet_item_id);
         $this->assertSame($late->palletPlan->pallets[0]->items[0]->id, $c->fulfillment->export_planned_pallet_item_id);
         $this->assertNull($extra->fulfillment);
         $this->assertDatabaseCount('export_fulfillment_boxes', 3);
-        $this->assertDatabaseCount('export_stock_pallets', 0);
+        $this->assertDatabaseCount('export_stock_pallets', 4);
     }
 
     public function test_confirmation_creates_physical_export_stock_and_updates_fulfillment_only_after_placement(): void
@@ -133,14 +151,16 @@ class ExportStockReceivingTest extends TestCase
         $location = $delivery->palletPlan->pallets[0]->master_location_id;
         $domestic = MasterLocation::create(['code' => 'EX-PLAN-1']);
         $box = $this->receive();
+        $this->get(route('export.fulfillment.show', $delivery))->assertOk()->assertViewHas('metrics', fn ($m) => $m['fulfilled'] === 0 && $m['reserved'] === 0);
+        $this->stock($box, 'FIRST-STOCK');
         $this->get(route('export.fulfillment.show', $delivery))->assertOk()->assertViewHas('metrics', fn ($m) => $m['fulfilled'] === 0 && $m['reserved'] === 1);
-        $this->get(route('export.stock.index', ['box' => $box->id]))->assertOk()->assertSee('Pallet 1')->assertSee('Konfirmasi box sudah ditempatkan');
+        $this->startPreparation($box);
         $this->placement($box)->assertRedirect();
         $this->assertSame('stored', $box->fresh()->state);
         $this->assertTrue(ExportMasterLocation::find($location)->is_occupied);
         $this->assertFalse($domestic->fresh()->is_occupied);
         $this->assertNull(ExportMasterLocation::find($location)->current_pallet_id);
-        $this->assertDatabaseCount('export_stock_pallets', 1);
+        $this->assertDatabaseCount('export_stock_pallets', 2);
         $this->assertDatabaseCount('stock_locations', 0);
         $this->assertDatabaseCount('pallets', 0);
         $this->get(route('export.fulfillment.show', $delivery))->assertOk()->assertViewHas('metrics', fn ($m) => $m['fulfilled'] === 1 && $m['remaining'] === 0);
@@ -149,7 +169,8 @@ class ExportStockReceivingTest extends TestCase
     public function test_placement_retry_and_stale_revision_do_not_duplicate_movements(): void
     {
         $this->plan(pallets: 1); $box = $this->receive();
-        $data = ['revision' => $box->revision, 'request_token' => (string) Str::uuid()];
+        $location = ExportMasterLocation::create(['code' => 'RETRY-STOCK']);
+        $data = ['revision' => $box->revision, 'request_token' => (string) Str::uuid(), 'destination' => 'location:'.$location->id];
         $this->postJson(route('export.receiving.place', $box), $data)->assertRedirect();
         $date = $box->fresh()->first_received_at->toDateTimeString();
         $audits = AuditLog::count();
@@ -159,19 +180,20 @@ class ExportStockReceivingTest extends TestCase
         $this->assertSame($date, $box->fresh()->first_received_at->toDateTimeString());
         $this->postJson(route('export.receiving.place', $box), array_replace($data, ['request_token' => (string) Str::uuid()]))
             ->assertUnprocessable()->assertJsonValidationErrors('revision');
-        $this->postJson(route('export.receiving.place', $box), $data + ['destination' => 'location:999'])
+        $this->postJson(route('export.receiving.place', $box), array_replace($data, ['destination' => 'location:999']))
             ->assertUnprocessable()->assertJsonValidationErrors('request_token');
     }
 
     public function test_reserved_target_cannot_be_overridden_and_unavailable_plan_is_rejected(): void
     {
-        $delivery = $this->plan(pallets: 1); $box = $this->receive();
+        $delivery = $this->plan(pallets: 1); $box = $this->stock($this->receive(), 'LOCK-STOCK');
+        $this->startPreparation($box);
         $other = ExportMasterLocation::create(['code' => 'OTHER']);
         $this->placement($box, 'location:'.$other->id)->assertUnprocessable()->assertJsonValidationErrors('location_id');
         $delivery->palletPlan->update(['status' => 'draft']);
         $this->placement($box)->assertUnprocessable()->assertJsonValidationErrors('allocation');
-        $this->assertDatabaseCount('export_stock_pallets', 0);
-        $this->assertNull($box->fresh()->current_pallet_id);
+        $this->assertDatabaseCount('export_stock_pallets', 1);
+        $this->assertSame($box->current_pallet_id, $box->fresh()->current_pallet_id);
         $this->assertNull($box->fulfillment->placed_at);
     }
 
@@ -215,13 +237,9 @@ class ExportStockReceivingTest extends TestCase
         $new = $this->receive();
         $this->assertNull($new->fulfillment);
         $this->assertSame($source, $old->fresh()->current_pallet_id);
-        $this->post(route('export.pallet-plans.acknowledge-stock', ['deliveryPlan' => $delivery->id,
-            'notice' => $old->fresh()->fulfillment->allocation_notice_id]), ['revision' => $delivery->palletPlan->revision])->assertRedirect();
-        $this->get(route('export.receiving.index'))->assertOk()->assertViewHas('transactions', fn ($p) => $p->contains(fn ($transaction) => $transaction->kind === 'recommendation' && (int) $transaction->transaction_id === $old->fresh()->fulfillment->allocation_notice_id));
-        $f = $old->fresh()->fulfillment;
-        $picking = app(\App\Services\ExportPickingService::class);
-        $palletId = $f->plannedItem->export_planned_pallet_id;
-        $picking->start($palletId, $f->allocation_notice_id, $picking->startFingerprint($picking->rows($palletId, $f->allocation_notice_id)), $this->operator);
+        $this->get(route('export.receiving.index'))->assertOk()->assertViewHas('transactions', fn ($p) => $p->every(fn ($transaction) => $transaction->kind === 'legacy'));
+        $this->get(route('export.fulfillment.placement-queue'))->assertOk()->assertSee('1 antrean penempatan');
+        $this->startPreparation($old);
         $this->placement($old)->assertRedirect();
         $this->assertSame($receivedAt, $old->fresh()->first_received_at->toDateTimeString());
         $this->assertNotNull(ExportStockPallet::find($source)->retired_at);
@@ -256,16 +274,17 @@ class ExportStockReceivingTest extends TestCase
     public function test_failure_to_audit_confirmation_rolls_back_stock_occupancy_and_fulfillment(): void
     {
         $this->plan(pallets: 1); $box = $this->receive();
+        $location = ExportMasterLocation::create(['code' => 'AUDIT-STOCK']);
         $before = $box->revision;
         Event::listen('eloquent.creating: '.AuditLog::class, function () { throw new \RuntimeException('Audit unavailable'); });
         try {
-            app(ExportStockReceivingService::class)->place($box->id, ['revision' => $before, 'request_token' => (string) Str::uuid()], $this->operator);
+            app(ExportStockReceivingService::class)->place($box->id, ['revision' => $before, 'request_token' => (string) Str::uuid(), 'location_id' => $location->id], $this->operator);
             $this->fail('Audit failure was ignored');
         } catch (\RuntimeException $e) { $this->assertSame('Audit unavailable', $e->getMessage()); }
         finally { Event::forget('eloquent.creating: '.AuditLog::class); }
         $this->assertSame($before, $box->fresh()->revision);
         $this->assertNull($box->fresh()->current_pallet_id);
-        $this->assertNull($box->fulfillment->placed_at);
+        $this->assertNull($box->fresh()->fulfillment);
         $this->assertDatabaseCount('export_stock_pallets', 0);
         $this->assertDatabaseCount('export_stock_movements', 0);
         $this->assertFalse(ExportMasterLocation::first()->is_occupied);

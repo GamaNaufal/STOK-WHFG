@@ -17,7 +17,7 @@
     <p class="alert {{ $helper ? 'alert-info' : 'alert-warning' }}">{{ $helper ? 'Mode pencarian: scan salah hanya menampilkan NG. Scan di sini tidak menggantikan verifikasi pengambilan wajib.' : 'Mode verifikasi wajib: scan ID Box yang ditandai wajib pada daftar rekomendasi. Salah ID Box 8 digit memblokir proses sampai approval admin dan penempatan pengembalian dikonfirmasi.' }}</p>
     <div class="receiving-scan-outcome" id="export-pick-feedback" role="status" aria-live="polite" hidden></div>
     <div id="export-pick-workbench">@include('export.picking.workbench')</div>
-    @if($transactionUrl)<a class="btn btn-outline-primary mt-3" href="{{ $transactionUrl }}">Kembali ke transaksi {{ $transactionCode }}</a>@elseif(!$helper)<a class="btn btn-outline-primary mt-3" href="{{ route('export.receiving.index') }}#receiving-pending-queue">Kembali ke antrean penempatan</a>@endif
+    @if($transactionUrl)<a class="btn btn-outline-primary mt-3" href="{{ $transactionUrl }}">Kembali ke transaksi {{ $transactionCode }}</a>@elseif(!$helper && auth()->user()->canAccess('export_fulfillment'))<a class="btn btn-outline-primary mt-3" href="{{ route('export.fulfillment.placement-queue', ['delivery' => $pallet->palletPlan->export_delivery_plan_id]) }}">Kembali ke antrean penempatan</a>@endif
 </div></div>
 @endsection
 @section('scripts')

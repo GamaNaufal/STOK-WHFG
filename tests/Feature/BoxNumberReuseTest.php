@@ -130,6 +130,8 @@ class BoxNumberReuseTest extends TestCase
     {
         $old = $this->receive();
         $service = app(ExportStockReceivingService::class);
+        $source = ExportMasterLocation::create(['code' => 'REUSE-SOURCE']);
+        $service->place($old->id, ['revision' => $old->revision, 'request_token' => (string) Str::uuid(), 'location_id' => $source->id], $this->actor);
         $makePlan = function (string $code) {
             $delivery = app(ExportDeliveryPlanService::class)->save(['plan_code' => $code, 'customer_name' => $code,
                 'delivery_deadline' => now()->addDay()->toDateString(), 'source_type' => 'manual',
@@ -141,7 +143,8 @@ class BoxNumberReuseTest extends TestCase
         };
         [$delivery, $pallet] = $makePlan('REUSE-DELIVERY-1');
         $notice = $old->fresh()->fulfillment->allocationNotice;
-        app(\App\Services\ExportStockAllocationNoticeService::class)->acknowledge($delivery->id, $notice->id, 1, $this->actor);
+        $picking = app(\App\Services\ExportPickingService::class);
+        $picking->start($pallet->id, $notice->id, $picking->startFingerprint($picking->rows($pallet->id, $notice->id)), $this->actor);
         $service->place($old->id, ['revision' => $old->fresh()->revision, 'request_token' => (string) Str::uuid()], $this->actor);
         $completion = app(ExportFulfillmentCompletionService::class);
         $completion->ready($delivery->id, $pallet->id, ['revision' => 1, 'fulfillment_revision' => $pallet->fresh()->fulfillment_revision,
@@ -149,12 +152,13 @@ class BoxNumberReuseTest extends TestCase
         $completion->complete($delivery->id, ['revision' => 1, 'request_token' => (string) Str::uuid(), 'shipped_confirmed' => 1], $this->actor);
         $oldCommitment = ExportFulfillmentBox::where('export_stock_box_id', $old->id)->sole();
         $new = $this->receive();
+        $new = $service->place($new->id, ['revision' => $new->revision, 'request_token' => (string) Str::uuid(), 'location_id' => $source->id], $this->actor);
         [$other] = $makePlan('REUSE-DELIVERY-2');
         $this->assertSame(2, (int) $new->identity_cycle);
         $this->assertSame(2, ExportFulfillmentBox::where('box_number', $old->box_number)->count());
         $this->assertSame($old->id, $oldCommitment->fresh()->export_stock_box_id);
         $this->assertSame('shipped', $old->fresh()->state);
-        $this->assertNotSame($oldCommitment->id, $new->fulfillment->id);
+        $this->assertNotSame($oldCommitment->id, $new->fresh()->fulfillment->id);
         $this->assertSame($other->id, $new->fulfillment->plannedItem->pallet->palletPlan->export_delivery_plan_id);
         $report = app(\App\Services\ShipmentReportService::class)->lines('export')->where('order_id', $delivery->id)->sole();
         $this->assertSame(10, (int) $report->pcs_quantity);

@@ -6,7 +6,6 @@ use App\Models\AuditLog;
 use App\Models\ExportMasterLocation;
 use App\Models\PartSetting;
 use App\Models\ExportPickingIssue;
-use App\Models\ExportStockAllocationNotice;
 use App\Models\ExportStockBox;
 use App\Models\ExportStockMovement;
 use App\Models\RoleFeatureAccess;
@@ -25,7 +24,7 @@ use Tests\TestCase;
 
 class ExportRecommendationTransactionsTest extends TestCase
 {
-    use RefreshDatabase;
+    use RefreshDatabase, \Tests\Concerns\SeedsExistingExportStock;
     use \Tests\Concerns\SeedsExistingExportStock;
 
     private User $operator;
@@ -103,7 +102,7 @@ class ExportRecommendationTransactionsTest extends TestCase
         $plan = app(ExportPalletPlanningService::class)->save($delivery->id, ['revision' => 0, 'delivery_revision' => 1,
             'action' => 'finalize', 'pallets' => $rows], $this->operator);
 
-        return [$delivery, $plan, ExportStockAllocationNotice::where('export_pallet_plan_id', $plan->id)->sole(), $plan->pallets()->get()];
+        return [$delivery, $plan, $this->seedLegacyExportReview($plan, $this->operator), $plan->pallets()->get()];
     }
 
     private function acknowledge($delivery, $plan, $notice): void
@@ -144,6 +143,7 @@ class ExportRecommendationTransactionsTest extends TestCase
         $this->acknowledge($delivery, $plan, $notice);
         $newBox = app(ExportStockReceivingService::class)->receive(['box_number' => (string) ++$this->sequence,
             'part_number' => $this->a->part_number, 'receive_token' => (string) Str::uuid()], $this->operator);
+        $newBox = $this->seedLegacyExportCommitment($newBox, $this->operator);
         app(ExportStockReceivingService::class)->place($newBox->id, ['revision' => $newBox->revision, 'request_token' => (string) Str::uuid()], $this->operator);
         $physical = $newBox->fresh()->currentPallet;
         $source = $stock->fresh()->currentPallet;
@@ -210,12 +210,11 @@ class ExportRecommendationTransactionsTest extends TestCase
         $this->get(route('export.receiving.index'))->assertViewHas('transactions', fn ($p) => $p->isEmpty());
         $this->acknowledge($delivery, $plan, $notice);
         $this->acknowledge($delivery, $plan, $notice);
-        $this->get(route('export.receiving.index'))->assertOk()->assertViewHas('transactions', fn ($p) => $p->total() === 2
-            && $p->every(fn ($row) => $row->kind === 'recommendation') && (int) $p->sum('pending_boxes') === 4);
+        $this->get(route('export.fulfillment.placement-queue'))->assertOk()->assertViewHas('entries', fn ($entries) => $entries->sole()['count'] === 2);
         $this->get($this->url($notice, $pallets[0]))->assertOk()->assertViewHas('receipt', fn ($r) => $r['total'] === 3 && $r['pending'] === 3)
             ->assertSee($first->box_number)->assertSee($second->box_number)->assertSee($otherPart->box_number)->assertDontSee($third->box_number);
-        $this->get(route('export.receiving.transactions.show', $batch))->assertOk()->assertViewHas('receipt', fn ($r) => $r['pending'] === 0 && $r['redirected'] === 1)
-            ->assertSee($this->url($notice, $pallets[0]), false);
+        $this->get(route('export.receiving.transactions.show', $batch))->assertOk()
+            ->assertViewHas('receipt', fn ($r) => $r['pending'] === 0 && $r['placed'] === 1);
         $this->assertSame($dates, ExportStockBox::orderBy('id')->get()->mapWithKeys(fn ($box) => [$box->id => $box->first_received_at->toDateTimeString()])->all());
         $this->assertSame($movements, ExportStockMovement::count());
         $audit = AuditLog::where('type', 'export_allocation_notice')->where('action', 'acknowledged')->sole();
@@ -231,13 +230,13 @@ class ExportRecommendationTransactionsTest extends TestCase
         $this->acknowledge($delivery, $plan, $notice);
         $recommended = $boxes->first(fn ($box) => $box->fresh()->fulfillment !== null);
         $spare = $boxes->first(fn ($box) => $box->id !== $recommended->id);
-        $this->get(route('export.receiving.index'))->assertViewHas('transactions', fn ($p) => $p->total() === 2
-            && (int) $p->firstWhere('kind', 'batch')->pending_boxes === 1 && (int) $p->firstWhere('kind', 'recommendation')->pending_boxes === 1);
+        $this->get(route('export.receiving.index'))->assertViewHas('transactions', fn ($p) => $p->total() === 1
+            && (int) $p->firstWhere('kind', 'batch')->pending_boxes === 1);
         $original = route('export.receiving.transactions.show', $batch);
         $this->get($original)->assertViewHas('receipt', fn ($r) => $r['pending'] === 1 && $r['redirected'] === 1 && $r['placed'] === 0);
         $payload = $this->placements([$recommended], $notice, $pallets[0]);
         $this->postJson(route('export.receiving.place-bulk'), ['return_batch' => $batch->id, 'placements_json' => $payload['placements_json']])
-            ->assertUnprocessable()->assertJsonValidationErrors('placements');
+            ->assertUnprocessable()->assertJsonValidationErrors('allocation');
         $this->get(route('export.receiving.transactions.print', $batch))->assertOk()->assertDontSee($recommended->box_number)->assertSee($spare->box_number);
         $this->get(route('export.receiving.transactions.recommendation-print', ['notice' => $notice->id, 'pallet' => $pallets[0]->id]))
             ->assertOk()->assertSee($recommended->box_number)->assertDontSee($spare->box_number)->assertDontSee('@if')->assertDontSee('@endif');
@@ -262,7 +261,8 @@ class ExportRecommendationTransactionsTest extends TestCase
         $this->postJson(route('export.receiving.place-bulk'), $payload)->assertRedirect();
         $this->postJson(route('export.receiving.place-bulk'), $payload)->assertRedirect();
         $this->get($this->url($notice, $pallets[0]))->assertViewHas('receipt', fn ($r) => $r['total'] === 3 && $r['pending'] === 2 && $r['placed'] === 1);
-        $this->get(route('export.receiving.index'))->assertViewHas('transactions', fn ($p) => $p->total() === 1 && (int) $p[0]->pending_boxes === 2 && $p[0]->placed_boxes === 1);
+        $this->get(route('export.fulfillment.placement-queue'))->assertOk()->assertViewHas('entries',
+            fn ($entries) => $entries->sole()['pallets']->sole()['tasks']->sole()['count'] === 2);
         $this->postJson(route('export.receiving.place-bulk'), $this->placements($boxes->slice(1), $notice, $pallets[0]))->assertRedirect();
         $this->get(route('export.receiving.index'))->assertViewHas('transactions', fn ($p) => $p->isEmpty());
         $this->assertDatabaseCount('export_stock_movements', 6);
@@ -289,7 +289,7 @@ class ExportRecommendationTransactionsTest extends TestCase
             return $notice;
         });
         $this->acknowledge($delivery, $plan->fresh(), $next);
-        $this->get(route('export.receiving.index'))->assertViewHas('transactions', fn ($p) => $p->total() === 2 && (int) $p[0]->transaction_id === $next->id);
+        $this->get(route('export.fulfillment.placement-queue'))->assertOk()->assertViewHas('entries', fn ($entries) => $entries->sole()['count'] === 2);
         $this->get($this->url($notice, $pallet))->assertViewHas('receipt', fn ($r) => $r['total'] === 2)->assertDontSee($third->box_number);
         $this->get($this->url($next, $pallet))->assertViewHas('receipt', fn ($r) => $r['total'] === 1)->assertDontSee($first->box_number);
         $this->get(route('export.picking.index'))->assertViewHas('tasks', fn ($p) => $p->total() === 2 && $p->sum('required_scan_count') === 3);
@@ -343,11 +343,14 @@ class ExportRecommendationTransactionsTest extends TestCase
         $this->postJson(route('export.receiving.place-bulk'), $this->placements([$first], $notice, $pallets[0]))->assertRedirect();
         $newBatch = $this->batch(1);
         $newBox = $newBatch->items()->sole()->stockBox;
-        $this->assertNull($newBox->fulfillment->allocation_notice_id);
+        $this->assertNull($newBox->fulfillment);
         $this->get(route('export.receiving.transactions.show', $newBatch))->assertOk()->assertDontSee('wajib diverifikasi');
         $newData = $this->placements([$newBox], $notice, $pallets[0]);
-        $this->postJson(route('export.receiving.place-bulk'), ['return_batch' => $newBatch->id, 'placements_json' => $newData['placements_json']])->assertRedirect();
-        $this->assertNotNull($newBox->fresh()->fulfillment->placed_at);
+        $location = $this->location();
+        $this->postJson(route('export.receiving.place-bulk'), ['return_batch' => $newBatch->id,
+            'destination' => 'location:'.$location->id, 'placements_json' => $newData['placements_json']])->assertRedirect();
+        $this->assertNull($newBox->fresh()->fulfillment->placed_at);
+        $this->assertTrue($newBox->fresh()->fulfillment->allocationNotice->automatic_preparation);
     }
 
     public function test_short_stock_for_one_part_can_be_placed_without_scans_and_searched_while_pending(): void
@@ -401,15 +404,15 @@ class ExportRecommendationTransactionsTest extends TestCase
         $this->postJson(route('export.receiving.place-bulk'), $this->placements([$second], $notice, $pallets[1]))->assertUnprocessable();
     }
 
-    public function test_pagination_counts_destination_transactions_not_individual_boxes(): void
+    public function test_delivery_queue_counts_destination_transactions_not_individual_boxes(): void
     {
         $batch = $this->batch(42);
         $this->store($batch->items()->with('stockBox')->get()->map->stockBox);
         [$delivery, $plan, $notice] = $this->demand(array_fill(0, 21, [$this->a->id => 2]));
         $this->acknowledge($delivery, $plan, $notice);
-        $this->get(route('export.receiving.index'))->assertOk()->assertViewHas('transactions', fn ($p) => $p->total() === 21 && $p->count() === 20
-            && $p->every(fn ($row) => $row->kind === 'recommendation' && (int) $row->total_boxes === 2));
-        $this->get(route('export.receiving.index', ['pending_page' => 2]))->assertOk()->assertViewHas('transactions', fn ($p) => $p->count() === 1);
+        $this->get(route('export.receiving.index'))->assertOk()->assertViewHas('transactions', fn ($p) => $p->isEmpty());
+        $this->get(route('export.fulfillment.placement-queue'))->assertOk()->assertViewHas('entries',
+            fn ($entries) => $entries->sole()['count'] === 21 && $entries->sole()['pallets']->every(fn ($row) => $row['tasks']->sole()['count'] === 2));
         $this->get(route('export.picking.index'))->assertOk()->assertViewHas('tasks', fn ($p) => $p->total() === 21);
     }
 }

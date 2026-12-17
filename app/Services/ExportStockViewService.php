@@ -47,8 +47,7 @@ class ExportStockViewService
             ->map(function ($rows, $key) use ($targets, $pickIssues, $receiptOnly) {
                 $planned = $rows->first()->fulfillment?->plannedItem->pallet;
                 $pending = $rows->filter(fn ($box) => $box->state === 'received' || ($box->fulfillment && ! $box->fulfillment->placed_at))->values();
-                $redirected = $receiptOnly ? $pending->filter(fn ($box) => $box->fulfillment?->allocation_notice_id !== null
-                    && ! $box->fulfillment->awaitsQueueAcknowledgment())->values() : collect();
+                $redirected = $receiptOnly ? $pending->filter(fn ($box) => $box->fulfillment !== null)->values() : collect();
                 $qa = $receiptOnly && ! $planned ? $rows->filter(fn ($box) => $box->state === 'handling'
                     || ($box->state === 'received' && $box->expiry_label === 'Expired'))->keyBy('id') : collect();
                 $pending = $pending->reject(fn ($box) => $qa->has($box->id) || $redirected->contains('id', $box->id))->values();

@@ -6,6 +6,7 @@ use App\Models\ExportFulfillmentBox;
 use App\Models\ExportPickingIssue;
 use App\Models\ExportPickingScan;
 use App\Models\ExportPlannedPallet;
+use App\Models\ExportStockAllocationNotice;
 use App\Models\ExportStockBox;
 use App\Models\ExportStockPallet;
 use App\Models\User;
@@ -37,6 +38,8 @@ class ExportPickingService
     public function tasks(): Builder
     {
         $groups = $this->pending()->whereNotNull('export_fulfillment_boxes.allocation_notice_id')
+            ->where(fn ($query) => $query->whereNotNull('export_fulfillment_boxes.picking_started_at')
+                ->orWhereHas('allocationNotice', fn ($notice) => $notice->where('automatic_preparation', false)))
             ->join('export_planned_pallet_items as picking_item', 'picking_item.id', '=', 'export_fulfillment_boxes.export_planned_pallet_item_id')
             ->selectRaw('picking_item.export_planned_pallet_id, export_fulfillment_boxes.allocation_notice_id as notice_id, COUNT(*) as pending_box_count')
             ->groupBy('picking_item.export_planned_pallet_id', 'export_fulfillment_boxes.allocation_notice_id');
@@ -55,7 +58,7 @@ class ExportPickingService
         return $this->enrich($this->pending()->whereHas('plannedItem', fn ($i) => $i->where('export_planned_pallet_id', $palletId))
             ->when($noticeId !== null, fn ($query) => $query->where('allocation_notice_id', $noticeId))
             ->when($recommendationsOnly, fn ($query) => $query->whereNotNull('allocation_notice_id'))
-            ->with(['stockBox.currentPallet.plannedPallet', 'plannedItem.pallet'])->orderBy('first_received_at')->orderBy('id')->get());
+            ->with(['stockBox.currentPallet.plannedPallet', 'plannedItem.pallet', 'allocationNotice'])->orderBy('first_received_at')->orderBy('id')->get());
     }
 
     public function enrich(Collection $rows): Collection
@@ -91,7 +94,8 @@ class ExportPickingService
     public function start(int $palletId, int $noticeId, string $fingerprint, User $actor): void
     {
         app(ExportInventoryService::class)->transaction(function () use ($palletId, $noticeId, $fingerprint, $actor) {
-            $this->assertTarget(ExportPlannedPallet::findOrFail($palletId));
+            $pallet = ExportPlannedPallet::findOrFail($palletId);
+            $this->assertTarget($pallet);
             $rows = $this->rows($palletId, $noticeId, recommendationsOnly: true);
             foreach ($rows as $row) {
                 $row->stockBox->assertEligible();
@@ -106,11 +110,32 @@ class ExportPickingService
             }
             $ids = $rows->whereNull('picking_started_at')->pluck('id');
             if ($ids->isNotEmpty()) {
+                if (ExportStockAllocationNotice::whereKey($noticeId)->where('automatic_preparation', true)->exists()) {
+                    if ($pallet->items()->withCount('fulfillmentBoxes')->get()->contains(fn ($item) => $item->fulfillment_boxes_count !== $item->box_quantity)) {
+                        $this->fail('Kebutuhan pallet belum lengkap. Tunggu stok yang sesuai sebelum mulai persiapan.');
+                    }
+                    $this->applyPreparationScanRules($pallet, $noticeId);
+                }
                 ExportFulfillmentBox::whereKey($ids->all())->update(['picking_started_at' => now()]);
                 AuditService::record('export_picking', 'started', 'ExportPlannedPallet', $palletId, $actor->id,
                     [], ['allocation_notice_id' => $noticeId, 'box_count' => $ids->count()], 'Picking ekspor dimulai.');
             }
         });
+    }
+
+    /** A source needs scans unless all of its physical boxes go to this pallet. */
+    public function applyPreparationScanRules(ExportPlannedPallet $pallet, int $noticeId): void
+    {
+        $rows = $pallet->fulfillmentBoxes()->where('allocation_notice_id', $noticeId)
+            ->whereNull('placed_at')->whereNull('picking_started_at')->with('stockBox')->get();
+        $bySource = $rows->filter(fn ($row) => $row->stockBox?->current_pallet_id)
+            ->groupBy(fn ($row) => $row->stockBox->current_pallet_id);
+        $sourceCounts = ExportStockPallet::whereKey($bySource->keys()->all())->withCount('boxes')->get()->keyBy('id');
+        foreach ($bySource as $sourceId => $selected) {
+            $requiresScan = $sourceCounts->get($sourceId)?->boxes_count !== $selected->count()
+                || $selected->pluck('part_setting_id')->unique()->count() > 1;
+            ExportFulfillmentBox::whereKey($selected->pluck('id')->all())->update(['picking_required' => $requiresScan]);
+        }
     }
 
     public function block(User $actor, ?int $palletId = null, ?string $boxNumber = null): ?ExportPickingIssue
@@ -142,6 +167,9 @@ class ExportPickingService
         }
         if (! $f || $f->allocation_notice_id === null || ! $box->current_pallet_id) {
             return;
+        }
+        if ($f->allocationNotice?->automatic_preparation && ! $f->picking_started_at) {
+            $this->fail('Klik Mulai Persiapan pada antrean delivery sebelum mengambil box.');
         }
         $f->setRelation('stockBox', $box);
         if ($this->verified($f)) {
@@ -180,6 +208,7 @@ class ExportPickingService
         $pallet = ExportPlannedPallet::findOrFail($palletId);
         $this->assertTarget($pallet);
         $rows = $this->rows($palletId, $noticeId, recommendationsOnly: true);
+        $rows = $rows->reject(fn ($row) => $row->allocationNotice?->automatic_preparation && ! $row->picking_started_at);
         if ($rows->isEmpty()) {
             return ['success' => false, 'blocked' => false, 'message' => 'Sesi Cari Box sudah tidak aktif. Buka antrean rekomendasi yang masih menunggu penempatan.'];
         }
@@ -216,6 +245,11 @@ class ExportPickingService
                 return ['success' => false, 'blocked' => true, 'message' => 'Proses diblokir oleh issue #'.$issue->id.'. Selesaikan approval dan konfirmasi pengembalian.'];
             }
             $rows = $this->rows($palletId, $noticeId);
+            $selected = $rows->firstWhere('box_number', $data['box_number']);
+            if ($selected?->allocationNotice?->automatic_preparation && ! $selected->picking_started_at) {
+                $this->fail('Klik Mulai Persiapan pada antrean delivery sebelum scan verifikasi.');
+            }
+            $rows = $rows->reject(fn ($row) => $row->allocationNotice?->automatic_preparation && ! $row->picking_started_at);
             if (! $rows->contains('requires_scan', true)) {
                 $this->fail('Tidak ada pengambilan yang perlu diverifikasi pada tujuan ini.');
             }

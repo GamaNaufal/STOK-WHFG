@@ -8,7 +8,6 @@ use App\Models\ExportDeliveryPlan;
 use App\Models\ExportMasterLocation;
 use App\Models\ExportNotFullRequest;
 use App\Models\PartSetting;
-use App\Models\ExportStockAllocationNotice;
 use App\Models\ExportStockBox;
 use App\Models\User;
 use App\Services\ExportBoxRequirements;
@@ -79,7 +78,7 @@ class ExportNotFullWorkflowTest extends TestCase
         $rows = ExportBoxRequirements::catalog($d)->map(fn ($r) => ['part_setting_id' => $r['part_setting_id'], 'pcs_per_box' => $r['pcs_per_box'], 'box_quantity' => $r['required']])->values()->all();
         $plan = app(ExportPalletPlanningService::class)->save($d->id, ['revision' => $d->palletPlan?->revision ?? 0, 'delivery_revision' => $d->revision,
             'action' => 'finalize', 'pallets' => [['master_location_id' => $loc->id, 'items' => $rows]]], $this->operator);
-        $notice = ExportStockAllocationNotice::where('export_pallet_plan_id', $plan->id)->orderByDesc('id')->firstOrFail();
+        $notice = $this->seedLegacyExportReview($plan, $this->operator);
         app(ExportStockAllocationNoticeService::class)->acknowledge($d->id, $notice->id, $plan->revision, $this->operator);
 
         return $d->fresh('palletPlan.pallets.items');

@@ -36,9 +36,10 @@ class ExportStockReceivingService
         return $part;
     }
 
-    public function receive(array $data, User $actor, bool $allocate = true, ?\DateTimeInterface $receivedAt = null): ExportStockBox
+    /** The legacy allocation argument is retained for existing callers. Allocation happens after placement. */
+    public function receive(array $data, User $actor, bool $allocate = false, ?\DateTimeInterface $receivedAt = null): ExportStockBox
     {
-        return app(ExportInventoryService::class)->transaction(function () use ($data, $actor, $allocate, $receivedAt) {
+        return app(ExportInventoryService::class)->transaction(function () use ($data, $actor, $receivedAt) {
             $replay = ExportStockBox::withTrashed()->where('receive_token', $data['receive_token'])->first();
             if ($replay) {
                 if ($replay->box_number !== $data['box_number'] || $replay->part_number !== $data['part_number']
@@ -79,15 +80,11 @@ class ExportStockReceivingService
                 [], $box->only(['box_number', 'identity_cycle', 'part_setting_id', 'part_number', 'pcs_quantity', 'state', 'first_received_at'])
                     + ['customer_id' => ! empty($data['customer_id']) ? (int) $data['customer_id'] : null],
                 'Box baru diterima untuk ekspor, menunggu konfirmasi penempatan.');
-            if ($allocate) {
-                app(ExportStockAllocationService::class)->allocate($actor, [(int) $part->id]);
-            }
-
             return $box->fresh();
         });
     }
 
-    /** Receive the validated draft at one effective timestamp before allocating stock. */
+    /** Record the validated draft at one effective timestamp. */
     public function receiveMany(array $rows, User $actor, \DateTimeInterface $receivedAt): \Illuminate\Database\Eloquent\Collection
     {
         return app(ExportInventoryService::class)->transaction(function () use ($rows, $actor, $receivedAt) {
@@ -95,9 +92,6 @@ class ExportStockReceivingService
             foreach ($rows as $row) {
                 $boxes->push($this->receive($row, $actor, false, $receivedAt));
             }
-            app(ExportStockAllocationService::class)->allocate($actor, $boxes->pluck('part_setting_id')->map(fn ($id) => (int) $id)->unique()->values()->all());
-            $boxes->each(fn ($box) => $box->refresh());
-
             return $boxes;
         });
     }
@@ -128,13 +122,19 @@ class ExportStockReceivingService
         return app(ExportInventoryService::class)->transaction(function () use ($boxId, $data, $actor, $reusableLocations, $allowExpiredReturn) {
             app(ExportSparePlacementPolicy::class)->assertPlacements([['id' => $boxId] + $data]);
 
-            return $this->placeValidated($boxId, $data, $actor, $reusableLocations, $allowExpiredReturn);
+            $stockedParts = [];
+            $box = $this->placeValidated($boxId, $data, $actor, $reusableLocations, $allowExpiredReturn, stockedParts: $stockedParts);
+            if ($stockedParts) {
+                app(ExportStockAllocationService::class)->allocate($actor, array_keys($stockedParts));
+            }
+
+            return $box->refresh();
         });
     }
 
-    private function placeValidated(int $boxId, array $data, User $actor, array $reusableLocations = [], bool $allowExpiredReturn = false, ?string $activityReference = null): ExportStockBox
+    private function placeValidated(int $boxId, array $data, User $actor, array $reusableLocations, bool $allowExpiredReturn, ?string $activityReference = null, array &$stockedParts = [], bool $receiptOnly = false): ExportStockBox
     {
-        return app(ExportInventoryService::class)->transaction(function () use ($boxId, $data, $actor, $reusableLocations, $allowExpiredReturn, $activityReference) {
+        return app(ExportInventoryService::class)->transaction(function () use ($boxId, $data, $actor, $reusableLocations, $allowExpiredReturn, $activityReference, &$stockedParts, $receiptOnly) {
             $locationId = ! empty($data['location_id']) ? (int) $data['location_id'] : null;
             $palletId = ! empty($data['pallet_id']) ? (int) $data['pallet_id'] : null;
             $boxLimit = (int) ($data['box_limit'] ?? 0) ?: null;
@@ -156,6 +156,9 @@ class ExportStockReceivingService
             }
             $box = ExportStockBox::with(['currentPallet', 'fulfillment.allocationNotice', 'fulfillment.plannedItem.pallet'])->findOrFail($boxId);
             $commitment = $box->fulfillment;
+            if ($receiptOnly && $commitment) {
+                $this->fail('allocation', 'Buka Antrean Penempatan di Delivery Schedule Ekspor untuk box yang sudah dialokasikan.');
+            }
             if ($commitment) app(ExportCustomerStockPolicy::class)->assertCommitment($commitment);
             $planned = $commitment?->plannedItem->pallet;
             if ($commitment?->awaitsQueueAcknowledgment()) {
@@ -283,22 +286,26 @@ class ExportStockReceivingService
             }
             AuditService::record('export_stock_placement', 'placed', 'ExportStockBox', $box->id, $actor->id,
                 $before, $audit, 'Penempatan fisik box ekspor dikonfirmasi.');
+            if (! $commitment && $before['state'] === 'received') {
+                $stockedParts[(int) $box->part_setting_id] = true;
+            }
 
             return $box->fresh();
         });
     }
 
     /** @return array<int, int> Location IDs mapped to the pallets created for them. */
-    public function placeMany(array $rows, User $actor): array
+    public function placeMany(array $rows, User $actor, bool $receiptOnly = false): array
     {
-        return app(ExportInventoryService::class)->transaction(function () use ($rows, $actor) {
+        return app(ExportInventoryService::class)->transaction(function () use ($rows, $actor, $receiptOnly) {
             // Evaluate the whole receipt before mutating it. Overflow remains a
             // choice for this confirmation, including after its first box moves.
             app(ExportSparePlacementPolicy::class)->assertPlacements($rows);
             $reusable = [];
+            $stockedParts = [];
             $activityReference = (string) Str::uuid();
             foreach ($rows as $row) {
-                $this->placeValidated((int) $row['id'], $row, $actor, $reusable, activityReference: $activityReference);
+                $this->placeValidated((int) $row['id'], $row, $actor, $reusable, false, $activityReference, $stockedParts, $receiptOnly);
                 if (! empty($row['location_id'])) {
                     $movement = ExportStockMovement::where('request_token', $row['request_token'])->firstOrFail();
                     $pallet = ExportStockPallet::findOrFail($movement->to_pallet_id);
@@ -306,6 +313,9 @@ class ExportStockReceivingService
                         $reusable[(int) $row['location_id']] = $pallet->id;
                     }
                 }
+            }
+            if ($stockedParts) {
+                app(ExportStockAllocationService::class)->allocate($actor, array_keys($stockedParts));
             }
 
             return $reusable;

@@ -29,7 +29,8 @@ class ExportPickingController extends Controller
         $issue?->load(['returnPallet.plannedPallet', 'reporter', 'part']);
         $pickParameters = ['pallet' => $pallet->id] + ($notice ? ['notice' => $notice->id] : []);
         $transactionCode = $notice ? ExportReceivingTransactionService::code('recommendation', $notice->id, $pallet->id) : null;
-        $transactionUrl = $notice ? route('export.receiving.transactions.recommendation', ['notice' => $notice->id, 'pallet' => $pallet->id]) : null;
+        $showTransaction = $request->user()->canAccess('export_fulfillment') ? 'export.fulfillment.placement.show' : 'export.receiving.transactions.recommendation';
+        $transactionUrl = $notice ? route($showTransaction, ['notice' => $notice->id, 'pallet' => $pallet->id]) : null;
 
         return compact('pallet', 'rows', 'issue', 'helper', 'notice', 'pickParameters', 'transactionCode', 'transactionUrl');
     }

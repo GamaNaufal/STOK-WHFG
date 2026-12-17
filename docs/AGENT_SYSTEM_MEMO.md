@@ -1,6 +1,37 @@
 # Memo Sistem STOK WHFG untuk Agent
 
-Terakhir diverifikasi dari source code: 16 Desember 2026 (pembaruan inkremental).
+Terakhir diverifikasi dari source code: 17 Desember 2026 (pembaruan inkremental).
+
+**Penerimaan stok dan persiapan delivery Ekspor, 17 Desember 2026**
+
+- Scan dan proses batch Penerimaan Transfer Box membuat catatan penerimaan.
+  Operator mengonfirmasi pallet penyimpanan secara fisik sebelum box menjadi
+  kandidat stok untuk delivery. Antrean penerimaan hanya untuk penempatan ke
+  stok. Pemilik customer, tanggal FIFO, kapasitas, QA, dan audit penerimaan
+  tetap diperiksa oleh layanan stok.
+- Finalisasi perencanaan dan konfirmasi stok menjalankan alokasi otomatis
+  di bawah mutex inventory. Sistem memakai prioritas tenggat dan urutan pallet,
+  sumber stok customer sesuai rencana, part, kapasitas PCS, dan FIFO. Kebutuhan
+  parsial tampil sebagai ketersediaan. Semua kekurangan pallet harus terpenuhi
+  sebelum komitmen otomatis dibuat untuk pallet itu. Pallet lain boleh menyusul.
+- Delivery Schedule Ekspor memiliki Antrean Penempatan di samping Status
+  pemenuhan. Halaman mengelompokkan progres dan antrean per kode RD, menyediakan
+  tautan dari detail delivery dan Mulai Persiapan untuk pallet yang siap.
+  Persiapan otomatis langsung masuk antrean tanpa Oke FIFO. Transaksi dan
+  tinjauan yang sudah terbentuk melalui alur lama masih bisa dilanjutkan.
+- Sesi Atur Penempatan memakai picking dan audit yang sudah ada. Sumber satu
+  part yang seluruh isi fisiknya diambil ke satu pallet tujuan bebas scan
+  satuan. Sumber campuran atau yang diambil sebagian mewajibkan scan ID box
+  terpilih. Persiapan memeriksa ulang isi sumber saat dimulai. Penempatan tetap
+  memerlukan konfirmasi fisik. Box Not Full hanya boleh memakai box penuh
+  yang bebas setelah menghitung kebutuhan box penuh delivery.
+- Migrasi menambah penanda persiapan otomatis pada notice FIFO. Penanda
+  membedakan tugas baru dari tinjauan atau alokasi lama pada revisi yang sama.
+- Verifikasi mencakup 448 tes regresi SQLite, 186 tes frontend, dan empat
+  skenario alur inti pada MySQL 8.4 terisolasi. Tampilan diperiksa di Chrome
+  pada 1.366 dan 390 piksel, termasuk akses Tab ke Antrean Penempatan dan
+  Mulai Persiapan. Satu tes seeder di luar alur ini gagal pada perbandingan
+  atribut mentah SQLite dan dijalankan terpisah.
 
 **Performa Laporan Pengiriman, 16 Desember 2026**
 

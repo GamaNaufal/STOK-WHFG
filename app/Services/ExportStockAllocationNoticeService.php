@@ -21,6 +21,14 @@ class ExportStockAllocationNoticeService
         return $notice;
     }
 
+    /** Called inside the inventory transaction when a complete pallet can be reserved. */
+    public function preparation(ExportPalletPlan $plan, User $actor): ExportStockAllocationNotice
+    {
+        return ExportStockAllocationNotice::firstOrCreate([
+            'export_pallet_plan_id' => $plan->id, 'plan_revision' => $plan->revision, 'automatic_preparation' => true,
+        ], ['created_by' => $actor->id, 'acknowledged_at' => now(), 'acknowledged_by' => $actor->id]);
+    }
+
     public function acknowledge(int $deliveryId, int $noticeId, int $revision, User $actor): ExportStockAllocationNotice
     {
         return app(ExportInventoryService::class)->transaction(function () use ($deliveryId, $noticeId, $revision, $actor) {

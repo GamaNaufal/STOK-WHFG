@@ -9,7 +9,7 @@
     @include('export.not-full.requirements',['notFullDelivery'=>$delivery])
     @if($errors->any())<div class="alert alert-danger" role="alert">@foreach($errors->all() as $error)<p class="mb-1">{{ $error }}</p>@endforeach</div>@endif
     <header class="plan-header"><div><a class="plan-back" href="{{ route('export.fulfillment.index', ['month' => $delivery->delivery_deadline->format('Y-m')]) }}"><i class="bi bi-arrow-left" aria-hidden="true"></i> Delivery Schedule Ekspor</a><span class="plan-eyebrow">Pengiriman ekspor</span><h1>{{ $delivery->plan_code ?? 'Rencana tanpa kode' }}</h1><p>{{ $delivery->customer_name }} · Batas pengiriman {{ $delivery->delivery_deadline->format('d/m/Y') }} · {{ $overview->pallet_count }} pallet</p></div>
-        <div class="plan-inline-actions">@if(auth()->user()->canAccess('export_pallet_plans'))<a class="btn btn-outline-secondary" href="{{ route('export.pallet-plans.show', $delivery) }}">Lihat perencanaan</a>@endif<a class="btn btn-outline-primary" href="{{ request()->fullUrl() }}">Perbarui tampilan</a></div>
+        <div class="plan-inline-actions"><a class="btn btn-outline-primary" href="{{ route('export.fulfillment.placement-queue', ['delivery' => $delivery->id]) }}">Antrean Penempatan</a>@if(auth()->user()->canAccess('export_pallet_plans'))<a class="btn btn-outline-secondary" href="{{ route('export.pallet-plans.show', $delivery) }}">Lihat perencanaan</a>@endif<a class="btn btn-outline-secondary" href="{{ request()->fullUrl() }}">Perbarui tampilan</a></div>
     </header>
     <x-delivery-announcement-notes :delivery="$delivery" surface="export_fulfill" />
     @include('export.fulfillment.customer-link')

@@ -7,7 +7,6 @@ use App\Models\DeliveryAnnouncement;
 use App\Models\DeliveryOrder;
 use App\Models\ExportDeliveryPlan;
 use App\Models\ExportMasterLocation;
-use App\Models\ExportStockAllocationNotice;
 use App\Models\Pallet;
 use App\Models\PalletItem;
 use App\Models\PartSetting;
@@ -24,7 +23,7 @@ use Tests\TestCase;
 
 class DeliveryAnnouncementTest extends TestCase
 {
-    use RefreshDatabase;
+    use RefreshDatabase, \Tests\Concerns\SeedsExistingExportStock;
 
     private User $admin;
     private User $exporter;
@@ -70,7 +69,7 @@ class DeliveryAnnouncementTest extends TestCase
                 'master_location_id' => ExportMasterLocation::create(['code' => $code.'-'.$i])->id,
                 'items' => [['part_setting_id' => $this->part->id, 'box_quantity' => $count]],
             ], $counts, array_keys($counts))], $this->exporter);
-        $notice = ExportStockAllocationNotice::where('export_pallet_plan_id', $plan->id)->sole();
+        $notice = $this->seedLegacyExportReview($plan, $this->exporter);
         app(ExportStockAllocationNoticeService::class)->acknowledge($delivery->id, $notice->id, $plan->revision, $this->exporter);
 
         return $delivery->refresh()->load('palletPlan.pallets');
@@ -82,6 +81,13 @@ class DeliveryAnnouncementTest extends TestCase
         $box = $service->receive(['box_number' => $number, 'part_number' => $this->part->part_number,
             'receive_token' => (string) Str::uuid()], $this->exporter);
 
+        $source = ExportMasterLocation::create(['code' => 'ANN-'.$number]);
+        $box = $service->place($box->id, ['revision' => $box->revision, 'request_token' => (string) Str::uuid(), 'location_id' => $source->id], $this->exporter);
+        $commitment = $box->fulfillment;
+        $palletId = $commitment->plannedItem->export_planned_pallet_id;
+        $picking = app(\App\Services\ExportPickingService::class);
+        $rows = $picking->rows($palletId, $commitment->allocation_notice_id);
+        $picking->start($palletId, $commitment->allocation_notice_id, $picking->startFingerprint($rows), $this->exporter);
         return $service->place($box->id, ['revision' => $box->revision, 'request_token' => (string) Str::uuid()], $this->exporter);
     }
 

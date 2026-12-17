@@ -48,38 +48,77 @@ class ExportReceivingTransactionController extends Controller
 
     public function recommendation(ExportStockAllocationNotice $notice, ExportPlannedPallet $pallet, ExportReceivingTransactionService $service, ExportStockViewService $view)
     {
+        $inSchedule = request()->routeIs('export.fulfillment.placement.*');
+        abort_if($inSchedule && (! auth()->user()->canAccess('export_stock_input') || ! auth()->user()->canAccess('export_fulfillment')), 403);
         $boxes = $service->recommendationBoxes($notice, $pallet);
         abort_if($boxes->isEmpty(), 404, 'Rekomendasi tidak lagi aktif. Periksa antrean terbaru.');
         $notice->load('palletPlan.deliveryPlan');
         $parameters = ['notice' => $notice->id, 'pallet' => $pallet->id];
         $picking = app(ExportPickingService::class);
         $rows = $notice->acknowledged_at ? $picking->rows($pallet->id, $notice->id, recommendationsOnly: true) : collect();
+        $sources = $rows->groupBy(fn ($row) => $row->stockBox->current_pallet_id)->map(function ($rows) {
+            $source = $rows->first()->stockBox->currentPallet;
+
+            return ['number' => $source->number, 'location' => $source->location_code,
+                'count' => $rows->count(), 'scans' => $rows->where('requires_scan', true)->count()];
+        });
 
         return $this->detail($boxes, [
             'code' => $service::code('recommendation', $notice->id, $pallet->id),
             'received_at' => $notice->acknowledged_at ?? $notice->created_at,
             'operator' => \App\Models\User::find($notice->acknowledged_by ?? $notice->created_by)?->name ?? 'Operator',
             'notice_id' => $notice->id, 'pallet_id' => $pallet->id,
-            'print_url' => route('export.receiving.transactions.recommendation-print', $parameters),
-            'detail_url' => route('export.receiving.transactions.recommendation', $parameters),
+            'print_url' => route($inSchedule ? 'export.fulfillment.placement.print' : 'export.receiving.transactions.recommendation-print', $parameters),
+            'detail_url' => route($inSchedule ? 'export.fulfillment.placement.show' : 'export.receiving.transactions.recommendation', $parameters),
+            'start_route' => $inSchedule ? 'export.fulfillment.placement.start' : 'export.receiving.transactions.start-picking',
+            'in_schedule' => $inSchedule,
             'delivery' => $notice->palletPlan->deliveryPlan,
+            'automatic_preparation' => $notice->automatic_preparation,
+            'sources' => $sources,
             'picking_fingerprint' => $rows->isNotEmpty() ? $picking->startFingerprint($rows) : null,
-            'picking_start_needed' => $rows->contains(fn ($row) => ! $row->picking_started_at && ! $row->picking_ready),
+            'picking_start_needed' => $rows->contains(fn ($row) => ! $row->picking_started_at && ($notice->automatic_preparation || ! $row->picking_ready)),
+        ], $view, null);
+    }
+
+    public function previousDeliveryPlacement(ExportPlannedPallet $pallet, ExportReceivingTransactionService $service, ExportStockViewService $view)
+    {
+        abort_unless(auth()->user()->canAccess('export_stock_input'), 403);
+        $pallet->load('palletPlan.deliveryPlan');
+        $delivery = $pallet->palletPlan->deliveryPlan;
+        abort_unless($delivery && $pallet->palletPlan->isFinalFor($delivery), 404);
+        $boxes = $service->previousDeliveryBoxes($pallet)->with($view::RELATIONS)->orderBy('first_received_at')->orderBy('id')->get();
+        abort_if($boxes->isEmpty(), 404);
+
+        return $this->detail($boxes, [
+            'code' => $delivery->plan_code.' · Pallet '.$pallet->position,
+            'received_at' => $boxes->first()->fulfillment->reserved_at,
+            'operator' => null, 'delivery' => $delivery, 'legacy_delivery_pallet' => $pallet->id,
+            'print_url' => route('export.fulfillment.placement-legacy-print', $pallet),
         ], $view, null);
     }
 
     public function startPicking(Request $request, ExportStockAllocationNotice $notice, ExportPlannedPallet $pallet, ExportPickingService $picking)
     {
+        $inSchedule = $request->routeIs('export.fulfillment.placement.start');
+        abort_if($inSchedule && ! $request->user()->canAccess('export_fulfillment'), 403);
         abort_unless((int) $notice->export_pallet_plan_id === (int) $pallet->export_pallet_plan_id, 404);
         $data = $request->validate(['fingerprint' => 'required|string|size:64']);
         $picking->start($pallet->id, $notice->id, $data['fingerprint'], $request->user());
 
-        return redirect()->route('export.receiving.transactions.recommendation', [$notice, $pallet]);
+        return redirect()->route($inSchedule ? 'export.fulfillment.placement.show' : 'export.receiving.transactions.recommendation', [$notice, $pallet]);
     }
 
     private function detail($boxes, array $receipt, ExportStockViewService $view, ?ExportReceivingBatch $batch, ?int $returnBox = null)
     {
-        $groups = $view->groups($boxes, empty($receipt['notice_id']));
+        $receiptOnly = empty($receipt['delivery']);
+        if ($receiptOnly) {
+            foreach ($boxes as $box) {
+                if ($box->state !== 'received') {
+                    $box->setRelation('fulfillment', null);
+                }
+            }
+        }
+        $groups = $view->groups($boxes, $receiptOnly);
         $receipt['total'] = $boxes->count();
         $receipt['pending'] = $groups->sum(fn ($group) => $group['pending']->count());
         $receipt['redirected'] = $groups->sum(fn ($group) => $group['redirected']->count());
@@ -105,6 +144,13 @@ class ExportReceivingTransactionController extends Controller
     public function printRecommendation(Request $request, ExportStockAllocationNotice $notice, ExportPlannedPallet $pallet, ExportReceivingTransactionService $service, ExportStockViewService $view, ExportPlacementGuideService $guide)
     {
         return $this->printGuide($request, $this->recommendation($notice, $pallet, $service, $view)->getData(), $guide);
+    }
+
+    public function printPreviousDeliveryPlacement(Request $request, ExportPlannedPallet $pallet, ExportReceivingTransactionService $service, ExportStockViewService $view, ExportPlacementGuideService $guide)
+    {
+        abort_unless($request->user()->canAccess('export_fulfillment'), 403);
+
+        return $this->printGuide($request, $this->previousDeliveryPlacement($pallet, $service, $view)->getData(), $guide);
     }
 
     private function printGuide(Request $request, array $data, ExportPlacementGuideService $guide)

@@ -6,12 +6,24 @@ use App\Models\ExportDamagedBoxReplacement;
 use App\Models\ExportDeliveryPlan;
 use App\Models\ExportFulfillmentBox;
 use App\Services\ExportFulfillmentService;
+use App\Services\ExportDeliveryPlacementQueue;
 use Carbon\CarbonInterface;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
 
 class ExportFulfillmentController extends Controller
 {
+    public function placementQueue(Request $request, ExportDeliveryPlacementQueue $queue)
+    {
+        $data = $request->validate(['delivery' => 'nullable|integer|min:1']);
+        $deliveryId = isset($data['delivery']) ? (int) $data['delivery'] : null;
+        $deliveries = $queue->deliveries($deliveryId);
+        $entries = $queue->entries($deliveries->getCollection());
+
+        return response()->view('export.fulfillment.placement-queue', compact('deliveries', 'entries', 'deliveryId'))
+            ->header('Cache-Control', 'private, no-store');
+    }
+
     public function index(Request $request, ExportFulfillmentService $service)
     {
         $data = $request->validate([

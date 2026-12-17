@@ -105,12 +105,9 @@ class ExportReceivingTransactionsTest extends TestCase
         app(ExportPalletPlanningService::class)->save($delivery->id, ['revision' => 0, 'delivery_revision' => 1, 'action' => 'finalize',
             'pallets' => [['master_location_id' => $target->id, 'items' => [['part_setting_id' => $this->part->id, 'box_quantity' => 1]]]]], $this->operator);
         $this->get(route('export.receiving.index'))->assertViewHas('transactions', fn ($p) => $p->isEmpty());
-        $this->post(route('export.pallet-plans.acknowledge-stock', ['deliveryPlan' => $delivery->id,
-            'notice' => $box->fresh()->fulfillment->allocation_notice_id]), ['revision' => $delivery->palletPlan->revision])->assertRedirect();
-        $this->get(route('export.receiving.index'))->assertViewHas('transactions', fn ($p) =>
-            $p->total() === 1 && $p[0]->kind === 'recommendation' && (int) $p[0]->transaction_id === $box->fresh()->fulfillment->allocation_notice_id && (int) $p[0]->pending_boxes === 1);
-        $this->get(route('export.receiving.transactions.show', $batch))->assertSee('Pallet cadangan · TX-SOURCE')->assertSee('Pallet 1 · TX-TARGET');
-        $this->get(route('export.receiving.transactions.show', $batch))->assertViewHas('receipt', fn ($r) => $r['pending'] === 0 && $r['redirected'] === 1);
+        $this->get(route('export.fulfillment.placement-queue'))->assertOk()->assertSee('1 antrean penempatan')->assertSee('TX-TARGET');
+        $this->get(route('export.receiving.transactions.show', $batch))->assertSee('Pallet cadangan · TX-SOURCE')->assertDontSee('Pallet 1 · TX-TARGET');
+        $this->get(route('export.receiving.transactions.show', $batch))->assertViewHas('receipt', fn ($r) => $r['pending'] === 0 && $r['placed'] === 1 && $r['redirected'] === 0);
         $this->assertSame($firstReceived, $box->fresh()->first_received_at->toDateTimeString());
     }
 

@@ -81,7 +81,7 @@ class ExportReceivingBatchTest extends TestCase
         $this->process($batch)->assertUnprocessable()->assertJsonValidationErrors('batch');
         $this->assertDatabaseCount('export_stock_boxes',0);
     }
-    public function test_process_without_input_date_uses_one_process_time_then_allocates(): void
+    public function test_process_without_input_date_uses_one_process_time_and_waits_for_stock_placement(): void
     {
         $delivery=$this->plan(); $batch=$this->batch();
         $processedAt = now()->startOfSecond();
@@ -89,15 +89,15 @@ class ExportReceivingBatchTest extends TestCase
         foreach(['00000001','00000002','00000003'] as $number)$this->scan($batch,$number,['first_received_at'=>'1990-01-01','pcs_quantity'=>999])->assertOk();
         $this->travelTo($processedAt);
         $this->process($batch)->assertRedirect(route('export.receiving.transactions.show',$batch));
-        $this->assertDatabaseCount('export_stock_boxes',3); $this->assertDatabaseCount('export_fulfillment_boxes',2);
+        $this->assertDatabaseCount('export_stock_boxes',3); $this->assertDatabaseCount('export_fulfillment_boxes',0);
         $this->assertSame($processedAt->toDateTimeString(), $batch->fresh()->processed_at->toDateTimeString());
         $this->assertSame([$processedAt->toDateTimeString()], ExportStockBox::all()->map(fn ($box) => $box->first_received_at->toDateTimeString())->unique()->all());
         $this->assertSame(10,ExportStockBox::first()->pcs_quantity);
         $this->get(route('export.receiving.transactions.show',$batch))->assertOk()->assertSee('Penerimaan Transfer Box Ekspor')
-            ->assertViewHas('groups',fn($g)=>$g->count()===2);
+            ->assertViewHas('groups',fn($g)=>$g->count()===1 && $g[0]['planned'] === null);
         $audits=AuditLog::count(); $this->process($batch)->assertRedirect();
         $this->assertSame($audits,AuditLog::count()); $this->assertDatabaseCount('export_stock_boxes',3);
-        $this->get(route('export.fulfillment.show',$delivery))->assertViewHas('metrics',fn($m)=>$m['fulfilled']===0&&$m['reserved']===2);
+        $this->get(route('export.fulfillment.show',$delivery))->assertViewHas('metrics',fn($m)=>$m['fulfilled']===0&&$m['reserved']===0);
     }
     public function test_one_selected_date_is_used_for_the_entire_batch_and_fifo(): void
     {
@@ -117,6 +117,9 @@ class ExportReceivingBatchTest extends TestCase
         $this->assertSame($date->toDateTimeString(), $audit->getNewValuesArray()['first_received_at']);
         $this->get(route('export.receiving.transactions.show', $batch))->assertOk()->assertSee('Tanggal masuk box')->assertSee($date->format('d/m/Y'));
 
+        $source = ExportMasterLocation::create(['code' => 'BULK-FIFO-STOCK']);
+        $this->postJson(route('export.receiving.place-bulk'), ['destination' => 'location:'.$source->id,
+            'placements_json' => json_encode($this->confirmations())])->assertRedirect();
         $this->plan(1);
         $this->assertNotNull($boxes->first()->fresh()->fulfillment);
         $this->assertNull($boxes->last()->fresh()->fulfillment);
@@ -197,11 +200,15 @@ class ExportReceivingBatchTest extends TestCase
     public function test_group_confirmation_updates_fulfillment_atomically_and_rejects_stale_member(): void
     {
         $delivery=$this->plan(); $batch=$this->batch(); foreach(['00000001','00000002'] as $n)$this->scan($batch,$n)->assertOk(); $this->process($batch)->assertRedirect();
-        $rows=$this->confirmations(); $bad=$rows; $bad[1]['revision']=1;
-        $this->postJson(route('export.receiving.place-bulk'),['placements_json'=>json_encode($bad)])->assertUnprocessable();
+        $source=ExportMasterLocation::create(['code'=>'SOURCE']);
+        $rows=$this->confirmations(); $bad=$rows; $bad[1]['revision']=9;
+        $this->postJson(route('export.receiving.place-bulk'),['return_batch'=>$batch->id,'destination'=>'location:'.$source->id,'placements_json'=>json_encode($bad)])->assertUnprocessable();
         $this->assertDatabaseCount('export_stock_movements',0); $this->assertDatabaseCount('export_stock_pallets',0);
-        $this->postJson(route('export.receiving.place-bulk'),['return_batch'=>$batch->id,'placements_json'=>json_encode($rows)])->assertRedirect();
-        $this->get(route('export.fulfillment.show',$delivery))->assertViewHas('metrics',fn($m)=>$m['fulfilled']===2&&$m['remaining']===0);
+        $data=['return_batch'=>$batch->id,'destination'=>'location:'.$source->id,'placements_json'=>json_encode($rows)];
+        $this->postJson(route('export.receiving.place-bulk'),$data)->assertRedirect();
+        $this->postJson(route('export.receiving.place-bulk'),$data)->assertRedirect();
+        $this->assertDatabaseCount('export_stock_movements',2);
+        $this->get(route('export.fulfillment.show',$delivery))->assertViewHas('metrics',fn($m)=>$m['fulfilled']===0&&$m['reserved']===2);
     }
     public function test_other_operators_cannot_change_or_process_each_others_drafts(): void
     {
@@ -218,9 +225,9 @@ class ExportReceivingBatchTest extends TestCase
         $this->get(route('export.stock.index'))->assertOk()->assertViewHas('boxes',fn($b)=>$b->total()===0);
         $this->process($batch)->assertRedirect();
         $this->get(route('export.stock.index',['status'=>'pending','q'=>'00000001']))->assertOk()->assertViewHas('boxes',fn($b)=>$b->total()===1)
-            ->assertDontSee('Antrean penempatan / pemindahan');
+            ->assertDontSee('Antrean Penempatan ke Stok');
         $this->get(route('export.receiving.index'))->assertDontSee('Daftar stok ekspor')
-            ->assertSeeInOrder(['Scan box dan part','Daftar scan','Antrean penempatan / pemindahan'])
+            ->assertSeeInOrder(['Scan box dan part','Daftar scan','Antrean Penempatan ke Stok'])
             ->assertViewHas('transactions',fn($p)=>$p->total()===1);
         RoleFeatureAccess::create(['role'=>'export_operator','permissions'=>[]]);
         $this->get(route('export.stock.index'))->assertForbidden();
@@ -229,18 +236,24 @@ class ExportReceivingBatchTest extends TestCase
     public function test_batch_results_include_older_fifo_tasks_and_new_surplus_remains_spare(): void
     {
         $old=app(ExportStockReceivingService::class)->receive(['box_number'=>'00000999','part_number'=>'BULK-A','receive_token'=>(string)Str::uuid()],$this->operator);
+        $source = ExportMasterLocation::create(['code' => 'OLD-STOCK']);
+        app(ExportStockReceivingService::class)->place($old->id, ['revision' => $old->revision,
+            'request_token' => (string) Str::uuid(), 'location_id' => $source->id], $this->operator);
         $delivery=$this->plan(); $batch=$this->batch();
         $this->scan($batch,'00000001')->assertOk(); $this->scan($batch,'00000002')->assertOk();
         $this->get(route('export.receiving.index'))->assertDontSee('BULK-PLAN');
         $this->process($batch)->assertRedirect();
+        $this->assertNull($old->fresh()->fulfillment);
+        $rows = collect($this->confirmations())->where('id', '!=', $old->id)->values()->all();
+        $this->postJson(route('export.receiving.place-bulk'), ['return_batch' => $batch->id, 'destination' => 'pallet:'.$old->fresh()->current_pallet_id,
+            'placements_json' => json_encode($rows)])->assertRedirect();
         $this->assertNotNull($old->fresh()->fulfillment);
         $this->assertNull(ExportStockBox::where('box_number','00000002')->sole()->fulfillment);
         $this->get(route('export.receiving.transactions.show',$batch))->assertOk()
             ->assertViewHas('groups',fn($groups)=>$groups->sum(fn($group)=>$group['boxes']->count())===2
                 && !$groups->contains(fn($group)=>$group['boxes']->contains('id',$old->id)));
-        $this->post(route('export.pallet-plans.acknowledge-stock',['deliveryPlan'=>$delivery->id,
-            'notice'=>$old->fresh()->fulfillment->allocation_notice_id]),['revision'=>$delivery->palletPlan->revision])->assertRedirect();
-        $this->get(route('export.receiving.index'))->assertViewHas('transactions',fn($p)=>$p->contains(fn($transaction)=>$transaction->kind==='recommendation' && (int)$transaction->transaction_id===$old->fresh()->fulfillment->allocation_notice_id));
+        $this->get(route('export.receiving.index'))->assertViewHas('transactions',fn($p)=>$p->isEmpty());
+        $this->get(route('export.fulfillment.placement-queue',['delivery'=>$delivery->id]))->assertOk()->assertSee('1 antrean penempatan');
     }
     public function test_draft_limit_accepts_large_delivery_batches_and_rejects_more_than_one_thousand(): void
     {

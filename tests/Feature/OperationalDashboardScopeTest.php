@@ -11,7 +11,6 @@ use App\Models\ExportDeliveryPlan;
 use App\Models\ExportMasterLocation;
 use App\Models\ExportPickingIssue;
 use App\Models\PartSetting;
-use App\Models\ExportStockAllocationNotice;
 use App\Models\ExportStockBox;
 use App\Models\MasterLocation;
 use App\Models\Pallet;
@@ -37,7 +36,7 @@ use Tests\TestCase;
 
 class OperationalDashboardScopeTest extends TestCase
 {
-    use RefreshDatabase;
+    use RefreshDatabase, \Tests\Concerns\SeedsExistingExportStock;
 
     private User $monitor;
 
@@ -94,7 +93,7 @@ class OperationalDashboardScopeTest extends TestCase
             'items' => [['part_number' => $this->part->part_number, 'pcs_quantity' => array_sum($counts) * 10]]], $this->operator);
         $plan = app(ExportPalletPlanningService::class)->save($delivery->id, ['revision' => 0, 'delivery_revision' => 1, 'action' => 'finalize', 'pallets' => array_map(fn ($n, $i) => [
             'master_location_id' => ExportMasterLocation::create(['code' => $code.'-'.$i])->id, 'items' => [['part_setting_id' => $this->part->id, 'box_quantity' => $n]]], $counts, array_keys($counts))], $this->operator);
-        $notice = ExportStockAllocationNotice::where('export_pallet_plan_id', $plan->id)->sole();
+        $notice = $this->seedLegacyExportReview($plan, $this->operator);
         app(ExportStockAllocationNoticeService::class)->acknowledge($delivery->id, $notice->id, 1, $this->operator);
 
         return $delivery->fresh('palletPlan.pallets');
@@ -105,6 +104,7 @@ class OperationalDashboardScopeTest extends TestCase
         $service = app(ExportStockReceivingService::class);
         $box = $service->receive(['box_number' => str_pad((string) ++$this->sequence, 8, '0', STR_PAD_LEFT),
             'part_number' => $this->part->part_number, 'receive_token' => (string) Str::uuid()], $this->operator);
+        $box = $this->seedLegacyExportCommitment($box, $this->operator);
         if ($place) {
             $service->place($box->id, ['revision' => $box->fresh()->revision, 'request_token' => (string) Str::uuid()], $this->operator);
         }
@@ -194,6 +194,7 @@ class OperationalDashboardScopeTest extends TestCase
         $receiving = app(ExportStockReceivingService::class);
         $box = $receiving->receive(['box_number' => '80000015', 'part_number' => $this->part->part_number,
             'customer_id' => $customer->id, 'receive_token' => (string) Str::uuid()], $this->operator);
+        $box = $this->seedLegacyExportCommitment($box, $this->operator);
         $receiving->place($box->id, ['revision' => $box->revision, 'request_token' => (string) Str::uuid()], $this->operator);
         $this->receive(false);
         ExportPickingIssue::create(['export_planned_pallet_id' => $plan->pallets()->first()->id,

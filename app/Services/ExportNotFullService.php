@@ -46,14 +46,18 @@ class ExportNotFullService
     {
         $r->load('item', 'delivery.palletPlan');
         $target = $this->target($r);
-        if (! $target || $this->reservedCount($r) < $r->required_boxes) {
+        if (! $target) {
+            return false;
+        }
+        $remaining = $r->required_boxes - $this->reservedCount($r);
+        if ($remaining > 0 && app(ExportStockAllocationService::class)->placementCandidates($target, $r->delivery)->reorder()->count() < $remaining) {
             return false;
         }
         ExportDeliveryRevision::assertPalletAvailable($target->export_planned_pallet_id);
         if ($r->status === 'prepared') {
             $before = $r->toArray();
             $r->update(['status' => 'waiting', 'preparation' => null, 'prepared_by' => null, 'revision' => $r->revision + 1]);
-            $this->audit($r, 'stock_reused', $actor, $before, 'Stok yang sesuai sudah direservasi. Penyiapan box baru dilepas, konfirmasi penempatan melalui antrean existing.');
+            $this->audit($r, 'stock_reused', $actor, $before, 'Stok Not Full tersedia. Penyiapan box baru dilepas.');
         }
 
         return true;
@@ -152,6 +156,7 @@ class ExportNotFullService
             ->whereHas('currentPallet.location', fn ($q) => $q->where('is_occupied', true)->whereNull('current_pallet_id')->whereDoesntHave('stockLocations'))
             ->whereDoesntHave('currentPallet.plannedPallet', fn ($q) => $q->whereNotNull('ready_at'))
             ->whereNotIn('box_number', ExportPickingIssue::open()->select('box_number'))
+            ->whereNotIn('id', app(ExportStockAllocationService::class)->stockNeededForFullBoxes((int) $request->part_setting_id, (int) $request->fixed_qty))
             ->orderBy('first_received_at')->orderBy('id');
         return app(ExportCustomerStockPolicy::class)->candidates($query, app(ExportCustomerStockPolicy::class)->customerId($request->delivery))->first();
     }

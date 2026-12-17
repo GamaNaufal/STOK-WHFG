@@ -2,7 +2,6 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\ExportFulfillmentBox;
 use App\Models\ExportReceivingBatch;
 use App\Models\ExportReceivingBatchItem;
 use App\Models\ExportStockBox;
@@ -41,9 +40,9 @@ class ExportStockReceivingController extends Controller
         $transactions = $transactionsService->queue($sort)->paginate(20, ['*'], 'pending_page')
             ->withQueryString()->fragment('receiving-pending-queue');
         foreach ($transactions as $transaction) {
-            $transaction->code = $transactionsService::code($transaction->kind, (int) $transaction->transaction_id, $transaction->planned_pallet_id);
+            $transaction->code = $transactionsService::code($transaction->kind, (int) $transaction->transaction_id);
             $transaction->received_at = \Illuminate\Support\Carbon::parse($transaction->received_at);
-            $transaction->placed_boxes = (int) $transaction->total_boxes - (int) $transaction->pending_boxes - (int) $transaction->waiting_boxes - (int) $transaction->recommendation_boxes;
+            $transaction->placed_boxes = (int) $transaction->total_boxes - (int) $transaction->pending_boxes - (int) $transaction->delivery_boxes;
         }
 
         return view('export.receiving.index', compact('batch', 'state', 'transactions', 'sort') + ['masterCustomers' => app(\App\Services\ExportCustomerService::class)->options(),
@@ -177,8 +176,10 @@ class ExportStockReceivingController extends Controller
             'placements.*.box_limit' => ExportStockPallet::BOX_LIMIT_RULE,
             'placements.*.request_token' => 'required|uuid|distinct', 'return_batch' => 'nullable|integer|min:1', 'return_box' => 'nullable|integer|min:1',
             'return_notice' => 'nullable|required_with:return_pallet|integer|min:1', 'return_pallet' => 'nullable|required_with:return_notice|integer|min:1',
+            'return_delivery_pallet' => 'nullable|integer|min:1',
+            'delivery_schedule' => 'nullable|boolean',
             'destination' => ['nullable', 'string', 'regex:/^(pallet|location):[1-9][0-9]*$/']]);
-        if (count(array_filter([$data['return_batch'] ?? null, $data['return_box'] ?? null, $data['return_notice'] ?? null])) > 1) {
+        if (count(array_filter([$data['return_batch'] ?? null, $data['return_box'] ?? null, $data['return_notice'] ?? null, $data['return_delivery_pallet'] ?? null])) > 1) {
             throw ValidationException::withMessages(['placements' => 'Pilih satu transaksi penempatan.']);
         }
         $ids = array_column($data['placements'], 'id');
@@ -193,15 +194,12 @@ class ExportStockReceivingController extends Controller
                 throw ValidationException::withMessages(['placements' => 'Box harus berasal dari transaksi penerimaan ini.']);
             }
         }
-        if ((! empty($data['return_batch']) || ! empty($data['return_box'])) && ExportFulfillmentBox::whereIn('export_stock_box_id', $ids)
-            ->whereNotNull('allocation_notice_id')->whereHas('allocationNotice', fn ($q) => $q->whereNotNull('acknowledged_at'))->exists()) {
-            throw ValidationException::withMessages(['placements' => 'Box rekomendasi harus diproses melalui transaksi FIFO per pallet tujuan.']);
-        }
         if (! empty($data['destination']) && collect($data['placements'])->contains(fn ($row) => ! empty($row['destination']))) {
             throw ValidationException::withMessages(['placements' => 'Gunakan tujuan umum atau pembagian tujuan per box, bukan keduanya.']);
         }
         $place = fn () => $service->placeMany(array_map(fn ($row) => ['id' => (int) $row['id'], 'revision' => (int) $row['revision'],
-            'request_token' => $row['request_token'], 'box_limit' => $row['box_limit'] ?? null] + $this->destination($row['destination'] ?? $data['destination'] ?? null), $data['placements']), $request->user());
+            'request_token' => $row['request_token'], 'box_limit' => $row['box_limit'] ?? null] + $this->destination($row['destination'] ?? $data['destination'] ?? null), $data['placements']),
+            $request->user(), receiptOnly: isset($data['return_batch']) || isset($data['return_box']));
         $createdPallets = [];
         if (! empty($data['return_notice'])) {
             app(\App\Services\ExportInventoryService::class)->transaction(function () use ($data, $ids, $place) {
@@ -213,8 +211,20 @@ class ExportStockReceivingController extends Controller
                 }
                 $place();
             });
-            $route = 'export.receiving.transactions.recommendation';
+            $route = ! empty($data['delivery_schedule']) && $request->user()->canAccess('export_fulfillment')
+                ? 'export.fulfillment.placement.show' : 'export.receiving.transactions.recommendation';
             $parameters = ['notice' => $data['return_notice'], 'pallet' => $data['return_pallet']];
+        } elseif (! empty($data['return_delivery_pallet'])) {
+            abort_unless($request->user()->canAccess('export_fulfillment'), 403);
+            $pallet = \App\Models\ExportPlannedPallet::findOrFail($data['return_delivery_pallet']);
+            app(\App\Services\ExportInventoryService::class)->transaction(function () use ($pallet, $ids, $place) {
+                if (app(ExportReceivingTransactionService::class)->previousDeliveryBoxes($pallet)->whereIn('id', $ids)->count() !== count($ids)) {
+                    throw ValidationException::withMessages(['placements' => 'Box harus berasal dari antrean pallet delivery ini.']);
+                }
+                $place();
+            });
+            $route = 'export.fulfillment.placement-legacy';
+            $parameters = ['pallet' => $pallet->id];
         } else {
             $route = ! empty($data['return_batch']) ? 'export.receiving.transactions.show' : (! empty($data['return_box']) ? 'export.receiving.transactions.legacy' : 'export.stock.index');
             $parameters = ! empty($data['return_batch']) ? ['batch' => $data['return_batch']] : (! empty($data['return_box']) ? ['stockBox' => $data['return_box']] : []);

@@ -176,8 +176,7 @@ class ExportPalletPlanningService
                 $actor->id, $before, $this->snapshot($plan), $final ? 'Perencanaan pallet difinalisasi dan lokasi direservasi.' : 'Draft perencanaan pallet disimpan.');
             if ($final) {
                 app(DeliveryAnnouncementService::class)->sync($delivery);
-                $notice = app(ExportStockAllocationNoticeService::class)->create($plan, $actor);
-                app(ExportStockAllocationService::class)->allocate($actor, notice: $notice);
+                app(ExportStockAllocationService::class)->allocate($actor);
             }
             return $plan;
         });

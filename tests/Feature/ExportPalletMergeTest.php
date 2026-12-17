@@ -93,7 +93,7 @@ class ExportPalletMergeTest extends TestCase
             $rows[0]['items'][] = ['part_setting_id' => $this->part->id, 'pcs_per_box' => $notFull, 'box_quantity' => 1];
         }
         $p = app(ExportPalletPlanningService::class)->save($d->id, ['revision' => 0, 'delivery_revision' => 1, 'action' => 'finalize', 'pallets' => $rows], $this->operator);
-        $notice = ExportStockAllocationNotice::where('export_pallet_plan_id', $p->id)->sole();
+        $notice = $this->seedLegacyExportReview($p, $this->operator);
         app(ExportStockAllocationNoticeService::class)->acknowledge($d->id, $notice->id, $p->revision, $this->operator);
 
         return $d->fresh('palletPlan.pallets.items');
@@ -104,7 +104,7 @@ class ExportPalletMergeTest extends TestCase
         for ($i = 0; $i < $count; $i++) {
             $b = app(ExportStockReceivingService::class)->receive(['box_number' => str_pad((string) ++$this->sequence, 8, '0', STR_PAD_LEFT),
                 'part_number' => $this->part->part_number, 'receive_token' => (string) Str::uuid()], $this->operator);
-            $this->place($b);
+            $this->place($this->seedLegacyExportCommitment($b, $this->operator));
         }
     }
 
@@ -372,7 +372,7 @@ class ExportPalletMergeTest extends TestCase
         $this->fill(2);
         $this->fill(1);
         $plan = $d->palletPlan;
-        $notice = ExportStockAllocationNotice::where('export_pallet_plan_id', $plan->id)->sole();
+        $notice = ExportStockAllocationNotice::where('export_pallet_plan_id', $plan->id)->where('automatic_preparation', false)->sole();
         $notice->update(['acknowledged_at' => null, 'acknowledged_by' => null]);
         $sources = ExportStockPallet::whereNotNull('export_planned_pallet_id')->pluck('id')->all();
         app(ExportPalletMergeService::class)->merge($this->data($sources), $this->operator);

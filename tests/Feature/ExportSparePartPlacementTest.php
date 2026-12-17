@@ -20,7 +20,7 @@ use Tests\TestCase;
 
 class ExportSparePartPlacementTest extends TestCase
 {
-    use RefreshDatabase;
+    use RefreshDatabase, \Tests\Concerns\SeedsExistingExportStock;
 
     private User $operator;
 
@@ -463,9 +463,9 @@ class ExportSparePartPlacementTest extends TestCase
             'pallets' => [['master_location_id' => $target->id, 'items' => [['part_setting_id' => $this->a->id, 'box_quantity' => 1]]]]], $this->operator);
         $batch = $this->batch([1, 1]);
         $boxes = $this->boxes($batch);
+        $this->seedLegacyExportCommitment($boxes[0], $this->operator);
         $this->get(route('export.receiving.transactions.show', $batch))->assertOk()
-            ->assertViewHas('groups', fn ($groups) => $groups[0]['planned'] !== null
-                && ! array_key_exists('spare_recommendation', $groups[0]));
+            ->assertViewHas('receipt', fn ($receipt) => $receipt['redirected'] === 1);
         $spare = ExportMasterLocation::create(['code' => 'SPARE']);
         $rows = $this->rows($boxes, ['location:'.$spare->id, 'location:'.$spare->id]);
         $this->postJson(route('export.receiving.place-bulk'), ['return_batch' => $batch->id, 'placements_json' => json_encode($rows)])->assertUnprocessable();

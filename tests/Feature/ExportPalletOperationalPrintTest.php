@@ -10,7 +10,7 @@ use Tests\TestCase;
 
 class ExportPalletOperationalPrintTest extends TestCase
 {
-    use RefreshDatabase;
+    use RefreshDatabase, \Tests\Concerns\SeedsExistingExportStock;
 
     private User $operator;
     private PartSetting $part;
@@ -61,8 +61,8 @@ class ExportPalletOperationalPrintTest extends TestCase
         $url = route('export.pallet-print.planned.label', $parameters);
         $this->get($url)->assertOk()->assertSee('Belum terbentuk')->assertSee('LOKASI TUJUAN')
             ->assertSee('1 OF 2')->assertSee($planned->location_code)->assertSee('25/12/2026');
-        $box = $this->receive();
-        $this->get(route('export.receiving.transactions.legacy', $box))->assertOk()->assertSee($url)
+        $box = $this->seedLegacyExportCommitment($this->receive(), $this->operator);
+        $this->get(route('export.fulfillment.placement-legacy', $planned))->assertOk()->assertSee($url)
             ->assertSee(route('export.pallet-print.planned.details', $parameters));
         $box = $this->place($box);
         $physical = $box->currentPallet;

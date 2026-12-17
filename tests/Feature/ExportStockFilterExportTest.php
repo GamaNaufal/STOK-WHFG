@@ -13,7 +13,7 @@ use Tests\TestCase;
 
 class ExportStockFilterExportTest extends TestCase
 {
-    use RefreshDatabase;
+    use RefreshDatabase, \Tests\Concerns\SeedsExistingExportStock;
 
     private User $operator;
     private PartSetting $part;
@@ -134,6 +134,7 @@ class ExportStockFilterExportTest extends TestCase
     public function test_reservation_does_not_move_box_into_destination_filter_or_hide_source(): void
     {
         $source = $this->pallet('SOURCE'); $box = $this->box('00000001', $source);
+        $source->location->update(['is_occupied' => true]);
         $target = ExportMasterLocation::create(['code' => 'TARGET']);
         $delivery = app(ExportDeliveryPlanService::class)->save(['plan_code' => 'RD-FILTER', 'customer_name' => 'Customer',
             'delivery_deadline' => '2026-11-10', 'source_type' => 'manual',
@@ -144,7 +145,8 @@ class ExportStockFilterExportTest extends TestCase
         $response = $this->get(route('export.stock.index', ['location_id' => $source->master_location_id, 'status' => 'reserved']))->assertOk()
             ->assertViewHas('boxes', fn ($boxes) => $boxes->total() === 1)
             ->assertViewHas('filterLocations', fn ($locations) => $locations->pluck('id')->all() === [$source->master_location_id]);
-        $response->assertSee('Direservasi · menunggu Oke FIFO');
+        $response->assertSee('Direservasi · menunggu penempatan')->assertSee('RD-FILTER');
+        $this->assertTrue($box->fresh()->fulfillment->allocationNotice->automatic_preparation);
         $html = $this->getJson(route('export.stock.index', ['mode' => 'pallet', 'status' => 'spare',
             'location_id' => $source->master_location_id]))->assertOk()->assertJsonPath('count', 1)->json('html');
         foreach (['Stok cadangan', 'Memiliki reservasi', 'RD-FILTER', 'Pallet 1', 'TARGET', 'SOURCE'] as $label) {
@@ -299,6 +301,7 @@ class ExportStockFilterExportTest extends TestCase
         $pallet = $plan->pallets()->sole();
         $box = app(ExportStockReceivingService::class)->receive(['box_number' => '00000001',
             'part_number' => $this->part->part_number, 'receive_token' => (string) Str::uuid(), 'customer_id' => $customer->id], $this->operator);
+        $box = $this->seedLegacyExportCommitment($box, $this->operator);
         $this->box('00000002');
         $this->box('00000003', $this->pallet('SPARE-SOURCE'));
         $customerUrl = route('export.stock.index', ['customer' => 'customer:'.$customer->id]);

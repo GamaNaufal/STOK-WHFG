@@ -2,7 +2,7 @@
 
 namespace Tests\Feature;
 
-use App\Models\{ExportCustomer, ExportDeliveryPlan, ExportFulfillmentBox, ExportMasterLocation, ExportStockAllocationNotice, ExportStockBox, PartSetting, User};
+use App\Models\{ExportCustomer, ExportDeliveryPlan, ExportFulfillmentBox, ExportMasterLocation, ExportStockBox, PartSetting, User};
 use App\Services\{ExportCustomerService, ExportDeliveryPlanService, ExportFulfillmentCompletionService, ExportPalletPlanningService, ExportStockAllocationNoticeService, ExportStockReceivingService};
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Str;
@@ -10,7 +10,7 @@ use Tests\TestCase;
 
 class ExportFlexibleDeliveryRevisionTest extends TestCase
 {
-    use RefreshDatabase;
+    use RefreshDatabase, \Tests\Concerns\SeedsExistingExportStock;
 
     private User $admin;
     private PartSetting $part;
@@ -37,7 +37,7 @@ class ExportFlexibleDeliveryRevisionTest extends TestCase
             'pallets' => array_map(fn ($count, $index) => ['master_location_id' => ExportMasterLocation::create(['code' => 'FLEX-T'.$index])->id,
                 'items' => [['part_setting_id' => $this->part->id, 'box_quantity' => $count]]], $counts, array_keys($counts)),
         ], $this->admin);
-        $notice = ExportStockAllocationNotice::where('export_pallet_plan_id', $plan->id)->sole();
+        $notice = $this->seedLegacyExportReview($plan, $this->admin);
         app(ExportStockAllocationNoticeService::class)->acknowledge($delivery->id, $notice->id, $plan->revision, $this->admin);
 
         return $delivery->fresh(['palletPlan.pallets']);
@@ -50,6 +50,7 @@ class ExportFlexibleDeliveryRevisionTest extends TestCase
             'box_number' => sprintf('009830%02d', ++$this->number), 'part_number' => $this->part->part_number,
             'customer_id' => $owner?->id, 'receive_token' => Str::uuid()->toString(),
         ], $this->admin);
+        $box = $this->seedLegacyExportCommitment($box, $this->admin);
         if ($place) {
             $box = $receiving->place($box->id, ['revision' => $box->revision, 'request_token' => Str::uuid()->toString()], $this->admin);
         }

@@ -18,7 +18,7 @@ use Tests\TestCase;
 
 class ExportDeliveryPlanDeletionTest extends TestCase
 {
-    use RefreshDatabase;
+    use RefreshDatabase, \Tests\Concerns\SeedsExistingExportStock;
 
     private User $operator;
 
@@ -52,6 +52,14 @@ class ExportDeliveryPlanDeletionTest extends TestCase
             'action' => $action, 'pallets' => [['master_location_id' => $location->id,
                 'items' => [['part_setting_id' => $this->part->id, 'box_quantity' => 2]]]],
         ], $this->operator);
+    }
+
+    private function legacyReceipt(string $number): \App\Models\ExportStockBox
+    {
+        $box = app(ExportStockReceivingService::class)->receive(['box_number' => $number,
+            'part_number' => $this->part->part_number, 'receive_token' => (string) Str::uuid()], $this->operator);
+
+        return $this->seedLegacyExportCommitment($box, $this->operator);
     }
 
     private function reviewedData(ExportDeliveryPlan $delivery): array
@@ -114,8 +122,7 @@ class ExportDeliveryPlanDeletionTest extends TestCase
         $delivery = $this->delivery();
         $planning = $this->planning($delivery);
         $this->get(route('export.delivery-plans.show', $delivery))->assertSee('data-delete-delivery-preview', false);
-        $box = app(ExportStockReceivingService::class)->receive(['box_number' => '98130001',
-            'part_number' => $this->part->part_number, 'receive_token' => (string) Str::uuid()], $this->operator);
+        $box = $this->legacyReceipt('98130001');
         $before = $box->fresh()->getRawOriginal();
         $this->deleteJson(route('export.delivery-plans.destroy', $delivery), ['revision' => 1, 'pallet_revision' => $planning->revision])
             ->assertUnprocessable()->assertJsonValidationErrors('pallet_plan');
@@ -181,8 +188,7 @@ class ExportDeliveryPlanDeletionTest extends TestCase
     {
         $delivery = $this->delivery();
         $planning = $this->planning($delivery);
-        $box = app(ExportStockReceivingService::class)->receive(['box_number' => '98130003',
-            'part_number' => $this->part->part_number, 'receive_token' => (string) Str::uuid()], $this->operator);
+        $box = $this->legacyReceipt('98130003');
         $audits = AuditLog::count();
         $before = $box->fresh()->getRawOriginal();
         $response = $this->getJson(route('export.delivery-plans.deletion-preview', $delivery))->assertOk()
@@ -199,12 +205,12 @@ class ExportDeliveryPlanDeletionTest extends TestCase
     public function test_reviewed_reservations_can_be_released_without_moving_stock_or_changing_fifo(): void
     {
         $delivery = $this->delivery();
-        $box = app(ExportStockReceivingService::class)->receive(['box_number' => '98130004',
-            'part_number' => $this->part->part_number, 'receive_token' => (string) Str::uuid()], $this->operator);
+        $box = $this->legacyReceipt('98130004');
         $source = ExportMasterLocation::create(['code' => 'SOURCE-KEEP']);
         $box = app(ExportStockReceivingService::class)->place($box->id, ['revision' => $box->revision,
             'location_id' => $source->id, 'request_token' => (string) Str::uuid()], $this->operator);
         $planning = $this->planning($delivery);
+        $this->seedLegacyExportReview($planning, $this->operator);
         $physicalFields = ['box_number', 'part_setting_id', 'part_number', 'pcs_quantity', 'state', 'current_pallet_id', 'first_received_at'];
         $before = \Illuminate\Support\Arr::only($box->fresh()->getRawOriginal(), $physicalFields);
         $this->delete(route('export.delivery-plans.destroy', $delivery), $this->reviewedData($delivery))->assertSessionHasNoErrors()->assertRedirect();
@@ -225,8 +231,7 @@ class ExportDeliveryPlanDeletionTest extends TestCase
         $delivery = $this->delivery();
         $this->planning($delivery);
         $data = $this->reviewedData($delivery);
-        app(ExportStockReceivingService::class)->receive(['box_number' => '98130005',
-            'part_number' => $this->part->part_number, 'receive_token' => (string) Str::uuid()], $this->operator);
+        $this->legacyReceipt('98130005');
         $this->deleteJson(route('export.delivery-plans.destroy', $delivery), $data)->assertUnprocessable()->assertJsonValidationErrors('review_token');
         $this->assertFalse($delivery->fresh()->trashed());
         $this->assertDatabaseCount('export_fulfillment_boxes', 1);
@@ -236,8 +241,7 @@ class ExportDeliveryPlanDeletionTest extends TestCase
     {
         $delivery = $this->delivery();
         $this->planning($delivery);
-        $box = app(ExportStockReceivingService::class)->receive(['box_number' => '98130006',
-            'part_number' => $this->part->part_number, 'receive_token' => (string) Str::uuid()], $this->operator);
+        $box = $this->legacyReceipt('98130006');
         $box->fulfillment->update(['picking_started_at' => now()]);
         $response = $this->getJson(route('export.delivery-plans.deletion-preview', $delivery))->assertOk()->assertJsonPath('can_delete', false);
         $this->assertStringContainsString('98130006', $response->json('html'));
@@ -264,8 +268,7 @@ class ExportDeliveryPlanDeletionTest extends TestCase
     {
         $delivery = $this->delivery();
         $this->planning($delivery);
-        app(ExportStockReceivingService::class)->receive(['box_number' => '98130007',
-            'part_number' => $this->part->part_number, 'receive_token' => (string) Str::uuid()], $this->operator);
+        $this->legacyReceipt('98130007');
         $data = $this->reviewedData($delivery);
         $this->deleteJson(route('export.delivery-plans.destroy', $delivery), array_replace($data, ['reason' => '']))->assertUnprocessable()->assertJsonValidationErrors('reason');
         RoleFeatureAccess::updateOrCreate(['role' => $this->operator->role], ['permissions' => ['export_delivery_plans', 'export_pallet_plans']]);
@@ -278,8 +281,7 @@ class ExportDeliveryPlanDeletionTest extends TestCase
     {
         $delivery = $this->delivery();
         $planning = $this->planning($delivery);
-        $box = app(ExportStockReceivingService::class)->receive(['box_number' => '98130008',
-            'part_number' => $this->part->part_number, 'receive_token' => (string) Str::uuid()], $this->operator);
+        $box = $this->legacyReceipt('98130008');
         $data = $this->reviewedData($delivery);
         $before = $box->fresh()->getRawOriginal();
         AuditLog::creating(function ($log) {

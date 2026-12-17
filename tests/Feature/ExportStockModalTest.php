@@ -10,7 +10,7 @@ use Tests\TestCase;
 
 class ExportStockModalTest extends TestCase
 {
-    use RefreshDatabase;
+    use RefreshDatabase, \Tests\Concerns\SeedsExistingExportStock;
     private User $operator;
     private PartSetting $part;
 
@@ -24,8 +24,9 @@ class ExportStockModalTest extends TestCase
 
     private function receive(): ExportStockBox
     {
-        return app(ExportStockReceivingService::class)->receive(['box_number' => '00000123',
+        $box = app(ExportStockReceivingService::class)->receive(['box_number' => '00000123',
             'part_number' => $this->part->part_number, 'receive_token' => (string) Str::uuid()], $this->operator);
+        return $this->seedLegacyExportCommitment($box, $this->operator);
     }
 
     private function plan(): void

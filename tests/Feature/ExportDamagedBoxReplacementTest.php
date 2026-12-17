@@ -9,7 +9,6 @@ use App\Models\ExportDamagedBoxReplacement;
 use App\Models\ExportDeliveryPlan;
 use App\Models\ExportMasterLocation;
 use App\Models\ExportPlannedPallet;
-use App\Models\ExportStockAllocationNotice;
 use App\Models\ExportStockBox;
 use App\Models\PartSetting;
 use App\Models\User;
@@ -65,7 +64,7 @@ class ExportDamagedBoxReplacementTest extends TestCase
         $plan = app(ExportPalletPlanningService::class)->save($delivery->id, [
             'revision' => 0, 'delivery_revision' => 1, 'action' => 'finalize', 'pallets' => $pallets,
         ], $this->admin);
-        $notice = ExportStockAllocationNotice::where('export_pallet_plan_id', $plan->id)->sole();
+        $notice = $this->seedLegacyExportReview($plan, $this->admin);
         app(ExportStockAllocationNoticeService::class)->acknowledge($delivery->id, $notice->id, $plan->revision, $this->admin);
 
         return $delivery->fresh(['palletPlan.pallets']);
@@ -83,7 +82,7 @@ class ExportDamagedBoxReplacementTest extends TestCase
             $this->storeExistingExportBoxes(collect([$box]), $this->admin, ExportMasterLocation::create(['code' => 'SRC-'.$number]));
         }
 
-        return $box->fresh();
+        return $spare ? $box->fresh() : $this->seedLegacyExportCommitment($box, $this->admin);
     }
 
     private function placeAndReady(ExportStockBox $box, ExportPlannedPallet $pallet): void

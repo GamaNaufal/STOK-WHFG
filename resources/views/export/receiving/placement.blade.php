@@ -7,6 +7,7 @@
             $needsPlacement = $selected->state === 'received' || ($commitment && !$commitment->placed_at);
             $canMoveSpare = $selected->state === 'stored' && !$commitment;
             $waitingForReview = $commitment?->awaitsQueueAcknowledgment() ?? false;
+            $deliveryPlacement = $needsPlacement && $commitment?->allocationNotice?->automatic_preparation;
             $needsPicking = $needsPlacement && $selected->current_pallet_id && ($commitment?->requires_scan ?? $commitment?->picking_required) && !$commitment?->picking_ready;
             $requiredSpare = $sparePlacementRule['required'] ?? false;
         @endphp
@@ -26,8 +27,12 @@
             <p class="receiving-complete">Penempatan sudah dikonfirmasi.</p>
         @endif
         @if($waitingForReview)<p class="alert alert-info">Tinjau hasil stok FIFO dan klik Oke sebelum penempatan.@if(auth()->user()->canAccess('export_pallet_plans')) <a href="{{ route('export.pallet-plans.show', $delivery) }}">Buka tinjauan perencanaan</a>.@endif</p>@endif
-        @if($needsPicking && !$waitingForReview)<p class="alert alert-warning">ID Box ini wajib diverifikasi sebelum penempatan.@if(auth()->user()->canAccessRoute('export.receiving.picking.show')) <a href="{{ route('export.receiving.picking.show', ['pallet'=>$planned->id]) }}">Buka verifikasi pengambilan</a>.@endif</p>@endif
-        @if(($needsPlacement || $canMoveSpare) && !$waitingForReview && !$needsPicking && auth()->user()->canAccessRoute('export.receiving.place'))
+        @if($deliveryPlacement)
+            <p class="alert alert-info">Box ini dialokasikan ke pallet delivery. @if($delivery && auth()->user()->canAccess('export_fulfillment'))<a href="{{ route('export.fulfillment.placement-queue', ['delivery' => $delivery->id]) }}">Buka Antrean Penempatan</a>@endif</p>
+        @elseif($needsPicking && !$waitingForReview)
+            <p class="alert alert-warning">ID Box ini wajib diverifikasi sebelum penempatan.@if(auth()->user()->canAccessRoute('export.receiving.picking.show')) <a href="{{ route('export.receiving.picking.show', ['pallet'=>$planned->id]) }}">Buka verifikasi pengambilan</a>.@endif</p>
+        @endif
+        @if(($needsPlacement || $canMoveSpare) && !$deliveryPlacement && !$waitingForReview && !$needsPicking && auth()->user()->canAccessRoute('export.receiving.place'))
             @if($canMoveSpare)<details class="receiving-relocate"><summary>Ubah penempatan stok cadangan</summary>@endif
             <form method="POST" action="{{ route('export.receiving.place', $selected) }}" id="export-place-form">
                 @csrf<input type="hidden" name="revision" value="{{ $selected->revision }}"><input type="hidden" name="request_token" value="{{ (string) \Illuminate\Support\Str::uuid() }}">
@@ -42,6 +47,6 @@
         @endif
         @if($delivery && auth()->user()->canAccess('export_fulfillment'))<a class="plan-back mt-3 mb-0" href="{{ route('export.fulfillment.show', $delivery) }}">Lihat detail delivery</a>@endif
     @else
-        <div class="receiving-empty"><i class="bi bi-upc-scan" aria-hidden="true"></i><strong>Mulai dengan scan box</strong><p>Sistem mencari kebutuhan bertenggat terdekat dan nomor pallet terkecil. Stok yang lebih lama diprioritaskan sesuai FIFO.</p></div>
+        <div class="receiving-empty"><i class="bi bi-upc-scan" aria-hidden="true"></i><strong>Mulai dengan scan box</strong></div>
     @endif
 </div></section>

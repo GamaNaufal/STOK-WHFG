@@ -10,7 +10,7 @@ use Tests\TestCase;
 
 class ExportPalletLoadTest extends TestCase
 {
-    use RefreshDatabase;
+    use RefreshDatabase, \Tests\Concerns\SeedsExistingExportStock;
 
     private User $operator;
     private PartSetting $part;
@@ -116,9 +116,9 @@ class ExportPalletLoadTest extends TestCase
         $plan = app(ExportPalletPlanningService::class)->save($delivery->id,['revision' => 0,'delivery_revision' => 1,'action' => 'finalize',
             'pallets' => [['master_location_id' => $location->id,'items' => [['part_setting_id' => $this->part->id,'box_quantity' => 36]]]]],$this->operator);
         $pallet = $this->pallet(35,$plan->pallets()->firstOrFail()->id,$location); $batch = $this->batch(1);
-        $this->get(route('export.receiving.transactions.show',$batch))->assertOk()->assertSee('data-level="warning"',false)
+        $box = $this->seedLegacyExportCommitment($batch->items()->sole()->stockBox, $this->operator);
+        $this->get(route('export.fulfillment.placement-legacy',$pallet->plannedPallet))->assertOk()->assertSee('data-level="warning"',false)
             ->assertViewHas('groups',fn ($groups) => $groups[0]['load'] === ['current' => 35,'incoming' => 1,'total' => 36]);
-        $box = ExportStockBox::whereNull('current_pallet_id')->firstOrFail();
         app(ExportStockReceivingService::class)->place($box->id,['revision' => $box->revision,'request_token' => (string) Str::uuid()],$this->operator);
         $box->refresh()->load(ExportStockViewService::RELATIONS);
         $this->assertSame(['current' => 36,'incoming' => 0,'total' => 36],app(ExportStockViewService::class)->groups(collect([$box]))->first()['load']);
