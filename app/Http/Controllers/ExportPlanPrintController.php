@@ -31,6 +31,7 @@ class ExportPlanPrintController extends Controller
         abort_if($pallets->isEmpty(), 404);
         return response()->view('export.print.pallets', [
             'delivery' => $deliveryPlan, 'planning' => $planning, 'pallets' => $pallets, 'printedAt' => now(),
+            'deliveryItems' => $deliveryPlan->items->keyBy('part_setting_id'),
             'palletOrder' => $palletOrder, 'addressLines' => $this->addressLines($deliveryPlan),
             'physicalPallets' => $physicalPallets,
             'returnUrl' => $returnUrl ?? route('export.pallet-plans.show', $deliveryPlan),

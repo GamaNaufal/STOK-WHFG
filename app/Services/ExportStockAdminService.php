@@ -71,6 +71,18 @@ class ExportStockAdminService
         return null;
     }
 
+    public function palletMoveBlockReason(ExportStockPallet $pallet): ?string
+    {
+        try {
+            $this->assertSparePallet($pallet);
+            app(ExportPalletMoveService::class)->assertPickingIdle($pallet);
+        } catch (ValidationException $exception) {
+            return $exception->getMessage();
+        }
+
+        return null;
+    }
+
     public function inspectPallet(ExportStockPallet $pallet): array
     {
         $boxes = $pallet->boxes()->orderBy('id')->get();

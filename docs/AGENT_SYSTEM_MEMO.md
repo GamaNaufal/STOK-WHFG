@@ -1,6 +1,39 @@
 # Memo Sistem STOK WHFG untuk Agent
 
-Terakhir diverifikasi dari source code: 17 Desember 2026 (pembaruan inkremental).
+Terakhir diverifikasi dari source code: 18 Desember 2026 (pembaruan inkremental).
+
+**Unduhan Excel Stock Opname Lokal dan Ekspor, 18 Desember 2026**
+
+- Unduhan sesi selesai tetap memuat 12 tab dari data snapshot yang sama.
+  PhpSpreadsheet membuat judul, gaya, dan struktur workbook. Baris rincian
+  ditulis bertahap ke file sementara, dengan tabel teks unik untuk menjaga
+  nol di depan dan isi scan yang menyerupai rumus.
+- Simulasi SQLite dengan 6.807 box awal, 42 box masuk, dan 138 scan gagal
+  pada batas 128 dan 256 MiB sebelum perubahan. Versi lama berhasil pada
+  512 MiB dalam 34,68 detik dengan puncak 284 MiB. Versi baru berhasil pada
+  batas 128 MiB dalam sekitar 6 detik dengan puncak 74 MiB.
+- Regresi Stock Opname lulus 16 tes dan 421 assertions. Perbandingan
+  OpenPyXL pada data uji yang sama menghasilkan nilai sel identik di 12
+  tab. Alur pembentukan file ini tidak membutuhkan migrasi.
+
+**Pindah Box Batch di Lihat Stok Lokal dan Ekspor, 17 Desember 2026**
+
+- Admin Utama dapat memilih hingga 100 ID di mode Box, termasuk lewat tempel
+  daftar ID. Pilihan yang sama tersedia untuk tindakan Pindahkan Box dan
+  Tinjau Penghapusan, dengan dialog masing-masing.
+- Tujuan adalah pallet aktif di lokasi terkonfirmasi dalam stok yang sama.
+  Ekspor menggunakan pallet cadangan dan memeriksa batas box yang ditetapkan.
+  Di Lokal, pallet lama yang hanya memiliki ringkasan stok tanpa riwayat ID
+  Box tidak dapat menjadi tujuan karena isi fisiknya belum terlacak per box.
+  Tinjauan mengelompokkan ID box, nomor part, dan PCS menurut pallet asal.
+  Admin mengonfirmasi setelah semua box berada secara fisik di tujuan.
+- Server memeriksa ulang kondisi box, tujuan, dan penguncian saat konfirmasi.
+  Perpindahan tersimpan sebagai satu transaksi, tanggal FIFO dipertahankan,
+  dan lokasi pallet sumber yang kosong dilepas sesuai aturan stok.
+  Audit Trail menampilkan satu kegiatan per batch dengan rincian tiap box.
+- Verifikasi mencakup 33 tes regresi terkait di SQLite, empat skenario di
+  MySQL 8.4 terisolasi, dan 186 tes frontend. Dialog Lokal dan Ekspor diperiksa
+  di Chrome pada lebar 1.366 dan 390 piksel, termasuk navigasi dengan Tab.
 
 **Penerimaan stok dan persiapan delivery Ekspor, 17 Desember 2026**
 
@@ -1136,6 +1169,11 @@ Kode label dan dokumen Master Part, 12 November 2026:
   existing mempertahankan identitas dan kapasitas historis meski alias berubah;
   transaksi baru memakai pemetaan terbaru. Replay token tetap memakai payload
   asli dan diselesaikan sebelum memeriksa pemetaan/master terbaru.
+- Cetak Rincian Pallet Ekspor dan Panduan Penempatan juga mengutamakan snapshot
+  kode dokumen dari delivery terkait. Jika kosong atau box tanpa delivery,
+  cetakan memakai nomor part label/scan. Rincian stok cadangan mengelompokkan
+  kuantitas per kode cetak dan kapasitas box, termasuk bila satu part fisik
+  terkait kode dokumen berbeda. Diverifikasi 17 Desember 2026.
 - Migration 2026_11_12_000001 hanya menambah tabel alias dan kolom nullable.
   Tidak mengisi ulang master dari workbook, menggabungkan master/stok, mengganti
   ID, atau mengubah PCS/FIFO/reservasi/transaksi lama. Belum diterapkan pada

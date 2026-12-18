@@ -19,10 +19,11 @@
         </thead>
         <tbody>
             @foreach($delivery->items as $item)
+                @php($printPartNumber = $item->printPartNumber())
                 <tr>
                     <th scope="row">
-                        {{ $item->document_part_number ?? $item->part_number }}
-                        @if($item->document_part_number && $item->document_part_number !== $item->part_number)
+                        {{ $printPartNumber }}
+                        @if($printPartNumber !== $item->part_number)
                             <small>Label / scan: {{ $item->part_number }}</small>
                         @endif
                         @if($item->not_full_pcs)

@@ -156,6 +156,8 @@ class AuditTrailActivities
                         THEN CONCAT('receive-export:', receipt.export_receiving_batch_id)
                     WHEN type = 'export_stock_placement' AND action = 'placed' AND {$reference} IS NOT NULL
                         THEN CONCAT('place-export:', {$reference})
+                    WHEN type = 'box_pallet_moved' AND action = 'box_moved_batch' AND {$reference} IS NOT NULL
+                        THEN CONCAT('move-box:', {$reference})
                     WHEN type = 'export_customer_stock' AND action IN ('reserved', 'owner_changed', 'released')
                         AND {$reference} IS NOT NULL
                         THEN CONCAT('owner-export:', {$reference})
@@ -189,6 +191,7 @@ class AuditTrailActivities
                     OR (type = 'export_stock_admin' AND action = 'deleted' AND model = 'ExportStockBox')
                     OR (type = 'export_stock_receipt' AND action = 'received')
                     OR (type = 'export_stock_placement' AND action = 'placed')
+                    OR (type = 'box_pallet_moved' AND action = 'box_moved_batch')
                     OR (type = 'export_customer_stock' AND action IN ('reserved', 'owner_changed', 'released'))
                     OR (type IN ('expired_box', 'export_expired_box') AND action IN (
                         'sent_qa', 'qa_passed', 'qa_rejected', 'sent_packing', 'packing_received'

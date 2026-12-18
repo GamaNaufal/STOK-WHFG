@@ -54,12 +54,14 @@ class StockOpnameTest extends TestCase
     private function downloadWorkbook(string $base, StockOpnameSession $session, array $query = []): Spreadsheet
     {
         $response = $this->get(route($base.'.export', ['opname' => $session] + $query))
-            ->assertOk()->assertDownload('stock-opname-'.$session->code.'.xlsx');
+            ->assertOk()->assertDownload('stock-opname-'.$session->code.'.xlsx')
+            ->assertHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
         $this->assertStringContainsString('private', $response->headers->get('Cache-Control'));
         $this->assertStringContainsString('no-store', $response->headers->get('Cache-Control'));
         $path = $response->baseResponse->getFile()->getPathname();
         Cell::setValueBinder(new DefaultValueBinder());
         try {
+            $response->assertHeader('Content-Length', (string) filesize($path));
             return IOFactory::load($path);
         } finally {
             unlink($path);
@@ -102,6 +104,7 @@ class StockOpnameTest extends TestCase
         $this->assertSame(2, $summary['Scan OK']);
         $this->assertSame(1, $summary['Scan NG']);
         $this->assertSame(2, $summary['Box belum terscan']);
+        $this->assertSame('dd/mm/yyyy hh:mm:ss', $workbook->getSheet(0)->getStyle('B22')->getNumberFormat()->getFormatCode());
 
         $scans = $workbook->getSheet(1);
         $this->assertSame(25, $scans->getHighestDataRow());
@@ -119,6 +122,7 @@ class StockOpnameTest extends TestCase
         $this->assertSame('dd/mm/yyyy hh:mm:ss', $scans->getStyle('B2')->getNumberFormat()->getFormatCode());
         $this->assertSame('A1:P25', $scans->getAutoFilter()->getRange());
         $this->assertSame('A2', $scans->getFreezePane());
+        $this->assertTrue($scans->getStyle('F2')->getAlignment()->getWrapText());
 
         $items = $workbook->getSheet(2);
         $this->assertSame(5, $items->getHighestDataRow());

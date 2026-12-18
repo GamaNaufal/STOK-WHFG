@@ -6,10 +6,9 @@ use App\Exports\Sheets\StockOpnameSheet;
 use App\Models\StockOpnameSession;
 use App\Services\StockOpnamePartNumbers;
 use Generator;
-use Maatwebsite\Excel\Concerns\WithMultipleSheets;
 use PhpOffice\PhpSpreadsheet\Shared\Date;
 
-class StockOpnameExport implements WithMultipleSheets
+class StockOpnameExport
 {
     private const SCAN_LABELS = ['ok' => 'OK', 'ng' => 'NG', 'duplicate' => 'Duplikat'];
     private const CHANGE_LABELS = [

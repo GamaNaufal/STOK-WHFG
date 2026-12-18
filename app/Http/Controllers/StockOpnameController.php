@@ -3,13 +3,13 @@
 namespace App\Http\Controllers;
 
 use App\Exports\StockOpnameExport;
+use App\Exports\StockOpnameWorkbookWriter;
 use App\Models\StockOpnameSession;
 use App\Services\StockOpnameService;
 use App\Services\StockOpnamePartNumbers;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
-use Maatwebsite\Excel\Facades\Excel;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 class StockOpnameController extends Controller
@@ -93,13 +93,17 @@ class StockOpnameController extends Controller
         return response()->view('stock-opname.show', $data)->header('Cache-Control', 'private, no-store');
     }
 
-    public function export(Request $request, StockOpnameSession $opname): BinaryFileResponse
+    public function export(Request $request, StockOpnameSession $opname, StockOpnameWorkbookWriter $writer): BinaryFileResponse
     {
         $this->context($request, $opname);
         abort_unless($opname->status === 'completed', 404);
 
         $opname->load(['starter', 'finisher']);
-        $response = Excel::download(new StockOpnameExport($opname), 'stock-opname-'.$opname->code.'.xlsx');
+        $file = $writer->write(new StockOpnameExport($opname));
+
+        $response = response()->download($file->getLocalPath(), 'stock-opname-'.$opname->code.'.xlsx', [
+            'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        ])->deleteFileAfterSend();
         $response->headers->set('Cache-Control', 'private, no-store');
 
         return $response;

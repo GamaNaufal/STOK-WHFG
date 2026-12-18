@@ -2,65 +2,59 @@
 
 namespace App\Exports\Sheets;
 
-use Generator;
-use Maatwebsite\Excel\Concerns\{FromGenerator, WithColumnFormatting, WithCustomValueBinder, WithHeadings, WithStrictNullComparison, WithStyles, WithTitle};
-use PhpOffice\PhpSpreadsheet\Cell\{Cell, Coordinate, DataType, DefaultValueBinder};
+use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
 use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
 
-class StockOpnameSheet extends DefaultValueBinder implements FromGenerator, WithColumnFormatting, WithCustomValueBinder, WithHeadings, WithStrictNullComparison, WithStyles, WithTitle
+class StockOpnameSheet
 {
     public function __construct(
         private readonly string $title,
         private readonly array $headings,
-        private readonly iterable $rows,
+        public readonly iterable $rows,
         private readonly array $widths = [],
         private readonly array $dateRanges = [],
     ) {}
 
-    public function title(): string { return $this->title; }
-
-    public function headings(): array { return $this->headings; }
-
-    public function generator(): Generator
+    public function layout(Worksheet $sheet): array
     {
-        yield from $this->rows;
-    }
+        $sheet->setTitle($this->title);
+        $sheet->fromArray($this->headings, null, 'A1', true);
 
-    public function bindValue(Cell $cell, $value): bool
-    {
-        // IDs and raw scan input must keep their exact text, including leading zeroes and '='.
-        if (is_string($value)) {
-            $cell->setValueExplicit($value, DataType::TYPE_STRING);
-            return true;
-        }
-
-        return parent::bindValue($cell, $value);
-    }
-
-    public function columnFormats(): array
-    {
-        return array_fill_keys($this->dateRanges, 'dd/mm/yyyy hh:mm:ss');
-    }
-
-    public function styles(Worksheet $sheet): array
-    {
+        $columns = [];
         foreach ($this->headings as $index => $heading) {
             $column = Coordinate::stringFromColumnIndex($index + 1);
             $sheet->getColumnDimension($column)->setWidth($this->widths[$column] ?? max(15, mb_strlen($heading) + 4));
-            if ($heading === 'ID Box' || $heading === 'Input scan / ID Box' || str_starts_with($heading, 'Nomor part')) {
-                $sheet->getStyle($column.':'.$column)->getNumberFormat()->setFormatCode('@');
+            $format = match (true) {
+                in_array($column, $this->dateRanges, true) => 'dd/mm/yyyy hh:mm:ss',
+                $heading === 'ID Box', $heading === 'Input scan / ID Box', str_starts_with($heading, 'Nomor part') => '@',
+                default => null,
+            };
+            if ($format !== null) {
+                $sheet->getStyle($column.'2')->getNumberFormat()->setFormatCode($format);
+            }
+            $columns[$index] = ['name' => $column, 'style' => $sheet->getCell($column.'2')->getXfIndex()];
+        }
+        $cellStyles = [];
+        foreach ($this->dateRanges as $range) {
+            if (str_contains($range, ':')) {
+                $sheet->getStyle($range)->getNumberFormat()->setFormatCode('dd/mm/yyyy hh:mm:ss');
+                foreach (Coordinate::extractAllCellReferencesInRange($range) as $cell) {
+                    $cellStyles[$cell] = $sheet->getCell($cell)->getXfIndex();
+                }
             }
         }
-        $sheet->freezePane('A2');
-        $sheet->getStyle($sheet->calculateWorksheetDimension())->getAlignment()->setWrapText(true)->setVertical('top');
-        $sheet->getRowDimension(1)->setRowHeight(32);
-        if (count($this->headings) > 2) {
-            $sheet->setAutoFilter($sheet->calculateWorksheetDimension());
-        }
 
-        return [1 => [
+        $sheet->freezePane('A2');
+        $sheet->getRowDimension(1)->setRowHeight(32);
+        $headerRange = 'A1:'.$columns[array_key_last($columns)]['name'].'1';
+        if (count($columns) > 2) {
+            $sheet->setAutoFilter($headerRange);
+        }
+        $sheet->getStyle($headerRange)->applyFromArray([
             'font' => ['bold' => true, 'color' => ['rgb' => 'FFFFFF']],
             'fill' => ['fillType' => 'solid', 'startColor' => ['rgb' => '0C7779']],
-        ]];
+        ]);
+
+        return ['columns' => $columns, 'cellStyles' => $cellStyles];
     }
 }

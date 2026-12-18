@@ -1,9 +1,10 @@
 (() => {
     const root = document.getElementById('stock-bulk-delete');
-    const dialog = root?.querySelector('dialog');
-    if (!dialog?.showModal) return;
+    const dialog = root?.querySelector('[data-bulk-delete-dialog]');
+    const moveDialog = root?.querySelector('[data-bulk-move-dialog]');
+    if (!dialog?.showModal && !moveDialog?.showModal) return;
 
-    const {preview, confirm, csrf, storageKey, limit} = root.dataset;
+    const {preview, confirm, csrf, storageKey, limit, moveDestinations, movePreview, moveConfirm} = root.dataset;
     const select = name => document.querySelector('[data-bulk-' + name + ']');
     const pageBoxes = () => Array.from(document.querySelectorAll('[data-bulk-box]'));
     const numberFormat = new Intl.NumberFormat('id-ID');
@@ -45,8 +46,13 @@
         toggle.textContent = active ? 'Batal Pilih Box' : 'Pilih Box';
         select('toolbar').hidden = !active;
         select('count').textContent = format(selected.size) + ' box dipilih';
-        select('review').disabled = reviewing || selected.size === 0;
-        select('review').textContent = reviewing ? 'Memeriksa Box…' : 'Tinjau Penghapusan';
+        const deleteReview = select('review');
+        if (deleteReview) {
+            deleteReview.disabled = reviewing || selected.size === 0;
+            deleteReview.textContent = reviewing ? 'Memeriksa Box…' : 'Tinjau Penghapusan';
+        }
+        const moveOpen = select('move-open');
+        if (moveOpen) moveOpen.disabled = reviewing || selected.size === 0;
         select('clear').disabled = reviewing || selected.size === 0;
         select('paste-toggle').disabled = reviewing;
         document.querySelectorAll('[data-bulk-cell]').forEach(cell => { cell.hidden = !active; });
@@ -66,7 +72,7 @@
     function updateSelection(numbers, add) {
         const next = new Set(selected);
         numbers.forEach(number => add ? next.add(number) : next.delete(number));
-        const message = next.size > Number(limit) ? 'Pilih maksimal ' + limit + ' box per penghapusan.' : '';
+        const message = next.size > Number(limit) ? 'Pilih maksimal ' + limit + ' box per tindakan.' : '';
         showMessage(select('error'), message);
         if (!message) {
             selected.clear();
@@ -79,7 +85,7 @@
 
     async function request(url, body) {
         const response = await fetch(url, {
-            method: 'POST',
+            method: body === undefined ? 'GET' : 'POST',
             headers: {'X-CSRF-TOKEN': csrf, Accept: 'application/json', 'Content-Type': 'application/json'},
             body: JSON.stringify(body),
         });
@@ -171,6 +177,7 @@
             if (!form.hidden) form.querySelector('textarea').focus();
         }
         if (button?.matches('[data-bulk-review]')) review();
+        if (button?.matches('[data-bulk-move-open]')) openMove();
     });
 
     document.addEventListener('submit', event => {
@@ -188,20 +195,20 @@
             field.value = '';
             event.target.hidden = true;
             select('paste-toggle').setAttribute('aria-expanded', 'false');
-            select('review').focus();
+            (select('move-open') ?? select('review'))?.focus();
         }
     });
 
-    select('close').addEventListener('click', () => dialog.close());
-    dialog.addEventListener('cancel', event => {
+    select('close')?.addEventListener('click', () => dialog.close());
+    dialog?.addEventListener('cancel', event => {
         if (confirming) event.preventDefault();
     });
-    dialog.addEventListener('close', () => {
+    dialog?.addEventListener('close', () => {
         token = null;
         select('review')?.focus();
     });
 
-    select('confirm').addEventListener('submit', async event => {
+    select('confirm')?.addEventListener('submit', async event => {
         event.preventDefault();
         if (!token || confirming) return;
         const explanation = reason.value.trim();
@@ -233,13 +240,190 @@
         }
     });
 
+    const moveTarget = select('move-target');
+    const moveSearch = select('move-search');
+    const moveReviewForm = select('move-review');
+    const moveSubmit = select('move-submit');
+    const physicalConfirmed = select('move-physical');
+    let moveToken = null;
+    let moveBusy = false;
+    let searchVersion = 0;
+
+    function resetMoveReview() {
+        moveToken = null;
+        select('move-details').hidden = true;
+        select('move-physical-field').hidden = true;
+        physicalConfirmed.checked = false;
+        moveSubmit.hidden = true;
+        moveSubmit.disabled = true;
+        showMessage(select('move-error'), '');
+    }
+
+    async function findDestinations() {
+        const version = ++searchVersion;
+        resetMoveReview();
+        moveTarget.replaceChildren(new Option('Pilih pallet tujuan', ''));
+        select('move-preview').disabled = true;
+        select('move-search-status').textContent = 'Mencari pallet…';
+        try {
+            const url = new URL(moveDestinations, window.location.origin);
+            url.searchParams.set('q', moveSearch.querySelector('input').value.trim());
+            const data = await request(url);
+            if (!moveDialog.open || version !== searchVersion) return;
+
+            for (const pallet of data.pallets) {
+                const space = pallet.limit === null ? '' : ' · sisa ' + format(Math.max(0, pallet.limit - pallet.count));
+                moveTarget.add(new Option(pallet.label + ' · ' + pallet.location + ' · ' + format(pallet.count) + ' box' + space, pallet.id));
+            }
+            select('move-search-status').textContent = !data.pallets.length
+                ? 'Pallet tujuan tidak ditemukan.' : format(data.pallets.length) + ' pallet ditampilkan.';
+        } catch (error) {
+            if (!moveDialog.open || version !== searchVersion) return;
+            select('move-search-status').textContent = '';
+            showMessage(select('move-error'), error.message);
+        }
+    }
+
+    function openMove() {
+        if (!moveDialog || !selected.size || reviewing) return;
+        moveSearch.reset();
+        moveDialog.showModal();
+        moveSearch.querySelector('input').focus();
+        findDestinations();
+    }
+
+    function showMoveReview(data) {
+        moveToken = data.token;
+        const groups = new Map();
+        for (const row of data.rows) {
+            const label = row.source ? row.source.label + ' · ' + row.source.location : 'Pallet asal belum tersedia';
+            if (!groups.has(label)) groups.set(label, []);
+            groups.get(label).push(row);
+        }
+        const table = select('move-rows');
+        [...table.tBodies].forEach(body => body.remove());
+        for (const [label, rows] of groups) {
+            const body = document.createElement('tbody');
+            const heading = body.insertRow();
+            const cell = document.createElement('th');
+            cell.scope = 'rowgroup';
+            cell.colSpan = 4;
+            cell.textContent = label;
+            heading.append(cell);
+            for (const box of rows) {
+                const row = body.insertRow();
+                const id = document.createElement('th');
+                id.scope = 'row';
+                id.textContent = box.number;
+                row.append(id);
+                row.insertCell().textContent = box.part ?? '—';
+                row.insertCell().textContent = box.pcs == null ? '—' : format(box.pcs);
+                row.insertCell().textContent = box.reason ?? 'Bisa dipindahkan';
+            }
+            table.append(body);
+        }
+        const blocked = data.rows.filter(row => row.reason).length;
+        const target = data.destination;
+        select('move-summary').textContent = format(data.count) + ' box · ' + format(data.pcs) + ' PCS'
+            + (target ? ' · Tujuan ' + target.label + ' · ' + target.location : '')
+            + (blocked ? ' · ' + format(blocked) + ' box terhalang' : '');
+        showMessage(select('move-capacity'), target ? 'Isi pallet tujuan · '
+            + format(target.count) + ' → ' + format(target.count + data.count)
+            + (target.limit === null ? ' box' : ' dari kapasitas ' + format(target.limit) + ' box') : '');
+        showMessage(select('move-error'), data.destination_error || (blocked ? 'Koreksi pilihan box sebelum mengonfirmasi.' : ''));
+        select('move-details').hidden = false;
+        select('move-physical-field').hidden = !moveToken;
+        moveSubmit.hidden = !moveToken;
+        moveSubmit.textContent = 'Konfirmasi ' + format(data.count) + ' Box Sudah Dipindahkan';
+        document.getElementById('stock-bulk-move-review-title').focus();
+    }
+
+    moveSearch?.addEventListener('submit', event => {
+        event.preventDefault();
+        if (!moveBusy) findDestinations();
+    });
+    moveTarget?.addEventListener('change', () => {
+        resetMoveReview();
+        select('move-preview').disabled = !moveTarget.value;
+    });
+    moveReviewForm?.addEventListener('submit', async event => {
+        event.preventDefault();
+        if (moveBusy || !moveTarget.value) return;
+        const palletId = moveTarget.value;
+        resetMoveReview();
+        moveBusy = true;
+        moveTarget.disabled = true;
+        select('move-preview').disabled = true;
+        select('move-preview').textContent = 'Memeriksa Box…';
+        try {
+            const data = await request(movePreview, {pallet_id: Number(palletId), box_numbers: [...selected]});
+            if (moveDialog.open) showMoveReview(data);
+        } catch (error) {
+            if (moveDialog.open) showMessage(select('move-error'), error.message);
+        } finally {
+            moveBusy = false;
+            moveTarget.disabled = false;
+            select('move-preview').disabled = !moveTarget.value;
+            select('move-preview').textContent = 'Tinjau Pemindahan';
+        }
+    });
+    select('move-close')?.addEventListener('click', () => {
+        if (!moveBusy) moveDialog.close();
+    });
+    moveDialog?.addEventListener('cancel', event => {
+        if (moveBusy) event.preventDefault();
+    });
+    moveDialog?.addEventListener('close', () => {
+        searchVersion++;
+        resetMoveReview();
+        select('move-open')?.focus();
+    });
+    physicalConfirmed?.addEventListener('change', () => {
+        moveSubmit.disabled = !moveToken || !physicalConfirmed.checked || moveBusy;
+    });
+    select('move-submit-form')?.addEventListener('submit', async event => {
+        event.preventDefault();
+        if (!moveToken || !physicalConfirmed.checked || moveBusy) return;
+        const error = select('move-error');
+        moveBusy = true;
+        moveTarget.disabled = true;
+        physicalConfirmed.disabled = true;
+        select('move-preview').disabled = true;
+        select('move-close').disabled = true;
+        moveSubmit.disabled = true;
+        showMessage(error, '');
+        try {
+            const result = await request(moveConfirm, {token: moveToken, confirmed: true});
+            selected.clear();
+            active = false;
+            save({...result, action: 'moved'});
+            window.location.reload();
+        } catch (failure) {
+            if (failure.status === 422) {
+                moveToken = null;
+                moveSubmit.hidden = true;
+                select('move-physical-field').hidden = true;
+            }
+            moveBusy = false;
+            moveTarget.disabled = false;
+            physicalConfirmed.disabled = false;
+            select('move-preview').disabled = !moveTarget.value;
+            select('move-close').disabled = false;
+            moveSubmit.disabled = !moveToken;
+            showMessage(error, failure.message);
+            error.focus();
+        }
+    });
+
     const results = document.getElementById('export-stock-results');
     if (results) new MutationObserver(render).observe(results, {childList: true});
     render();
 
     if (saved?.result) {
         const destination = select('result');
-        showMessage(destination, format(saved.result.count) + ' box berhasil dihapus. Referensi audit · ' + saved.result.reference);
+        const action = saved.result.action === 'moved' ? 'dipindahkan' : 'dihapus';
+        const target = saved.result.destination ? ' ke ' + saved.result.destination : '';
+        showMessage(destination, format(saved.result.count) + ' box berhasil ' + action + target + '. Referensi audit · ' + saved.result.reference);
         destination.focus();
         save();
     }

@@ -4,7 +4,12 @@
         <button type="button" class="btn btn-outline-secondary" data-bulk-paste-toggle
                 aria-expanded="false" aria-controls="stock-bulk-paste">Tempel Daftar ID</button>
         <button type="button" class="btn btn-outline-secondary" data-bulk-clear>Kosongkan Pilihan</button>
-        <button type="button" class="btn btn-primary" data-bulk-review disabled>Tinjau Penghapusan</button>
+        @if($canMoveBoxes)
+            <button type="button" class="btn btn-primary" data-bulk-move-open disabled>Pindahkan Box</button>
+        @endif
+        @if($canDeleteBoxes)
+            <button type="button" class="btn btn-outline-danger" data-bulk-review disabled>Tinjau Penghapusan</button>
+        @endif
     </div>
     <form id="stock-bulk-paste" class="stock-bulk-paste" data-bulk-paste hidden>
         <label for="stock-bulk-numbers" class="form-label">Daftar ID Box</label>

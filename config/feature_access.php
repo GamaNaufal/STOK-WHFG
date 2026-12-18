@@ -125,6 +125,13 @@ $config['lookups']['export.stock.index'] = ['export_stock_view'];
 $config['lookups']['export.stock.show'] = ['export_stock_view'];
 $config['lookups']['export.stock.pallet-boxes'] = ['export_stock_view'];
 $config['lookups']['export.stock.export'] = ['export_stock_export'];
+$config['features']['stock_box_move_batch'] = ['label' => 'Pindah Box Batch', 'group' => 'Warehouse', 'roles' => [], 'admin_only' => true,
+    'routes' => ['stock-view.box-move-batch-*', 'export.stock.box-move-batch-*']];
+foreach (['stock-view', 'export.stock'] as $stockRoute) {
+    foreach (['destinations', 'preview', 'confirm'] as $step) {
+        $config['lookups'][$stockRoute.'.box-move-batch-'.$step] = ['stock_box_move_batch'];
+    }
+}
 $config['lookups']['export.pallet-plans.edit'] = ['export_pallet_edit', 'export_pallet_finalize'];
 $config['action_dispatch'] = [
     'delivery.status' => ['field' => 'status', 'choices' => ['approved' => 'delivery_approve', 'rejected' => 'delivery_reject', 'correction' => 'delivery_correction']],

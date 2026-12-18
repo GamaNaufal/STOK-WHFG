@@ -132,9 +132,9 @@ class ExportStockReceivingService
         });
     }
 
-    private function placeValidated(int $boxId, array $data, User $actor, array $reusableLocations, bool $allowExpiredReturn, ?string $activityReference = null, array &$stockedParts = [], bool $receiptOnly = false): ExportStockBox
+    private function placeValidated(int $boxId, array $data, User $actor, array $reusableLocations, bool $allowExpiredReturn, ?string $activityReference = null, array &$stockedParts = [], bool $receiptOnly = false, bool $batchMove = false): ExportStockBox
     {
-        return app(ExportInventoryService::class)->transaction(function () use ($boxId, $data, $actor, $reusableLocations, $allowExpiredReturn, $activityReference, &$stockedParts, $receiptOnly) {
+        return app(ExportInventoryService::class)->transaction(function () use ($boxId, $data, $actor, $reusableLocations, $allowExpiredReturn, $activityReference, &$stockedParts, $receiptOnly, $batchMove) {
             $locationId = ! empty($data['location_id']) ? (int) $data['location_id'] : null;
             $palletId = ! empty($data['pallet_id']) ? (int) $data['pallet_id'] : null;
             $boxLimit = (int) ($data['box_limit'] ?? 0) ?: null;
@@ -189,6 +189,9 @@ class ExportStockReceivingService
             }
             if (($box->state === 'stored' && ! $source) || ($box->state === 'received' && $source)) {
                 $this->fail('box', 'Status penerimaan dan lokasi fisik box tidak konsisten.');
+            }
+            if ($batchMove && ! $source) {
+                $this->fail('box', 'Box harus sudah berada pada pallet fisik.');
             }
             app(ExportPickingService::class)->assertCanPlace($box, $commitment, $actor);
             $selected = null;
@@ -284,14 +287,30 @@ class ExportStockReceivingService
             if ($activityReference !== null) {
                 $audit += ['activity_reference' => $activityReference] + $box->only(['part_number', 'pcs_quantity']);
             }
-            AuditService::record('export_stock_placement', 'placed', 'ExportStockBox', $box->id, $actor->id,
-                $before, $audit, 'Penempatan fisik box ekspor dikonfirmasi.');
+            if ($batchMove) {
+                StockBoxMoveBatch::recordMove('ExportStockBox', $box->id, [
+                    'number' => $box->box_number, 'part' => $box->part_number, 'pcs' => $box->pcs_quantity,
+                    'source' => ['label' => $source->number, 'location' => $source->location_code],
+                ], ['label' => $target->number, 'location' => $target->location_code], $activityReference, $actor);
+            } else {
+                AuditService::record('export_stock_placement', 'placed', 'ExportStockBox', $box->id, $actor->id,
+                    $before, $audit, 'Penempatan fisik box ekspor dikonfirmasi.');
+            }
             if (! $commitment && $before['state'] === 'received') {
                 $stockedParts[(int) $box->part_setting_id] = true;
             }
 
             return $box->fresh();
         });
+    }
+
+    /** Move physically stored spare boxes after the admin review is revalidated under the inventory mutex. */
+    public function moveStoredBatch(array $rows, int $targetId, string $reference, User $actor): void
+    {
+        foreach ($rows as $row) {
+            $this->placeValidated($row['id'], ['revision' => $row['version'], 'pallet_id' => $targetId,
+                'request_token' => (string) Str::uuid()], $actor, [], false, $reference, receiptOnly: true, batchMove: true);
+        }
     }
 
     /** @return array<int, int> Location IDs mapped to the pallets created for them. */

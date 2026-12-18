@@ -36,9 +36,15 @@ class ExportPalletPrintController extends Controller
         if ($context['planned']) {
             return $plans->pallets($context['delivery'], $context['planned']->id, $returnUrl);
         }
-        $items = $physical->boxes()->orderBy('part_number')->get()->groupBy(fn ($box) => $box->part_number.'|'.$box->pcs_quantity)
-            ->map(fn ($boxes) => (object) ['part_number' => $boxes->first()->part_number,
-                'pcs_per_box' => $boxes->first()->pcs_quantity, 'box_quantity' => $boxes->count()]);
+        $items = $physical->boxes()->with('fulfillment.plannedItem.pallet.palletPlan.deliveryPlan.items')
+            ->orderBy('part_number')->orderBy('id')->get()->map(function ($box) {
+                $delivery = $box->fulfillment?->plannedItem?->pallet?->palletPlan?->deliveryPlan;
+                $item = $delivery?->items->firstWhere('part_setting_id', $box->part_setting_id);
+
+                return ['label_number' => $box->part_number, 'part_number' => $item?->printPartNumber($box->part_number) ?? $box->part_number,
+                    'pcs_per_box' => $box->pcs_quantity];
+            })->groupBy(fn ($item) => json_encode($item, JSON_THROW_ON_ERROR))
+            ->map(fn ($boxes) => (object) ($boxes->first() + ['box_quantity' => $boxes->count()]));
 
         return response()->view('export.print.spare-pallet', $context + [
             'items' => $items, 'boxCount' => $items->sum('box_quantity'),

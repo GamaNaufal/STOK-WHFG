@@ -48,10 +48,12 @@
 
 @include('shared.stock-view.partials.toolbar')
 @php
-    $canSelectBoxes = $viewMode === 'box_id' && auth()->user()->canAccess('stock_delete_box');
+    $canDeleteBoxes = auth()->user()->canAccess('stock_delete_box');
+    $canMoveBoxes = auth()->user()->canAccess('stock_box_move_batch');
+    $canSelectBoxes = $viewMode === 'box_id' && ($canDeleteBoxes || $canMoveBoxes);
 @endphp
 @if($canSelectBoxes)
-    @include('shared.partials.stock-bulk-delete-dialog', ['routePrefix' => 'stock-view.box-delete-batch'])
+    @include('shared.partials.stock-bulk-delete-dialog', ['routePrefix' => 'stock-view.box-delete-batch', 'moveRoutePrefix' => 'stock-view.box-move-batch'])
 @endif
 
 <div class="row mb-4 g-3">

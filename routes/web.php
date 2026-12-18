@@ -136,6 +136,11 @@ Route::middleware(['auth', 'active', 'features'])->group(function () {
         Route::post('stock/damaged-replacements/{replacement}', [$stockAdmin, 'assignDamagedReplacement'])->whereNumber('replacement')->name('stock.damaged-assign');
         Route::post('stock/box-deletions/preview', [$stockAdmin, 'previewBoxDeletion'])->name('stock.box-delete-batch-preview');
         Route::post('stock/box-deletions', [$stockAdmin, 'deleteBoxBatch'])->name('stock.box-delete-batch-confirm');
+        Route::controller(\App\Http\Controllers\StockBoxMoveBatchController::class)->group(function () {
+            Route::get('stock/box-moves/destinations', 'destinations')->defaults('scope', 'export')->name('stock.box-move-batch-destinations');
+            Route::post('stock/box-moves/preview', 'preview')->defaults('scope', 'export')->name('stock.box-move-batch-preview');
+            Route::post('stock/box-moves', 'confirm')->defaults('scope', 'export')->name('stock.box-move-batch-confirm');
+        });
         Route::get('stock/pallets/{pallet}/manage', [$stockAdmin, 'pallet'])->whereNumber('pallet')->name('stock.pallet-manage');
         Route::patch('stock/pallets/{pallet}/limit', [$stockAdmin, 'updatePalletLimit'])->whereNumber('pallet')->name('stock.pallet-limit');
         Route::delete('stock/pallets/{pallet}', [$stockAdmin, 'deletePallet'])->whereNumber('pallet')->name('stock.pallet-delete');
@@ -287,6 +292,11 @@ Route::middleware(['auth', 'active', 'features'])->group(function () {
     Route::group([], function () {
         Route::post('/stock-view/box-deletions/preview', [StockViewController::class, 'previewBoxDeletion'])->name('stock-view.box-delete-batch-preview');
         Route::post('/stock-view/box-deletions', [StockViewController::class, 'deleteBoxBatch'])->name('stock-view.box-delete-batch-confirm');
+        Route::controller(\App\Http\Controllers\StockBoxMoveBatchController::class)->group(function () {
+            Route::get('/stock-view/box-moves/destinations', 'destinations')->defaults('scope', 'local')->name('stock-view.box-move-batch-destinations');
+            Route::post('/stock-view/box-moves/preview', 'preview')->defaults('scope', 'local')->name('stock-view.box-move-batch-preview');
+            Route::post('/stock-view/box-moves', 'confirm')->defaults('scope', 'local')->name('stock-view.box-move-batch-confirm');
+        });
         Route::delete('/stock-view/boxes/{boxId}', [StockViewController::class, 'deleteBox'])->name('stock-view.box-delete');
         Route::delete('/stock-view/pallets/{palletId}', [StockViewController::class, 'deletePallet'])->name('stock-view.pallet-delete');
     });

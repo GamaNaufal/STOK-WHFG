@@ -2,6 +2,8 @@
 
 namespace App\Services;
 
+use Illuminate\Database\Eloquent\Collection;
+
 class ExportPlacementGuideService
 {
     public function prepare(array $data, ?string $destination, array $assignments = []): array
@@ -63,7 +65,11 @@ class ExportPlacementGuideService
         if ($data['receipt']['qa'] > 0) {
             $warnings[] = $data['receipt']['qa'].' box terkait penanganan QA. Lihat rincian box pada transaksi.';
         }
+        $deliveries = new Collection($data['groups']->pluck('delivery')->filter()->unique('id')->all());
+        $itemsByDelivery = $deliveries->loadMissing('items')
+            ->mapWithKeys(fn ($delivery) => [$delivery->id => $delivery->items->keyBy('part_setting_id')]);
         foreach ($data['groups'] as $group) {
+            $deliveryItems = $itemsByDelivery->get($group['delivery']?->id);
             foreach ($group['boxes'] as $box) {
                 if ($group['qa']->has($box->id) || ($group['redirected'] ?? collect())->contains('id', $box->id)) {
                     continue;
@@ -94,7 +100,9 @@ class ExportPlacementGuideService
                     $place = ['pallet' => $box->currentPallet?->display_name ?? 'Pallet cadangan', 'location' => $box->currentPallet?->location_code];
                 }
                 $segments[$key] ??= $place + ['load' => null, 'delivery' => $group['delivery'], 'rows' => []];
-                $segments[$key]['rows'][] = ['box' => $box, 'pending' => $pending,
+                $part = $deliveryItems?->get($box->part_setting_id);
+                $segments[$key]['rows'][] = ['box' => $box,
+                    'part_number' => $part?->printPartNumber($box->part_number) ?? $box->part_number, 'pending' => $pending,
                     'waiting_for_review' => $box->fulfillment?->awaitsQueueAcknowledgment() ?? false];
             }
         }

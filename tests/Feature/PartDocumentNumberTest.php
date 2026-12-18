@@ -4,8 +4,11 @@ namespace Tests\Feature;
 
 use App\Models\AuditLog;
 use App\Models\ExportDeliveryPlan;
+use App\Models\ExportMasterLocation;
 use App\Models\PartSetting;
 use App\Models\User;
+use App\Services\ExportPalletPlanningService;
+use App\Services\ExportStockReceivingService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Str;
 use Tests\TestCase;
@@ -159,25 +162,59 @@ class PartDocumentNumberTest extends TestCase
         $this->assertDatabaseCount('part_document_numbers', 0);
     }
 
-    public function test_label_receipt_fulfills_document_delivery_with_same_identity_and_prints_original_document(): void
+    public function test_export_prints_prefer_the_saved_delivery_code_and_fall_back_to_the_scanned_label(): void
     {
         $this->post(route('part-settings.store'), $this->master())->assertSessionHasNoErrors();
         $part = PartSetting::sole();
-        $box = app(\App\Services\ExportStockReceivingService::class)->receive([
+        $receiving = app(ExportStockReceivingService::class);
+        $box = $receiving->receive([
             'box_number' => '98120001', 'part_number' => 'P71005079', 'receive_token' => (string) Str::uuid(),
-        ], auth()->user(), false);
+        ], auth()->user());
+        $source = ExportMasterLocation::create(['code' => 'MAP-STOCK']);
+        $box = $receiving->place($box->id, ['revision' => $box->revision, 'location_id' => $source->id,
+            'request_token' => (string) Str::uuid()], auth()->user());
         $this->post(route('export.delivery-plans.store'), $this->plan(['items' => [['part_number' => '7100-5079', 'pcs_quantity' => 1000]]]))
             ->assertSessionHasNoErrors();
         $plan = ExportDeliveryPlan::sole();
-        $location = \App\Models\ExportMasterLocation::create(['code' => 'MAP-TEST']);
-        app(\App\Services\ExportPalletPlanningService::class)->save($plan->id, ['revision' => 0, 'delivery_revision' => 1, 'action' => 'finalize',
+        $location = ExportMasterLocation::create(['code' => 'MAP-TEST']);
+        $planning = app(ExportPalletPlanningService::class)->save($plan->id, ['revision' => 0, 'delivery_revision' => 1, 'action' => 'finalize',
             'pallets' => [['master_location_id' => $location->id, 'items' => [['part_setting_id' => $part->id, 'box_quantity' => 1]]]],
         ], auth()->user());
         $this->assertDatabaseHas('export_fulfillment_boxes', ['export_stock_box_id' => $box->id, 'part_setting_id' => $part->id]);
         $this->assertSame($part->id, $box->fresh()->part_setting_id);
         $this->assertSame('P71005079', $box->fresh()->part_number);
         $this->assertSame(1000, $box->fresh()->pcs_quantity);
-        $this->get(route('export.delivery-plans.print', $plan))->assertOk()->assertSee('7100-5079')->assertSee('Label / scan: P71005079');
+
+        $pallet = $planning->pallets()->sole();
+        $notice = $box->fresh()->fulfillment->allocationNotice;
+        $docUrl = route('export.delivery-plans.print', $plan);
+        $palletUrl = route('export.pallet-print.planned.details', [$plan, $pallet]);
+        $guideUrl = route('export.fulfillment.placement.print', [$notice, $pallet]);
+        $spareUrl = route('export.pallet-print.physical.details', $box->current_pallet_id);
+        $part->documentNumbers()->where('document_number', '7100-5079')->delete();
+
+        $this->get($docUrl)->assertOk()->assertSee('7100-5079')->assertSee('Label / scan: P71005079');
+        $this->get($palletUrl)->assertOk()->assertSee('<th scope="row">7100-5079</th>', false)->assertDontSee('P71005079');
+        $this->get($guideUrl)->assertOk()->assertSee('<td>7100-5079</td>', false)->assertDontSee('P71005079');
+
+        $unreserved = $receiving->receive([
+            'box_number' => '98120003', 'part_number' => 'P71005079', 'receive_token' => (string) Str::uuid(),
+        ], auth()->user());
+        $this->get(route('export.receiving.transactions.legacy-print', $unreserved))->assertOk()
+            ->assertSee('<td>P71005079</td>', false)->assertDontSee('7100-5079');
+        $receiving->place($unreserved->id, ['revision' => $unreserved->revision, 'pallet_id' => $box->current_pallet_id,
+            'request_token' => (string) Str::uuid()], auth()->user());
+        $this->get($spareUrl)->assertOk()->assertViewHas('items', fn ($items) =>
+            $items->pluck('box_quantity', 'part_number')->all() === ['7100-5079' => 1, 'P71005079' => 1]);
+
+        foreach ([null, '   '] as $blankDocumentNumber) {
+            $plan->items()->update(['document_part_number' => $blankDocumentNumber]);
+            $this->get($docUrl)->assertOk()->assertSee('P71005079')->assertDontSee('7100-5079')->assertDontSee('Label / scan');
+            $this->get($palletUrl)->assertOk()->assertSee('<th scope="row">P71005079</th>', false);
+            $this->get($guideUrl)->assertOk()->assertSee('<td>P71005079</td>', false);
+            $this->get($spareUrl)->assertOk()->assertViewHas('items', fn ($items) =>
+                $items->pluck('box_quantity', 'part_number')->all() === ['P71005079' => 2]);
+        }
     }
 
     public function test_additive_migration_preserves_populated_master_box_and_historical_delivery(): void

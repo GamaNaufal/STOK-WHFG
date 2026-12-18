@@ -1,5 +1,7 @@
 @php
-    $canSelectBoxes = $filters['mode'] === 'box' && auth()->user()->canAccess('export_stock_delete_box');
+    $canDeleteBoxes = auth()->user()->canAccess('export_stock_delete_box');
+    $canMoveBoxes = auth()->user()->canAccess('stock_box_move_batch');
+    $canSelectBoxes = $filters['mode'] === 'box' && ($canDeleteBoxes || $canMoveBoxes);
     $sortRoute = 'export.stock.index';
     $sortParams = \Illuminate\Support\Arr::except($filters, ['box_sort']);
     $sortParam = 'sort';

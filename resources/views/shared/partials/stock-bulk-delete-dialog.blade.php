@@ -1,9 +1,15 @@
-<div id="stock-bulk-delete" data-preview="{{ route($routePrefix.'-preview') }}"
-     data-confirm="{{ route($routePrefix.'-confirm') }}" data-csrf="{{ csrf_token() }}"
+<div id="stock-bulk-delete" data-csrf="{{ csrf_token() }}"
+     @if($canDeleteBoxes) data-preview="{{ route($routePrefix.'-preview') }}" data-confirm="{{ route($routePrefix.'-confirm') }}" @endif
+     @if($canMoveBoxes)
+         data-move-destinations="{{ route($moveRoutePrefix.'-destinations') }}"
+         data-move-preview="{{ route($moveRoutePrefix.'-preview') }}"
+         data-move-confirm="{{ route($moveRoutePrefix.'-confirm') }}"
+     @endif
      data-storage-key="stock-box-deletion.{{ auth()->id() }}.{{ $routePrefix }}"
      data-limit="{{ \App\Services\StockBoxDeletionBatch::LIMIT }}">
     <p class="alert alert-success" data-bulk-result role="status" tabindex="-1" hidden></p>
-    <dialog class="stock-bulk-dialog" aria-labelledby="stock-bulk-title">
+    @if($canDeleteBoxes)
+    <dialog class="stock-bulk-dialog" aria-labelledby="stock-bulk-title" data-bulk-delete-dialog>
         <form data-bulk-confirm>
             <h2 class="h5" id="stock-bulk-title" tabindex="-1">Tinjau Penghapusan Box</h2>
             <p data-bulk-summary></p>
@@ -25,4 +31,8 @@
             </div>
         </form>
     </dialog>
+    @endif
+    @if($canMoveBoxes)
+        @include('shared.partials.stock-bulk-move-dialog')
+    @endif
 </div>

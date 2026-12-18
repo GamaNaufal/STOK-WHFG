@@ -43,8 +43,12 @@
         <p class="stock-scope-note">Ringkasan mengikuti customer, nomor part, pencarian dan lokasi, sebelum filter kategori atau keterikatan delivery.</p>
         <div id="stock-customer-readiness" aria-busy="false">@include('export.stock.customer-readiness')</div>
     </section>
-    @if(auth()->user()->canAccess('export_stock_delete_box'))
-        @include('shared.partials.stock-bulk-delete-dialog', ['routePrefix' => 'export.stock.box-delete-batch'])
+    @php
+        $canDeleteBoxes = auth()->user()->canAccess('export_stock_delete_box');
+        $canMoveBoxes = auth()->user()->canAccess('stock_box_move_batch');
+    @endphp
+    @if($canDeleteBoxes || $canMoveBoxes)
+        @include('shared.partials.stock-bulk-delete-dialog', ['routePrefix' => 'export.stock.box-delete-batch', 'moveRoutePrefix' => 'export.stock.box-move-batch'])
     @endif
     <section class="plan-panel">
         <form method="GET" action="{{ route('export.stock.index') }}" id="export-stock-filters" class="stock-toolbar" aria-label="Pencarian dan filter stok ekspor">
@@ -126,7 +130,7 @@
 @endsection
 @section('scripts')
 @vite('resources/js/export-stock-receiving.js')
-@if(auth()->user()->canAccess('export_stock_delete_box'))
+@if($canDeleteBoxes || $canMoveBoxes)
     <script defer src="{{ asset('js/pages/stock-bulk-delete.js') }}?v={{ filemtime(public_path('js/pages/stock-bulk-delete.js')) }}"></script>
 @endif
 @endsection

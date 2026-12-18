@@ -140,6 +140,7 @@
                         <option value="{{ $action }}" {{ $filters['action'] === $action ? 'selected' : '' }}>{{ \App\Support\AuditLogPresenter::actionLabel($action) }}</option>
                     @endforeach
                     <option value="box_updated_by_admin_warehouse" {{ $filters['action'] === 'box_updated_by_admin_warehouse' ? 'selected' : '' }}>Edit Box (Admin Warehouse)</option>
+                    <option value="box_moved_batch" {{ $filters['action'] === 'box_moved_batch' ? 'selected' : '' }}>Pindah Box Batch</option>
                     <option value="box_deleted_by_stock_view" {{ $filters['action'] === 'box_deleted_by_stock_view' ? 'selected' : '' }}>Hapus Box (Stock View)</option>
                     <option value="pallet_deleted_by_stock_view" {{ $filters['action'] === 'pallet_deleted_by_stock_view' ? 'selected' : '' }}>Hapus Pallet (Stock View)</option>
                 </select>
