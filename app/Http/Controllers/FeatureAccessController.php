@@ -24,6 +24,8 @@ class FeatureAccessController extends Controller
             'selectedRole' => $role,
             'features' => $this->featuresForRole($role),
             'selected' => $access->permissions($role),
+            'dashboardMode' => $access->dashboardMode($role),
+            'dashboardModes' => RoleFeatureAccess::DASHBOARD_MODES,
         ]);
     }
 
@@ -53,6 +55,7 @@ class FeatureAccessController extends Controller
             'permissions' => ['present', 'array'],
             'permissions_version' => ['sometimes', 'integer', 'in:2'],
             'permissions.*' => ['string', 'distinct', Rule::in($editable)],
+            'dashboard_mode' => ['sometimes', 'required', 'string', Rule::in(array_keys(RoleFeatureAccess::DASHBOARD_MODES))],
         ]);
         $permissions = array_values($validated['permissions']);
         if (!$request->has('permissions_version')) {
@@ -72,14 +75,18 @@ class FeatureAccessController extends Controller
             $role = $validated['role'];
             $record = RoleFeatureAccess::firstOrCreate(['role' => $role], ['permissions' => $access->defaults($role)]);
             $record = RoleFeatureAccess::whereKey($record->id)->lockForUpdate()->firstOrFail();
-            $previous = $record->permissions;
-            $record->update(['permissions' => $permissions, 'permissions_version' => GranularFeaturePermissions::VERSION]);
+            $previous = ['role' => $role, 'permissions' => $record->permissions, 'dashboard_mode' => $record->effectiveDashboardMode()];
+            $record->update([
+                'permissions' => $permissions,
+                'permissions_version' => GranularFeaturePermissions::VERSION,
+                'dashboard_mode' => $validated['dashboard_mode'] ?? $record->dashboard_mode,
+            ]);
             // Fail the transaction if its audit record cannot be saved.
             AuditLog::create([
                 'type' => 'role_feature_access', 'action' => 'updated',
                 'model' => 'RoleFeatureAccess', 'model_id' => $record->id,
-                'old_values' => json_encode(['role' => $role, 'permissions' => $previous]),
-                'new_values' => json_encode(['role' => $role, 'permissions' => $permissions]),
+                'old_values' => json_encode($previous),
+                'new_values' => json_encode(['role' => $role, 'permissions' => $permissions, 'dashboard_mode' => $record->effectiveDashboardMode()]),
                 'description' => 'Hak akses role '.config('feature_access.roles')[$role].' diperbarui.',
                 'user_id' => $request->user()->id, 'ip_address' => $request->ip(),
                 'user_agent' => $request->userAgent(),

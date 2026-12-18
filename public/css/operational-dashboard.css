@@ -135,6 +135,7 @@
 .od-panel-header .od-eyebrow { font-size:.58rem; }
 .od-body { padding:1.25rem; }
 .od-insights { display:grid; grid-template-columns:1fr 1fr; gap:1rem; margin:.25rem 0 .75rem; }
+.od-insights-single { grid-template-columns:minmax(0,1fr); }
 .od-insights .od-panel { margin-bottom:1rem; }
 .od-stock-bar { display:flex; height:.85rem; gap:.2rem; border-radius:1rem; overflow:hidden; background:#edf2ee; margin:.25rem 0 1.1rem; }
 .od-stock-segment { display:block; width:var(--share); background:var(--od-teal); border-radius:.15rem; }

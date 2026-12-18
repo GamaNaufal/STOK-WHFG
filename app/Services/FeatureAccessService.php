@@ -9,6 +9,36 @@ use Illuminate\Support\Facades\Route;
 
 class FeatureAccessService
 {
+    private function roleSettings(string $role): array
+    {
+        // Cache only in this HTTP request, so changes apply on the next request.
+        $attributes = request()->attributes;
+        $key = 'feature_access.'.$role;
+        if (! $attributes->has($key)) {
+            $record = RoleFeatureAccess::where('role', $role)->first();
+            $permissions = $record?->permissions ?? $this->defaults($role);
+            if ($record && (int) ($record->permissions_version ?? 1) < GranularFeaturePermissions::VERSION) {
+                $permissions = GranularFeaturePermissions::expand($role, $permissions);
+            }
+
+            $attributes->set($key, [
+                'permissions' => $permissions,
+                'dashboard_mode' => $record?->effectiveDashboardMode() ?? RoleFeatureAccess::defaultDashboardMode($role),
+            ]);
+        }
+
+        return $attributes->get($key);
+    }
+
+    public function dashboardMode(string $role): string
+    {
+        if ($role === 'admin') {
+            return RoleFeatureAccess::DASHBOARD_ANALYTICS;
+        }
+
+        return $this->roleSettings($role)['dashboard_mode'];
+    }
+
     public function defaults(string $role): array
     {
         return array_keys(array_filter(config('feature_access.features'),
@@ -17,18 +47,7 @@ class FeatureAccessService
 
     public function permissions(string $role): array
     {
-        // Cache only in this HTTP request, so revocation applies on the next request.
-        $key = 'feature_access.'.$role;
-        if (! request()->attributes->has($key)) {
-            $record = RoleFeatureAccess::where('role', $role)->first();
-            $permissions = $record?->permissions ?? $this->defaults($role);
-            if ($record && (int) ($record->permissions_version ?? 1) < GranularFeaturePermissions::VERSION) {
-                $permissions = GranularFeaturePermissions::expand($role, $permissions);
-            }
-            request()->attributes->set($key, $permissions);
-        }
-
-        return request()->attributes->get($key);
+        return $this->roleSettings($role)['permissions'];
     }
 
     public function allows(?User $user, string $key): bool
@@ -47,6 +66,9 @@ class FeatureAccessService
             return false;
         }
         if (! in_array($key, $this->permissions($user->role), true)) {
+            return false;
+        }
+        if ($key === 'dashboard_details' && $this->dashboardMode($user->role) !== RoleFeatureAccess::DASHBOARD_ANALYTICS) {
             return false;
         }
         foreach ($feature['requires'] ?? [] as $dependency) {

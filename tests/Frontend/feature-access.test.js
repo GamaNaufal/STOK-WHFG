@@ -37,6 +37,7 @@ function setup() {
     const selectAll = element();
     const clearAll = element();
     const search = element({value: ''});
+    const dashboard = element({value: 'role', selectedOptions: [{textContent: 'Dashboard per Role'}]});
     const searchStatus = element();
     const expandGroups = element();
     const collapseGroups = element();
@@ -49,6 +50,7 @@ function setup() {
         selectAllFeatures: selectAll,
         clearAllFeatures: clearAll,
         accessPermissionSearch: search,
+        accessDashboardMode: dashboard,
         accessSearchStatus: searchStatus,
         expandAccessGroups: expandGroups,
         collapseAccessGroups: collapseGroups,
@@ -73,11 +75,29 @@ function setup() {
         WarehouseAlert: { confirm(options) { alerts.push(options); } },
     });
 
-    return { schedule, picking, split, stock, selectedCount, changeStatus, deliveryCount,
+    return { schedule, picking, split, stock, selectedCount, changeStatus, deliveryCount, dashboard,
         selectAll, clearAll, form, alerts, saveButton, windowEvents, search, rows, groups,
         searchStatus, expandGroups, collapseGroups, groupControls,
         get submitted() { return submitted; } };
 }
+
+test('dashboard choice is saved independently of the permission checkboxes', () => {
+    const ui = setup();
+    ui.dashboard.value = 'analytics';
+    ui.dashboard.selectedOptions = [{textContent: 'Dashboard Analitik'}];
+    ui.dashboard.events.change();
+    assert.equal(ui.changeStatus.textContent, '1 pilihan belum disimpan.');
+    assert.equal(ui.selectedCount.textContent, '2 dari 4 fitur dipilih');
+    const submit = { preventDefault() { this.prevented = true; } };
+    ui.form.events.submit(submit);
+    assert.equal(submit.prevented, true);
+    assert.match(ui.alerts[0].warningItems[0], /Dashboard Analitik/);
+    assert.equal(ui.submitted, 0);
+    ui.alerts[0].onConfirm();
+    assert.equal(ui.submitted, 1);
+    ui.clearAll.events.click();
+    assert.equal(ui.dashboard.value, 'analytics');
+});
 
 test('dependent permissions follow their required parent and counts stay accurate', () => {
     const ui = setup();

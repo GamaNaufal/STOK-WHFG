@@ -5,6 +5,8 @@ document.addEventListener('DOMContentLoaded', () => {
     const boxes = [...form.querySelectorAll('.feature-checkbox:not(:disabled)')];
     const byKey = new Map(boxes.map((box) => [box.value, box]));
     const initial = new Map(boxes.map((box) => [box.value, box.checked]));
+    const dashboard = document.getElementById('accessDashboardMode');
+    const initialDashboard = dashboard?.value;
     const selectedCount = document.getElementById('accessSelectedCount');
     const changeStatus = document.getElementById('accessChangeStatus');
     const saveButton = document.getElementById('saveFeatureAccess');
@@ -53,7 +55,9 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 
     const dependencies = (box) => JSON.parse(box.dataset.requires || '[]');
-    const changedCount = () => boxes.filter((box) => box.checked !== initial.get(box.value)).length;
+    const permissionChanges = () => boxes.filter((box) => box.checked !== initial.get(box.value)).length;
+    const dashboardChanged = () => dashboard?.value !== initialDashboard;
+    const changedCount = () => permissionChanges() + Number(dashboardChanged());
     const checkedCount = () => boxes.filter((box) => box.checked).length;
 
     function updateStatus() {
@@ -95,6 +99,7 @@ document.addEventListener('DOMContentLoaded', () => {
         else clearDependents(box.value);
         updateStatus();
     }));
+    dashboard?.addEventListener('change', updateStatus);
 
     document.getElementById('selectAllFeatures').addEventListener('click', () => {
         boxes.forEach((box) => { box.checked = true; });
@@ -118,15 +123,20 @@ document.addEventListener('DOMContentLoaded', () => {
         event.preventDefault();
         const roleLabel = document.createElement('span');
         roleLabel.textContent = form.dataset.roleLabel || 'peran ini';
-        const warningItems = checkedCount() === 0
-            ? ['Semua fitur yang dapat diatur untuk peran ini akan dinonaktifkan.']
-            : [`${checkedCount()} dari ${boxes.length} fitur akan tersedia untuk peran ini.`];
-        warningItems.push('Fitur yang tidak dipilih tidak dapat digunakan oleh akun dengan peran ini.');
-        warningItems.push('Perubahan berlaku pada permintaan berikutnya. Dashboard dan profil tetap tersedia.');
+        const warningItems = [];
+        if (dashboardChanged()) {
+            warningItems.push(`${dashboard.selectedOptions[0].textContent.trim()} akan dibuka untuk peran ini.`);
+        }
+        if (permissionChanges()) {
+            warningItems.push(checkedCount() === 0
+                ? 'Semua fitur yang dapat diatur untuk peran ini akan dinonaktifkan.'
+                : `${checkedCount()} dari ${boxes.length} fitur akan tersedia untuk peran ini.`);
+        }
+        warningItems.push('Perubahan berlaku pada permintaan berikutnya.');
 
         WarehouseAlert.confirm({
             title: 'Simpan perubahan hak akses?',
-            message: `Pengaturan untuk <strong>${roleLabel.innerHTML}</strong> akan menggantikan daftar izin sebelumnya.`,
+            message: `Pengaturan baru akan berlaku untuk <strong>${roleLabel.innerHTML}</strong>.`,
             warningItems,
             confirmText: 'Ya, simpan akses',
             onConfirm: () => {

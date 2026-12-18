@@ -7,10 +7,11 @@ use App\Models\StockLocation;
 use App\Models\DeliveryOrder;
 use App\Models\DeliveryIssue;
 use App\Models\DeliveryPickSession;
+use App\Models\RoleFeatureAccess;
 use App\Services\OperationalDashboardService;
 use App\Services\ExpiredBoxService;
+use App\Services\FeatureAccessService;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 
 class DashboardController extends Controller
@@ -128,15 +129,15 @@ class DashboardController extends Controller
         ];
     }
 
-    public function index(Request $request)
+    public function index(Request $request, FeatureAccessService $access)
     {
-        $user = Auth::user();
-        $userRole = $user->role;
-        if ($userRole === 'export_operator') {
-            return view('export.dashboard');
-        }
-        if ($userRole === 'supervisi' || ($userRole === 'admin' && $request->expectsJson())) {
+        $userRole = $request->user()->role;
+        $analytics = $access->dashboardMode($userRole) === RoleFeatureAccess::DASHBOARD_ANALYTICS;
+        if ($analytics && ($userRole !== 'admin' || $request->expectsJson())) {
             return $this->operational($request, compact('userRole'));
+        }
+        if ($userRole === 'export_operator') {
+            return response()->view('export.dashboard')->header('Cache-Control', 'private, no-store');
         }
 
         $stats = [];
@@ -175,6 +176,17 @@ class DashboardController extends Controller
                 'total_orders' => DeliveryOrder::count(),
                 'total_stok_pcs' => $stockSummaryTotals['total_pcs'],
                 'total_stok_items' => $stockSummaryTotals['total_items'],
+            ];
+        }
+        elseif ($userRole === 'supervisi') {
+            $stats = [
+                'role_label' => 'Supervisi',
+                'total_pallets' => Pallet::count(),
+                'total_pcs' => $stockSummaryTotals['total_pcs'],
+                'total_locations' => StockLocation::distinct('warehouse_location')->count(),
+                'total_orders' => DeliveryOrder::count(),
+                'completed_orders_today' => DeliveryOrder::where('status', 'completed')->whereDate('created_at', today())->count(),
+                'total_deliveries' => DeliveryPickSession::count(),
             ];
         }
         // ADMIN WAREHOUSE
@@ -226,11 +238,11 @@ class DashboardController extends Controller
                 'expired_boxes' => $expiredBoxesCount,
             ];
 
-            // Admin Utama uses the same operational dashboard as Supervisi.
+            // Admin Utama uses the operational dashboard.
             // Retain existing stock statistics and expiry synchronization above.
             return $this->operational($request, compact('stats', 'userRole'));
         }
 
-        return view('shared.dashboard', compact('stats', 'userRole'));
+        return response()->view('shared.dashboard', compact('stats', 'userRole'))->header('Cache-Control', 'private, no-store');
     }
 }

@@ -13,6 +13,21 @@ Terakhir diverifikasi dari source code: 18 Desember 2026 (pembaruan inkremental)
   serta database, checkout rilis, build Vite, pemeriksaan migrasi, pemeriksaan
   aplikasi, cache Artisan, lalu `artisan up`.
 
+**Pilihan dashboard per peran, 18 Desember 2026**
+
+- Admin Utama mengatur **Dashboard yang dibuka** di **Administrasi > Hak Akses**
+  untuk setiap peran yang dapat diedit. Pilihan Dashboard Analitik memberi
+  ringkasan stok dan delivery Lokal serta Ekspor. Pilihan Dashboard per Role
+  membuka ringkasan dan akses cepat sesuai peran.
+- Pilihan berlaku untuk seluruh akun dalam peran itu pada permintaan berikutnya
+  dan tercatat di Audit Trail. Setelan bawaan memakai Dashboard Analitik untuk
+  Admin Utama dan Supervisi, serta Dashboard per Role untuk peran lain. Admin
+  Utama tetap membuka Dashboard Analitik.
+- Rincian analitik memerlukan mode Dashboard Analitik dan izin rincian.
+  Tombol unduh Excel mengikuti izin unduh laporan operasional. Migrasi
+  `2026_12_18_000001_add_dashboard_mode_to_role_feature_access` menambahkan
+  setelan dashboard yang boleh kosong agar data lama tetap memakai nilai bawaan.
+
 **Clipboard pada scan Delivery Lokal, 18 Desember 2026**
 
 - Halaman Picking Verification dan Scan Final Delivery Lokal menolak

@@ -70,6 +70,62 @@ class FeatureAccessManagementTest extends TestCase
             ->get(route('box-not-full.approvals'))->assertOk();
     }
 
+    public function test_admin_can_select_analytics_for_a_role_without_granting_details_or_exports(): void
+    {
+        $admin = User::factory()->create(['role' => 'admin']);
+        $first = User::factory()->create(['role' => 'export_operator']);
+        $second = User::factory()->create(['role' => 'export_operator']);
+        $this->actingAs($first)->get(route('dashboard'))->assertOk()->assertViewIs('export.dashboard');
+
+        $this->actingAs($admin)->get(route('access.index', ['role' => 'export_operator']))
+            ->assertOk()->assertSee('Dashboard Analitik')->assertSee('Dashboard per Role')
+            ->assertViewHas('dashboardMode', 'role');
+        $this->put(route('access.update'), [
+            'role' => 'export_operator', 'permissions' => [], 'permissions_version' => 2, 'dashboard_mode' => 'analytics',
+        ])->assertSessionHasNoErrors();
+        $audit = AuditLog::where('type', 'role_feature_access')->latest('id')->firstOrFail();
+        $this->assertSame('role', $audit->getOldValuesArray()['dashboard_mode']);
+        $this->assertSame('analytics', $audit->getNewValuesArray()['dashboard_mode']);
+        $this->assertSame([], $audit->getNewValuesArray()['permissions']);
+
+        foreach ([$first, $second] as $operator) {
+            $this->actingAs($operator)->get(route('dashboard', ['show_details' => 1]))
+                ->assertOk()->assertViewIs('shared.operational-dashboard')->assertViewMissing('auditLogs')
+                ->assertDontSee('data-analytics-details', false)->assertDontSee('data-report-export', false);
+            $this->getJson(route('dashboard', ['scope' => 'export']))
+                ->assertOk()->assertJsonPath('title', 'Dashboard Analitik - Warehouse FG');
+            $this->getJson(route('dashboard.details'))->assertForbidden();
+            $this->get(route('reports.operational.export'))->assertForbidden();
+        }
+
+        $this->savePermissions('export_operator', []);
+        $this->assertSame('analytics', RoleFeatureAccess::where('role', 'export_operator')->sole()->dashboard_mode);
+
+        $this->put(route('access.update'), [
+            'role' => 'export_operator', 'permissions' => [], 'permissions_version' => 2, 'dashboard_mode' => 'role',
+        ])->assertSessionHasNoErrors();
+        $this->actingAs($first)->get(route('dashboard'))->assertOk()->assertViewIs('export.dashboard');
+    }
+
+    public function test_supervisor_uses_existing_analytics_until_the_role_dashboard_is_selected(): void
+    {
+        RoleFeatureAccess::create(['role' => 'supervisi', 'permissions' => ['dashboard_details'], 'permissions_version' => 2]);
+        $supervisor = User::factory()->create(['role' => 'supervisi']);
+        DeliveryOrder::create(['sales_user_id' => $supervisor->id, 'customer_name' => 'Customer Uji',
+            'delivery_date' => today()->toDateString(), 'status' => 'pending']);
+        $this->actingAs($supervisor)->get(route('dashboard'))->assertOk()->assertViewIs('shared.operational-dashboard');
+        $this->getJson(route('dashboard.details'))->assertOk();
+
+        $this->actingAs(User::factory()->create(['role' => 'admin']))->put(route('access.update'), [
+            'role' => 'supervisi', 'permissions' => ['dashboard_details'], 'permissions_version' => 2, 'dashboard_mode' => 'role',
+        ])->assertSessionHasNoErrors();
+        $this->assertSame(['dashboard_details'], RoleFeatureAccess::where('role', 'supervisi')->sole()->permissions);
+        $this->actingAs($supervisor)->get(route('dashboard', ['show_details' => 1]))
+            ->assertOk()->assertViewIs('shared.dashboard')
+            ->assertViewHas('stats', fn ($stats) => $stats['role_label'] === 'Supervisi' && $stats['total_orders'] === 1);
+        $this->getJson(route('dashboard.details'))->assertForbidden();
+    }
+
     public function test_navigation_and_search_follow_permissions(): void
     {
         $this->savePermissions('sales', ['move_pallet']);
@@ -129,6 +185,8 @@ class FeatureAccessManagementTest extends TestCase
                 ->assertUnprocessable()->assertJsonValidationErrors('role');
         }
         $this->putJson(route('access.update'), ['role' => 'sales'])->assertUnprocessable();
+        $this->putJson(route('access.update'), ['role' => 'sales', 'permissions' => [], 'dashboard_mode' => 'invalid'])
+            ->assertUnprocessable()->assertJsonValidationErrors('dashboard_mode');
         $this->putJson(route('access.update'), ['role' => 'sales', 'permissions' => ['stock_edit']])
             ->assertUnprocessable()->assertJsonValidationErrors('permissions');
         $this->assertDatabaseCount('role_feature_access', 0);

@@ -77,6 +77,21 @@
             <span class="access-selected-count" id="accessSelectedCount" aria-live="polite">{{ $selectedCount }} dari {{ $editableFeatures->count() }} fitur dipilih</span>
         </div>
 
+        <section class="access-role-panel access-dashboard-panel" aria-labelledby="access-dashboard-title">
+            <div class="access-role-intro">
+                <span class="access-panel-icon"><i class="bi bi-speedometer2" aria-hidden="true"></i></span>
+                <div>
+                    <h3 id="access-dashboard-title"><label for="accessDashboardMode">Dashboard yang dibuka</label></h3>
+                    <p id="access-dashboard-help">Dashboard Analitik menampilkan ringkasan stok dan delivery Lokal serta Ekspor. Dashboard per Role menampilkan ringkasan dan akses cepat sesuai peran.</p>
+                </div>
+            </div>
+            <select id="accessDashboardMode" name="dashboard_mode" class="form-select" aria-describedby="access-dashboard-help" required>
+                @foreach($dashboardModes as $key => $label)
+                    <option value="{{ $key }}" @selected(old('dashboard_mode', $dashboardMode) === $key)>{{ $label }}</option>
+                @endforeach
+            </select>
+        </section>
+
         <div class="access-bulk-toolbar">
             <span><i class="bi bi-check2-square" aria-hidden="true"></i> Pilihan untuk {{ $roles[$selectedRole] }}</span>
             <div class="access-bulk-actions">
@@ -140,7 +155,7 @@
         <div class="access-save-bar">
             <div>
                 <strong id="accessChangeStatus" role="status" aria-live="polite">Belum ada perubahan.</strong>
-                <span>Daftar yang dipilih akan menggantikan pengaturan tersimpan untuk peran ini.</span>
+                <span>Perubahan dashboard dan izin berlaku untuk seluruh akun dengan peran ini.</span>
             </div>
             <button type="submit" class="btn btn-primary" id="saveFeatureAccess">
                 <i class="bi bi-check2-circle" aria-hidden="true"></i> Simpan Hak Akses

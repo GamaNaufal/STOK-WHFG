@@ -2,6 +2,7 @@
     $scopeLabel=fn($scope)=>\App\Services\OperationalDashboardService::SCOPES[$scope]??'Umum';
     $date=fn($value,$time=false)=>$value?\Carbon\Carbon::parse($value)->format($time?'d/m/Y H:i':'d/m/Y'):'—';
     $auditKeys=['audit_type','audit_action','audit_user'];
+    $canViewDetails=auth()->user()->canAccess('dashboard_details');
     $itemKeys=['part_number','customer_name'];
     $hasItemFilter=filled($filters['part_number'])||filled($filters['customer_name']);
     $totalStock=(int)collect($stockTotals)->sum('boxes');
@@ -19,7 +20,7 @@
         <div><p class="od-eyebrow"><span class="od-brand-mark" aria-hidden="true"><i class="bi bi-bar-chart-line"></i></span> WAREHOUSE ANALYTICS</p><h1>Setiap pergerakan, berarti.</h1><p class="od-subtitle">Dashboard analitik · {{ $scopeLabel($filters['scope']) }} · {{ $rangeLabel }}</p></div>
         <div class="od-header-actions">
             <a class="od-icon-button" href="{{ $dashboardUrl() }}" data-report-reset aria-label="Perbarui dashboard" title="Perbarui dashboard"><i class="bi bi-arrow-clockwise" aria-hidden="true"></i></a>
-            @if(auth()->user()->canAccess('reports'))<a class="btn btn-dark od-export" data-report-export href="{{ route('reports.operational.export',\Illuminate\Support\Arr::except($filters,['audit_page'])) }}"><i class="bi bi-download" aria-hidden="true"></i> Export Excel</a>@endif
+            @if(auth()->user()->canAccessRoute('reports.operational.export'))<a class="btn btn-dark od-export" data-report-export href="{{ route('reports.operational.export',\Illuminate\Support\Arr::except($filters,['audit_page'])) }}"><i class="bi bi-download" aria-hidden="true"></i> Export Excel</a>@endif
         </div>
     </header>
     <section class="od-toolbar" aria-label="Filter dashboard">
@@ -85,18 +86,21 @@
         </div>
         <p class="visually-hidden" role="status" data-chart-announcement></p>
     </section>
-    <div class="od-insights">
+    <div class="od-insights {{ $canViewDetails ? '' : 'od-insights-single' }}">
         <section class="od-panel od-stock-composition" aria-labelledby="od-composition-title"><div class="od-panel-header"><div><p class="od-eyebrow">POSISI TERKINI</p><h2 id="od-composition-title">Komposisi stok</h2></div><span class="od-period-tag">Tidak mengikuti periode</span></div><div class="od-body">
             <div class="od-stock-bar" role="img" aria-label="Komposisi {{ number_format($totalStock) }} box stok saat ini">@foreach($stockTotals as $scope=>$total)<span class="od-stock-segment od-stock-{{ $scope }}" style="--share:{{ $totalStock?$total->boxes/$totalStock*100:0 }}%" title="{{ $scopeLabel($scope) }}: {{ $total->boxes }} box"></span>@endforeach</div>
             @foreach($stockTotals as $scope=>$total)<div class="od-composition-row"><span><span class="od-dot od-dot-{{ $scope }}"></span>{{ $scopeLabel($scope) }}</span><strong>{{ number_format($total->boxes,0,',','.') }} <small>box</small></strong><span class="od-muted">{{ number_format($total->pcs,0,',','.') }} PCS · {{ $total->parts }} part</span></div>@endforeach
             @if(!$totalStock)<p class="od-muted mb-0">{{ $hasItemFilter ? 'Tidak ada stok aktif yang sesuai filter.' : 'Belum ada stok aktif. Arus barang akan terlihat setelah penerimaan.' }}</p>@endif
         </div></section>
+        @if($canViewDetails)
         <section class="od-panel od-attention" aria-labelledby="od-attention-title"><div class="od-panel-header"><div><p class="od-eyebrow">FOKUS BERIKUTNYA</p><h2 id="od-attention-title">Perlu dipantau</h2></div><i class="bi bi-crosshair" aria-hidden="true"></i></div><div class="od-attention-list">
             <a href="{{ $detailLink('fulfillment-report') }}" data-permission="dashboard_details" data-open-detail="orders"><span class="od-attention-icon"><i class="bi bi-truck" aria-hidden="true"></i></span><span><strong>{{ $remainingOrders }} permintaan belum penuh</strong><small>Sesuai periode dan status pilihan</small></span><i class="bi bi-arrow-up-right" aria-hidden="true"></i></a>
             <a href="{{ $detailLink('current-handling') }}" data-permission="dashboard_details" data-open-detail="stock"><span class="od-attention-icon"><i class="bi bi-box-arrow-in-down" aria-hidden="true"></i></span><span><strong>{{ number_format($unplaced,0,',','.') }} box menunggu penempatan</strong><small>Posisi stok saat ini</small></span><i class="bi bi-arrow-up-right" aria-hidden="true"></i></a>
             <a href="{{ $detailLink('scan-issues') }}" data-permission="dashboard_details" data-open-detail="issues"><span class="od-attention-icon {{ $issueSummary->open?'is-warning':'' }}"><i class="bi bi-shield-exclamation" aria-hidden="true"></i></span><span><strong>{{ $issueSummary->open }} issue scan terbuka</strong><small>Dari issue yang dibuat pada periode ini</small></span><i class="bi bi-arrow-up-right" aria-hidden="true"></i></a>
         </div></section>
+        @endif
     </div>
+    @if($canViewDetails)
     <section class="od-details" id="od-details" aria-labelledby="od-details-title" data-analytics-details data-permission="dashboard_details">
         <div class="od-section-heading"><div><p class="od-eyebrow">TELUSURI LEBIH DALAM</p><h2 id="od-details-title">Di balik angkanya</h2><p class="od-muted">Rincian operasional tetap tersedia saat dibutuhkan.</p></div><span class="od-updated" data-details-updated @unless(isset($orders)) hidden @endunless><i class="bi bi-arrow-repeat" aria-hidden="true"></i> Data per <time>{{ now()->format('d/m/Y H:i') }}</time></span></div>
         <nav class="od-detail-tabs" aria-label="Rincian dashboard">@foreach($detailTabs as $key=>$tab)<a id="od-tab-{{ $key }}" href="{{ $detailLink($tab[1]) }}" data-detail-tab="{{ $key }}"><i class="bi {{ $tab[2] }}" aria-hidden="true"></i>{{ $tab[0] }}</a>@endforeach</nav>
@@ -111,4 +115,5 @@
             @endif
         </div>
     </section>
+    @endif
 </div>
