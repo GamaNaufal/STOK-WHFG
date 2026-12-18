@@ -1,11 +1,116 @@
 # Deployment Guide
 
-Panduan di bawah untuk instalasi baru. Untuk production existing dengan migration
+Gunakan bagian [Update rutin production dengan Docker](#update-rutin-production-dengan-docker)
+untuk aplikasi yang sudah berjalan. Untuk production existing dengan migration
 sampai 15 Oktober 2026, gunakan [panduan upgrade](PRODUCTION_UPGRADE_FROM_2026_10_15.md).
 Pertahankan database, .env dan APP_KEY existing. Jangan menjalankan key:generate
 atau membuat ulang database sebagai bagian upgrade.
 Hasil pemeriksaan rilis terbaru dan prasyarat yang belum selesai tercatat di
 [kesiapan production 24 November 2026](PRODUCTION_READINESS_2026-11-24.md).
+
+## Update rutin production dengan Docker
+
+Acuan ini memakai checkout host `/home/ygisys/www/fifowhfg/STOK-WHFG` dan
+container aplikasi `fifowhfg_app` dengan direktori aplikasi `/var/www/html`.
+Gunakan SHA commit yang disetujui untuk rilis saat itu.
+
+### 1. Periksa checkout
+
+Jalankan terpisah dan periksa keluarannya. Jika ada perubahan lokal, selesaikan
+atau simpan perubahan tersebut sebelum update.
+
+```bash
+cd /home/ygisys/www/fifowhfg/STOK-WHFG
+git status --short
+```
+
+### 2. Backup, pasang rilis, dan periksa status migrasi
+
+Isi SHA rilis dan parameter MySQL yang dipakai container aplikasi sebelum
+menjalankan blok ini. MySQL meminta kata sandi secara interaktif. Jalankan dari
+terminal Bash agar subshell bisa berhenti saat satu perintah gagal dan sesi SSH
+tetap terbuka. `test -s` memeriksa autoloader, file backup, dan manifest build.
+
+```bash
+(
+  set -euo pipefail
+  cd /home/ygisys/www/fifowhfg/STOK-WHFG
+
+  RELEASE='ISI_SHA_COMMIT_RILIS'
+  BACKUP_DB_HOST='ISI_HOST_MYSQL_PRODUCTION'
+  BACKUP_DB_PORT=3306
+  BACKUP_DB_USER='ISI_USER_BACKUP'
+  BACKUP_DB_NAME='ISI_NAMA_DATABASE_PRODUCTION'
+
+  git --no-pager log -1 --oneline
+  git fetch origin
+  git branch -r --contains "$RELEASE"
+
+  node --version
+  npm --version
+  docker exec fifowhfg_app test -s /var/www/html/vendor/autoload.php
+
+  docker exec fifowhfg_app php artisan down
+
+  umask 077
+  BACKUP="$(mktemp -d "$HOME/stok-whfg-backup-XXXXXXXX")"
+  git rev-parse HEAD > "$BACKUP/commit.txt"
+  cp -p .env "$BACKUP/.env"
+  echo "Backup $BACKUP"
+
+  docker run --rm -it --network host --user "$(id -u):$(id -g)" \
+    -v "$BACKUP:/backup" mysql:8.0 mysqldump \
+    --host="$BACKUP_DB_HOST" --port="$BACKUP_DB_PORT" \
+    --user="$BACKUP_DB_USER" --password \
+    --single-transaction --quick --no-tablespaces --column-statistics=0 \
+    --set-gtid-purged=OFF --hex-blob \
+    --result-file=/backup/laravel.sql "$BACKUP_DB_NAME"
+
+  test -s "$BACKUP/laravel.sql"
+  ls -lh "$BACKUP/laravel.sql"
+  tail -n 3 "$BACKUP/laravel.sql"
+
+  git switch --detach "$RELEASE"
+  git --no-pager log -1 --oneline
+
+  npm ci
+  npm run build
+  docker exec fifowhfg_app test -s /var/www/html/public/build/manifest.json
+
+  docker exec fifowhfg_app php artisan config:clear
+  docker exec fifowhfg_app php artisan route:clear
+  docker exec fifowhfg_app php artisan view:clear
+  docker exec fifowhfg_app php artisan migrate:status
+)
+```
+
+### 3. Selesaikan update
+
+Cocokkan daftar `Pending` dengan migrasi rilis. Jika semua migrasi sudah
+`Ran`, lewati baris `migrate --force`. Jika ada migrasi pending di luar
+rilis yang sedang dipasang, periksa statusnya sebelum melanjutkan.
+
+```bash
+(
+  set -euo pipefail
+
+  docker exec fifowhfg_app php artisan migrate --force
+  docker exec fifowhfg_app php artisan migrate:status
+
+  docker exec fifowhfg_app php artisan inventory:unification-check
+  docker exec fifowhfg_app php artisan health:concurrency
+
+  docker exec fifowhfg_app php artisan config:cache
+  docker exec fifowhfg_app php artisan route:cache
+  docker exec fifowhfg_app php artisan view:cache
+
+  docker exec fifowhfg_app php artisan up
+)
+```
+
+Jika satu langkah gagal setelah `artisan down`, periksa error dan status rilis
+sebelum menjalankan `artisan up`. Setelah aplikasi aktif, uji fitur yang
+berubah pada rilis tersebut.
 
 ## Target: Ubuntu VPS (Nginx/Apache)
 

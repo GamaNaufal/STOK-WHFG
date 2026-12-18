@@ -2,6 +2,17 @@
 
 Terakhir diverifikasi dari source code: 18 Desember 2026 (pembaruan inkremental).
 
+**Acuan update rutin production**
+
+- Gunakan [Update rutin production dengan Docker](DEPLOYMENT.md#update-rutin-production-dengan-docker)
+  untuk checkout production dan container `fifowhfg_app`. Pilih SHA untuk
+  rilis yang diminta. Periksa `git status --short` secara manual, gunakan
+  `set -euo pipefail` dalam subshell Bash, dan pertahankan `test -s` untuk
+  autoloader, backup SQL, dan manifest build.
+- Urutan yang dipakai operator adalah maintenance, backup commit dan `.env`
+  serta database, checkout rilis, build Vite, pemeriksaan migrasi, pemeriksaan
+  aplikasi, cache Artisan, lalu `artisan up`.
+
 **Clipboard pada scan Delivery Lokal, 18 Desember 2026**
 
 - Halaman Picking Verification dan Scan Final Delivery Lokal menolak
