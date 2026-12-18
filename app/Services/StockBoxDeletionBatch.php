@@ -10,16 +10,6 @@ use Illuminate\Validation\ValidationException;
 
 class StockBoxDeletionBatch
 {
-    public const LIMIT = 100;
-
-    public function numbers(Request $request): array
-    {
-        return $request->validate([
-            'box_numbers' => 'required|array|list|min:1|max:'.self::LIMIT,
-            'box_numbers.*' => 'required|string|max:255|distinct:strict',
-        ])['box_numbers'];
-    }
-
     public function review(Request $request, string $scope, array $selection): array
     {
         $eligible = $this->eligible($selection);
@@ -27,7 +17,7 @@ class StockBoxDeletionBatch
             'actor' => $request->user()->id,
             'scope' => $scope,
             'expires' => now()->addMinutes(15)->timestamp,
-            'numbers' => array_column($eligible, 'number'),
+            'numbers_hash' => StockBoxBatchSelection::fingerprint(array_column($eligible, 'number')),
             'fingerprint' => $this->fingerprint($selection),
             'reference' => Str::uuid()->toString(),
         ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE)) : null;
@@ -60,7 +50,7 @@ class StockBoxDeletionBatch
             throw ValidationException::withMessages(['stock' => 'Tinjauan penghapusan tidak berlaku. Tinjau ulang pilihan box.']);
         }
 
-        return $review + ['reason' => $data['reason']];
+        return $review + ['reason' => $data['reason'], 'numbers' => StockBoxBatchSelection::confirmedNumbers($request, $review)];
     }
 
     public function assertCurrent(array $review, array $selection): void

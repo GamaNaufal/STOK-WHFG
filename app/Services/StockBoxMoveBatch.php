@@ -7,6 +7,7 @@ use App\Models\ExportStockPallet;
 use App\Models\Pallet;
 use App\Models\User;
 use Illuminate\Contracts\Encryption\DecryptException;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -14,8 +15,6 @@ use Illuminate\Validation\ValidationException;
 
 class StockBoxMoveBatch
 {
-    public const LIMIT = 100;
-
     public function __construct(
         private readonly LocalStockBoxMoveService $local,
         private readonly ExportStockBoxMoveService $export,
@@ -30,7 +29,8 @@ class StockBoxMoveBatch
     {
         $selection = $this->service($scope)->inspect($numbers, $palletId);
         $token = $this->canMove($selection) ? Crypt::encryptString(json_encode([
-            'actor' => $actor->id, 'scope' => $scope, 'pallet_id' => $palletId, 'numbers' => $numbers,
+            'actor' => $actor->id, 'scope' => $scope, 'pallet_id' => $palletId,
+            'numbers_hash' => StockBoxBatchSelection::fingerprint($numbers),
             'expires' => now()->addMinutes(15)->timestamp, 'reference' => (string) Str::uuid(),
             'fingerprint' => $this->fingerprint($selection), 'destination' => $selection['destination']['label'],
         ], JSON_THROW_ON_ERROR)) : null;
@@ -43,8 +43,9 @@ class StockBoxMoveBatch
         ];
     }
 
-    public function confirm(string $scope, string $token, User $actor): array
+    public function confirm(Request $request, string $scope, string $token): array
     {
+        $actor = $request->user();
         try {
             $review = json_decode(Crypt::decryptString($token), true, flags: JSON_THROW_ON_ERROR);
         } catch (DecryptException | \JsonException) {
@@ -54,8 +55,9 @@ class StockBoxMoveBatch
             || empty($review['fingerprint']) || ($review['expires'] ?? 0) <= now()->timestamp) {
             $this->fail('Tinjauan pemindahan tidak berlaku. Tinjau kembali pilihan box.');
         }
+        $numbers = StockBoxBatchSelection::confirmedNumbers($request, $review);
 
-        $work = function () use ($scope, $review, $actor) {
+        $work = function () use ($scope, $review, $actor, $numbers) {
             // Serialize replays on the destination even if a later operation has retired that pallet.
             $pallets = $scope === 'export' ? ExportStockPallet::query() : Pallet::withTrashed();
             $pallets->whereKey($review['pallet_id'])->lockForUpdate()->first();
@@ -64,14 +66,14 @@ class StockBoxMoveBatch
                 ->exists();
             if (! $recorded) {
                 $service = $this->service($scope);
-                $selection = $service->inspect($review['numbers'], $review['pallet_id'], true);
+                $selection = $service->inspect($numbers, $review['pallet_id'], true);
                 if (! $this->canMove($selection) || ! hash_equals($review['fingerprint'], $this->fingerprint($selection))) {
                     $this->fail('Data box, isi, atau lokasi pallet sudah berubah. Tinjau ulang sebelum memindahkan.');
                 }
                 $service->move($selection['rows'], $selection['destination'], $review['reference'], $actor);
             }
 
-            return ['count' => count($review['numbers']), 'reference' => $review['reference'], 'destination' => $review['destination']];
+            return ['count' => count($numbers), 'reference' => $review['reference'], 'destination' => $review['destination']];
         };
 
         return $scope === 'export' ? app(ExportInventoryService::class)->transaction($work) : DB::transaction($work, 3);

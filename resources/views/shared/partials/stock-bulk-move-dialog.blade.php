@@ -23,6 +23,7 @@
                 <tbody></tbody>
             </table>
         </div>
+        @include('shared.partials.stock-bulk-review-pages')
     </section>
     <p class="stock-bulk-message mt-3" role="alert" data-bulk-move-error tabindex="-1" hidden></p>
     <form data-bulk-move-submit-form class="mt-3">

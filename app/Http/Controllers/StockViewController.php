@@ -17,6 +17,7 @@ use App\Models\StockWithdrawal;
 use App\Models\User;
 use App\Services\AuditService;
 use App\Services\PalletDeliveryLockService;
+use App\Services\StockBoxBatchSelection;
 use App\Services\StockBoxDeletionBatch;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -131,24 +132,28 @@ class StockViewController extends Controller
 
     private function isBoxLockedByActivePicking(int $boxId, bool $lock = false): bool
     {
-        $query = DB::table('delivery_pick_items')
-            ->join('delivery_pick_sessions', 'delivery_pick_sessions.id', '=', 'delivery_pick_items.pick_session_id')
-            ->where('delivery_pick_items.box_id', $boxId)
-            ->whereIn('delivery_pick_sessions.status', ['pending', 'scanning', 'blocked', 'approved']);
+        $query = $this->activeBoxPickingQuery()->where('delivery_pick_items.box_id', $boxId);
 
         return $lock ? $query->lockForUpdate()->first(['delivery_pick_items.id']) !== null : $query->exists();
     }
 
-    private function getBoxMutationBlockReason(Box $box, bool $lock = false): ?string
+    private function activeBoxPickingQuery(): \Illuminate\Database\Query\Builder
     {
-        if (\App\Models\ExpiredBoxHandling::where('source_box_id', $box->id)->exists()) {
+        return DB::table('delivery_pick_items')
+            ->join('delivery_pick_sessions', 'delivery_pick_sessions.id', '=', 'delivery_pick_items.pick_session_id')
+            ->whereIn('delivery_pick_sessions.status', ['pending', 'scanning', 'blocked', 'approved']);
+    }
+
+    private function getBoxMutationBlockReason(Box $box, bool $lock = false, ?Collection $qa = null, ?Collection $picking = null): ?string
+    {
+        if ($qa?->has($box->id) ?? \App\Models\ExpiredBoxHandling::where('source_box_id', $box->id)->exists()) {
             return 'Box memiliki riwayat QA/packing. Gunakan halaman penanganan expired.';
         }
         if ($box->assigned_delivery_order_id !== null) {
             return 'Box sudah di-assign ke delivery dan tidak dapat diubah atau dihapus.';
         }
 
-        if ($this->isBoxLockedByActivePicking((int) $box->id, $lock)) {
+        if ($picking?->has($box->id) ?? $this->isBoxLockedByActivePicking((int) $box->id, $lock)) {
             return 'Box sedang digunakan dalam sesi picking dan tidak dapat diubah atau dihapus.';
         }
 
@@ -1425,7 +1430,7 @@ class StockViewController extends Controller
         abort_unless($this->canDeleteStock($actor) && $actor->canAccess('stock_delete_box'), 403);
 
         return response()->json($batch->review($request, Box::INVENTORY_SCOPE,
-            $this->inspectBoxDeletion($batch->numbers($request))));
+            $this->inspectBoxDeletion(StockBoxBatchSelection::numbers($request))));
     }
 
     public function deleteBoxBatch(Request $request, StockBoxDeletionBatch $batch)
@@ -1439,7 +1444,8 @@ class StockViewController extends Controller
             $batch->assertCurrent($review, $selection);
 
             foreach ($selection['boxes']->sortKeys() as $box) {
-                $this->removeStockBox($box, $selection['pallets']->get($box->id), $actor, $review);
+                $this->removeStockBox($box, $selection['pallets']->get($box->id), $actor, $review,
+                    $selection['retire_after'][$box->id] ?? []);
             }
         }, 3);
 
@@ -1448,12 +1454,27 @@ class StockViewController extends Controller
 
     private function inspectBoxDeletion(array $numbers, bool $lock = false): array
     {
-        $boxes = Box::whereIn('box_number', $numbers)->orderBy('id')
-            ->when($lock, fn ($query) => $query->lockForUpdate())->get();
+        $boxes = StockBoxBatchSelection::read($numbers, fn ($chunk) => Box::whereIn('box_number', $chunk)->orderBy('id')
+            ->when($lock, fn ($query) => $query->lockForUpdate())->get(['id', 'box_number', 'part_number', 'pcs_quantity',
+                'is_withdrawn', 'expired_status', 'reactivated_until', 'assigned_delivery_order_id', 'created_at', 'updated_at']));
         $byNumber = $boxes->keyBy(fn (Box $box) => 'box:'.$box->box_number);
+        $boxIds = $boxes->pluck('id')->all();
+        $qa = StockBoxBatchSelection::read($boxIds, fn ($chunk) => \App\Models\ExpiredBoxHandling::whereIn('source_box_id', $chunk)
+            ->when($lock, fn ($query) => $query->lockForUpdate())->pluck('source_box_id'))->flip();
+        $picking = StockBoxBatchSelection::read($boxIds, fn ($chunk) => $this->activeBoxPickingQuery()
+            ->whereIn('delivery_pick_items.box_id', $chunk)->when($lock, fn ($query) => $query->lockForUpdate())
+            ->pluck('delivery_pick_items.box_id'))->flip();
+        $links = StockBoxBatchSelection::read($boxIds, fn ($chunk) => DB::table('pallet_boxes')
+            ->whereIn('box_id', $chunk)->orderBy('pallet_id')->when($lock, fn ($query) => $query->lockForUpdate())->get());
+        $palletsById = StockBoxBatchSelection::read($links->pluck('pallet_id')->unique()->all(), fn ($chunk) => Pallet::whereKey($chunk)
+            ->with(['stockLocation', 'currentLocation'])->orderBy('id')->when($lock, fn ($query) => $query->lockForUpdate())->get())
+            ->keyBy('id');
+        $links = $links->groupBy('box_id');
+        $blockingPallets = [];
         $palletsByBox = collect();
         $selected = collect();
         $emptyPallets = [];
+        $retireAfter = [];
         $rows = [];
 
         foreach ($numbers as $number) {
@@ -1463,13 +1484,16 @@ class StockViewController extends Controller
                 continue;
             }
 
-            $pallets = $box->pallets()->orderBy('pallets.id')
-                ->when($lock, fn ($query) => $query->lockForUpdate())->get();
-            $pallets->load(['stockLocation', 'currentLocation']);
+            $pallets = $links->get($box->id, collect())->map(fn ($link) => $palletsById->get($link->pallet_id))->filter()->values();
             $palletsByBox->put($box->id, $pallets);
             $reason = $box->is_withdrawn || $box->expired_status === 'handled'
-                ? 'Box sudah keluar dari penyimpanan.' : $this->getBoxMutationBlockReason($box, $lock);
-            if ($blockingBox = $this->palletDeliveryLockService->blockingBoxForPallets($pallets->modelKeys(), $lock)) {
+                ? 'Box sudah keluar dari penyimpanan.' : $this->getBoxMutationBlockReason($box, $lock, $qa, $picking);
+            $palletIds = $pallets->pluck('id')->all();
+            $key = implode(',', $palletIds);
+            if (! array_key_exists($key, $blockingPallets)) {
+                $blockingPallets[$key] = $this->palletDeliveryLockService->blockingBoxForPallets($palletIds, $lock);
+            }
+            if ($blockingBox = $blockingPallets[$key]) {
                 $reason ??= 'Pallet terkunci oleh proses delivery box '.$blockingBox->box_number.'.';
             }
             if ($reason === null) {
@@ -1491,10 +1515,18 @@ class StockViewController extends Controller
             ];
         }
 
-        $affectedPallets = $palletsByBox->only($selected->keys()->all())->flatten(1)->unique('id')->sortBy('id');
+        $selectedPallets = $palletsByBox->only($selected->keys()->all());
+        $firstSelected = [];
+        foreach ($selectedPallets->sortKeys() as $id => $pallets) {
+            foreach ($pallets as $pallet) {
+                $firstSelected[$pallet->id] ??= $id;
+            }
+        }
+        $affectedPallets = $selectedPallets->flatten(1)->unique('id')->sortBy('id');
         foreach ($affectedPallets as $pallet) {
-            $remaining = $pallet->storedBoxes()->whereNotIn('boxes.id', $selected->keys()->all());
-            if (! $remaining->when($lock, fn ($query) => $query->lockForUpdate())->first(['boxes.id'])) {
+            $remaining = $pallet->storedBoxes()->when($lock, fn ($query) => $query->lockForUpdate())->pluck('boxes.id');
+            if (! $remaining->contains(fn ($id) => ! $selected->has($id))) {
+                $retireAfter[$remaining->max() ?? $firstSelected[$pallet->id]][] = $pallet->id;
                 $emptyPallets[] = [
                     'id' => $pallet->id,
                     'location' => $pallet->currentLocation?->code ?? $pallet->stockLocation?->warehouse_location,
@@ -1502,10 +1534,11 @@ class StockViewController extends Controller
             }
         }
 
-        return ['rows' => $rows, 'empty_pallets' => $emptyPallets, 'boxes' => $selected, 'pallets' => $palletsByBox];
+        return ['rows' => $rows, 'empty_pallets' => $emptyPallets, 'boxes' => $selected,
+            'pallets' => $palletsByBox, 'retire_after' => $retireAfter];
     }
 
-    private function removeStockBox(Box $box, Collection $pallets, User $user, ?array $batch = null): void
+    private function removeStockBox(Box $box, Collection $pallets, User $user, ?array $batch = null, ?array $retirePallets = null): void
     {
         $affectedPalletIds = $pallets->pluck('id')->map(fn ($id) => (int) $id)->values();
 
@@ -1545,7 +1578,7 @@ class StockViewController extends Controller
         $autoDeletedPallets = collect();
         $batchAudit = $batch ? ['batch_reference' => $batch['reference'], 'reason' => $batch['reason']] : [];
 
-        foreach ($affectedPalletIds as $palletId) {
+        foreach ($retirePallets ?? $affectedPalletIds as $palletId) {
             $pallet = Pallet::whereKey($palletId)->lockForUpdate()->first();
             if (! $pallet) {
                 continue;

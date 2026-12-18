@@ -2,6 +2,17 @@
 
 Terakhir diverifikasi dari source code: 18 Desember 2026 (pembaruan inkremental).
 
+**Clipboard pada scan Delivery Lokal, 18 Desember 2026**
+
+- Halaman Picking Verification dan Scan Final Delivery Lokal menolak
+  salin, potong, dan tempel. Kolom scan juga menolak teks yang dimasukkan
+  lewat seret-lepas. Setelah upaya tempel, kolom dikosongkan dan pengiriman
+  ditahan sampai scanner atau ketikan memasukkan ID Box baru.
+- Verifikasi awal tetap menolak ID yang salah tanpa menambah progres.
+  Scan final yang salah tetap memblokir sesi sesuai alur approval admin.
+- Chrome menguji kedua halaman pada lebar 1.366 dan 390 piksel. Regresi
+  lulus 190 tes frontend dan 64 tes Laravel terkait.
+
 **Unduhan Excel Stock Opname Lokal dan Ekspor, 18 Desember 2026**
 
 - Unduhan sesi selesai tetap memuat 12 tab dari data snapshot yang sama.
@@ -16,11 +27,14 @@ Terakhir diverifikasi dari source code: 18 Desember 2026 (pembaruan inkremental)
   OpenPyXL pada data uji yang sama menghasilkan nilai sel identik di 12
   tab. Alur pembentukan file ini tidak membutuhkan migrasi.
 
-**Pindah Box Batch di Lihat Stok Lokal dan Ekspor, 17 Desember 2026**
+**Pindah Box Batch di Lihat Stok Lokal dan Ekspor, diperbarui 18 Desember 2026**
 
-- Admin Utama dapat memilih hingga 100 ID di mode Box, termasuk lewat tempel
-  daftar ID. Pilihan yang sama tersedia untuk tindakan Pindahkan Box dan
-  Tinjau Penghapusan, dengan dialog masing-masing.
+- Pilih Box di mode Box mendukung centang lintas halaman dan tempel daftar ID
+  tanpa batas jumlah per batch di aplikasi. Pilihan yang sama tersedia
+  untuk tindakan Pindahkan Box dan Tinjau Penghapusan, dengan dialog masing-masing.
+  Rincian ditampilkan per halaman. Server membaca ID per kelompok dan
+  mengikat daftar yang disetujui ke token tinjauan tanpa menyimpan semua ID
+  di dalam token.
 - Tujuan adalah pallet aktif di lokasi terkonfirmasi dalam stok yang sama.
   Ekspor menggunakan pallet cadangan dan memeriksa batas box yang ditetapkan.
   Di Lokal, pallet lama yang hanya memiliki ringkasan stok tanpa riwayat ID
@@ -34,6 +48,10 @@ Terakhir diverifikasi dari source code: 18 Desember 2026 (pembaruan inkremental)
 - Verifikasi mencakup 33 tes regresi terkait di SQLite, empat skenario di
   MySQL 8.4 terisolasi, dan 186 tes frontend. Dialog Lokal dan Ekspor diperiksa
   di Chrome pada lebar 1.366 dan 390 piksel, termasuk navigasi dengan Tab.
+- Setelah batas jumlah dicabut, SQLite memverifikasi pindah dan hapus
+  13.001 box Lokal dalam satu konfirmasi per tindakan, dan 101 box Ekspor.
+  Chrome memverifikasi kedua dialog dengan pilihan 6.501 ID pada lebar
+  1.366 dan 390 piksel. Regresi terkait lulus 32 tes dan 419 assertions.
 
 **Penerimaan stok dan persiapan delivery Ekspor, 17 Desember 2026**
 
@@ -315,7 +333,7 @@ Terakhir diverifikasi dari source code: 18 Desember 2026 (pembaruan inkremental)
 - Di Stok Lokal mode ID Box dan Stok Ekspor mode Box, Pilih Box memungkinkan
   pemilihan dari tabel atau daftar ID yang ditempel. Pilih semua mencakup
   halaman aktif. Pilihan dipertahankan di tab yang sama saat menyaring
-  atau berpindah halaman, dengan batas 100 ID per penghapusan.
+  atau berpindah halaman. Batas 100 ID per penghapusan dicabut pada 18 Desember 2026.
 - Tinjauan menghitung box dan PCS yang bisa dihapus, menampilkan alasan per
   box yang terhalang, dan menampilkan lokasi yang akan kosong. Admin mengisi
   satu alasan. Konfirmasi memproses tepat anggota yang lolos pada tinjauan

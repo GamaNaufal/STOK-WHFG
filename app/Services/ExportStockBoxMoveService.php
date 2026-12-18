@@ -34,8 +34,9 @@ class ExportStockBoxMoveService
         if ($destinationError === null && $destination['limit'] !== null && $destination['count'] + count($numbers) > $destination['limit']) {
             $destinationError = 'Jumlah box melebihi sisa kapasitas pallet tujuan.';
         }
-        $boxes = ExportStockBox::with('currentPallet.location')->whereIn('box_number', $numbers)->orderBy('id')
-            ->when($lock, fn ($query) => $query->lockForUpdate())->get()->keyBy(fn ($box) => 'box:'.$box->box_number);
+        $boxes = StockBoxBatchSelection::read($numbers, fn ($chunk) => ExportStockBox::with('currentPallet.location')
+            ->whereIn('box_number', $chunk)->orderBy('id')->when($lock, fn ($query) => $query->lockForUpdate())->get())
+            ->keyBy(fn ($box) => 'box:'.$box->box_number);
         $rows = [];
         foreach ($numbers as $number) {
             $box = $boxes->get('box:'.$number);

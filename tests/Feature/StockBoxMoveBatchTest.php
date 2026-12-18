@@ -61,9 +61,11 @@ class StockBoxMoveBatchTest extends TestCase
         return $this->postJson(route($scope.'.box-move-batch-preview'), ['box_numbers' => $numbers, 'pallet_id' => $target]);
     }
 
-    private function confirm(string $scope, string $token)
+    private function confirm(string $scope, string $token, array $numbers = [])
     {
-        return $this->postJson(route($scope.'.box-move-batch-confirm'), ['token' => $token, 'confirmed' => true]);
+        return $this->postJson(route($scope.'.box-move-batch-confirm'), [
+            'token' => $token, 'box_numbers' => $numbers, 'confirmed' => true,
+        ]);
     }
 
     public function test_local_moves_two_sources_preserves_fifo_and_groups_the_audit(): void
@@ -80,11 +82,12 @@ class StockBoxMoveBatchTest extends TestCase
             ->assertSee('Pindahkan Box')->assertSee('Tinjau Penghapusan');
         $this->getJson(route('stock-view.box-move-batch-destinations', ['q' => 'TUJUAN']))
             ->assertOk()->assertJsonCount(1, 'pallets')->assertJsonPath('pallets.0.id', $target->id)->assertJsonPath('pallets.0.count', 1);
-        $review = $this->review('stock-view', [$a->box_number, $b->box_number], $target->id)->assertOk()
+        $numbers = [$a->box_number, $b->box_number];
+        $review = $this->review('stock-view', $numbers, $target->id)->assertOk()
             ->assertJsonPath('pcs', 20)->assertJsonPath('rows.0.source.location', 'L-A')->assertJsonPath('rows.1.source.location', 'L-B');
         $token = $review->json('token');
-        $reference = $this->confirm('stock-view', $token)->assertOk()->assertJsonPath('count', 2)->json('reference');
-        $this->confirm('stock-view', $token)->assertOk()->assertJsonPath('reference', $reference);
+        $reference = $this->confirm('stock-view', $token, $numbers)->assertOk()->assertJsonPath('count', 2)->json('reference');
+        $this->confirm('stock-view', $token, $numbers)->assertOk()->assertJsonPath('reference', $reference);
 
         $this->assertSame(['00089001', '00089002', '00089004'], $target->storedBoxes()->orderBy('box_number')->pluck('box_number')->all());
         $this->assertSame([$expired->id], $second->storedBoxes()->pluck('boxes.id')->all());
@@ -120,7 +123,7 @@ class StockBoxMoveBatchTest extends TestCase
             ->assertJsonPath('destination.count', 2)->assertJsonPath('destination.legacy_stock', true);
         $token = $this->review('stock-view', $numbers, $target->id)->assertOk()->json('token');
         $this->localBox('00089103', $target);
-        $this->confirm('stock-view', $token)->assertUnprocessable();
+        $this->confirm('stock-view', $token, $numbers)->assertUnprocessable()->assertJsonValidationErrors('stock');
         $this->assertSame(2, $source->storedBoxes()->count());
         $token = $this->review('stock-view', $numbers, $target->id)->assertOk()->json('token');
         Event::listen('eloquent.creating: '.AuditLog::class, function (AuditLog $log) use ($b) {
@@ -128,7 +131,7 @@ class StockBoxMoveBatchTest extends TestCase
                 throw new \RuntimeException('Audit tidak tersedia.');
             }
         });
-        $this->confirm('stock-view', $token)->assertServerError();
+        $this->confirm('stock-view', $token, $numbers)->assertServerError();
         $this->assertSame(2, $source->storedBoxes()->count());
         $this->assertSame(1, $target->storedBoxes()->count());
         $this->assertDatabaseMissing('audit_logs', ['action' => 'box_moved_batch']);
@@ -150,11 +153,11 @@ class StockBoxMoveBatchTest extends TestCase
         $target->update(['box_limit' => 3]);
         $token = $this->review('export.stock', $numbers, $target->id)->assertOk()->json('token');
         $b->increment('revision');
-        $this->confirm('export.stock', $token)->assertUnprocessable();
+        $this->confirm('export.stock', $token, $numbers)->assertUnprocessable()->assertJsonValidationErrors('stock');
         $this->assertSame($firstSource->id, $a->fresh()->current_pallet_id);
         $token = $this->review('export.stock', $numbers, $target->id)->assertOk()->json('token');
-        $reference = $this->confirm('export.stock', $token)->assertOk()->assertJsonPath('count', 2)->json('reference');
-        $this->confirm('export.stock', $token)->assertOk()->assertJsonPath('reference', $reference);
+        $reference = $this->confirm('export.stock', $token, $numbers)->assertOk()->assertJsonPath('count', 2)->json('reference');
+        $this->confirm('export.stock', $token, $numbers)->assertOk()->assertJsonPath('reference', $reference);
         $this->assertSame(3, $target->boxes()->count());
         $this->assertNotNull($firstSource->fresh()->retired_at);
         $this->assertFalse(ExportMasterLocation::where('code', 'E-SOURCE-A')->sole()->is_occupied);
@@ -179,5 +182,53 @@ class StockBoxMoveBatchTest extends TestCase
         $this->actingAs(User::factory()->create(['role' => 'export_operator']));
         $this->getJson(route('export.stock.box-move-batch-destinations'))->assertForbidden();
         $this->assertSame(0, $target->storedBoxes()->count());
+    }
+
+    public function test_local_movement_accepts_more_than_one_query_chunk_as_one_batch(): void
+    {
+        $source = $this->localPallet('L-MANY');
+        $target = $this->localPallet('L-MANY-DEST');
+        $numbers = [];
+        foreach (range(90001, 90501) as $number) {
+            $numbers[] = $this->localBox(sprintf('%08d', $number), $source)->box_number;
+        }
+
+        $token = $this->review('stock-view', $numbers, $target->id)->assertOk()
+            ->assertJsonPath('count', 501)->assertJsonCount(501, 'rows')->json('token');
+        $this->assertLessThan(1000, strlen($token));
+        $this->confirm('stock-view', $token, array_slice($numbers, 1))->assertUnprocessable()->assertJsonValidationErrors('stock');
+        $reference = $this->confirm('stock-view', $token, $numbers)->assertOk()->assertJsonPath('count', 501)->json('reference');
+        $this->assertSame(501, $target->storedBoxes()->count());
+        $this->assertSoftDeleted($source);
+        $this->assertSame(501, AuditLog::where('action', 'box_moved_batch')
+            ->where('new_values->activity_reference', $reference)->count());
+    }
+
+    public function test_export_moves_and_deletes_more_than_one_hundred_boxes_without_splitting_the_audit(): void
+    {
+        $first = $this->exportBox('00094001', 'MOVE-LARGE', 'E-MANY', 101);
+        $target = $this->exportBox('00095001', 'KEEP', 'E-MANY-DEST', 102)->currentPallet;
+        $receiving = app(ExportStockReceivingService::class);
+        $numbers = [$first->box_number];
+        foreach (range(94002, 94101) as $number) {
+            $box = $receiving->receive(['box_number' => sprintf('%08d', $number), 'part_number' => 'MOVE-LARGE',
+                'receive_token' => (string) Str::uuid()], $this->admin);
+            $received = $receiving->place($box->id, ['pallet_id' => $first->current_pallet_id,
+                'revision' => $box->revision, 'request_token' => (string) Str::uuid()], $this->admin);
+            $numbers[] = $received->box_number;
+        }
+
+        $token = $this->review('export.stock', $numbers, $target->id)->assertOk()->assertJsonPath('count', 101)->json('token');
+        $reference = $this->confirm('export.stock', $token, $numbers)->assertOk()->assertJsonPath('count', 101)->json('reference');
+        $this->assertSame(101, AuditLog::where('action', 'box_moved_batch')
+            ->where('new_values->activity_reference', $reference)->count());
+        $token = $this->postJson(route('export.stock.box-delete-batch-preview'), ['box_numbers' => $numbers])
+            ->assertOk()->assertJsonPath('count', 101)->json('token');
+        $reference = $this->postJson(route('export.stock.box-delete-batch-confirm'), [
+            'token' => $token, 'box_numbers' => $numbers, 'reason' => 'Uji penghapusan massal', 'confirmed' => true,
+        ])->assertOk()->assertJsonPath('count', 101)->json('reference');
+        $this->assertSame(['00095001'], $target->boxes()->pluck('box_number')->all());
+        $this->assertSame(101, AuditLog::where('type', 'export_stock_admin')->where('action', 'deleted')
+            ->where('new_values->batch_reference', $reference)->count());
     }
 }

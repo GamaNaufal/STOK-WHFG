@@ -5,8 +5,7 @@
          data-move-preview="{{ route($moveRoutePrefix.'-preview') }}"
          data-move-confirm="{{ route($moveRoutePrefix.'-confirm') }}"
      @endif
-     data-storage-key="stock-box-deletion.{{ auth()->id() }}.{{ $routePrefix }}"
-     data-limit="{{ \App\Services\StockBoxDeletionBatch::LIMIT }}">
+     data-storage-key="stock-box-deletion.{{ auth()->id() }}.{{ $routePrefix }}">
     <p class="alert alert-success" data-bulk-result role="status" tabindex="-1" hidden></p>
     @if($canDeleteBoxes)
     <dialog class="stock-bulk-dialog" aria-labelledby="stock-bulk-title" data-bulk-delete-dialog>
@@ -20,6 +19,7 @@
                     <tbody data-bulk-rows></tbody>
                 </table>
             </div>
+            @include('shared.partials.stock-bulk-review-pages')
             <div class="mt-3" data-bulk-reason-field>
                 <label for="stock-bulk-reason" class="form-label">Alasan Penghapusan</label>
                 <textarea id="stock-bulk-reason" class="form-control" rows="2" required minlength="3" maxlength="500"></textarea>

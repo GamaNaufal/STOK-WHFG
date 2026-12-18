@@ -54,7 +54,8 @@
                     <div class="delivery-scan-field">
                         <label for="scanInput" class="form-label">ID Box</label>
                         <input type="text" id="scanInput" class="form-control" placeholder="Scan / input ID Box" inputmode="numeric" aria-describedby="deliveryScanInputHelp" @disabled($isScanBlocked) @if(! $isScanBlocked) autofocus @endif>
-                        <span id="deliveryScanInputHelp" class="delivery-scan-field-hint">Input dikosongkan dan kembali fokus setelah scan dikirim.</span>
+                        <span id="deliveryScanInputHelp" class="delivery-scan-field-hint">Salin dan tempel dinonaktifkan. Input dikosongkan dan kembali fokus setelah scan dikirim.</span>
+                        <div id="scanClipboardStatus" class="text-danger small" role="status"></div>
                     </div>
                     <button type="button" class="btn btn-primary delivery-scan-submit" id="btnScan" @disabled($isScanBlocked)>
                         <i class="bi bi-check2-circle" aria-hidden="true"></i> Kirim scan
@@ -145,6 +146,7 @@
 
 @section('scripts')
 @include('shared.partials.scan-feedback')
+<script src="{{ asset('js/pages/local-delivery-scan-clipboard.js') }}?v={{ filemtime(public_path('js/pages/local-delivery-scan-clipboard.js')) }}"></script>
 <script>
     const scanInput = document.getElementById('scanInput');
     const btnScan = document.getElementById('btnScan');
@@ -202,7 +204,7 @@
     }
 
     function submitScan() {
-        if (isSessionBlocked) return;
+        if (isSessionBlocked || scanInput.dataset.clipboardRejected === '1') return;
         const boxNumber = scanInput.value.trim();
         // Untuk barcode scanner hardware: setelah Enter/submit, bersihkan input
         scanInput.value = '';

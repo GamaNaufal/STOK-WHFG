@@ -215,8 +215,8 @@ class ExportStockAdminService
 
     public function inspectBoxDeletion(array $numbers, bool $lock = false): array
     {
-        $boxes = ExportStockBox::with('currentPallet.location')->whereIn('box_number', $numbers)->orderBy('id')
-            ->when($lock, fn ($query) => $query->lockForUpdate())->get();
+        $boxes = StockBoxBatchSelection::read($numbers, fn ($chunk) => ExportStockBox::with('currentPallet.location')
+            ->whereIn('box_number', $chunk)->orderBy('id')->when($lock, fn ($query) => $query->lockForUpdate())->get());
         $byNumber = $boxes->keyBy(fn (ExportStockBox $box) => 'box:'.$box->box_number);
         $rows = [];
         $selected = collect();
@@ -252,7 +252,7 @@ class ExportStockAdminService
 
         $pallets = $selected->pluck('currentPallet')->filter()->unique('id')->sortBy('id');
         foreach ($pallets as $pallet) {
-            if (! $pallet->boxes()->whereNotIn('id', $selected->keys()->all())->exists()) {
+            if (! $pallet->boxes()->pluck('id')->contains(fn ($id) => ! $selected->has($id))) {
                 $emptyPallets[] = ['id' => $pallet->id, 'location' => $pallet->location_code];
             }
         }

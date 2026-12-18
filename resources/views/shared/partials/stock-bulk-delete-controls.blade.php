@@ -13,7 +13,7 @@
     </div>
     <form id="stock-bulk-paste" class="stock-bulk-paste" data-bulk-paste hidden>
         <label for="stock-bulk-numbers" class="form-label">Daftar ID Box</label>
-        <textarea id="stock-bulk-numbers" class="form-control" rows="3" maxlength="26000"
+        <textarea id="stock-bulk-numbers" class="form-control" rows="3"
                   aria-describedby="stock-bulk-paste-help" spellcheck="false"></textarea>
         <p id="stock-bulk-paste-help" class="form-text">Tempel kolom ID Box dari Excel atau pisahkan ID dengan koma. Pertahankan nol di depan.</p>
         <button class="btn btn-outline-primary" type="submit">Tambahkan Ke Pilihan</button>

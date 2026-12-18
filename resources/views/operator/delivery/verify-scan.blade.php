@@ -49,7 +49,8 @@
                     <div class="verification-field">
                         <label for="scanInput" class="form-label">ID Box</label>
                         <input type="text" id="scanInput" class="form-control" placeholder="Scan / input ID Box" inputmode="numeric" aria-describedby="verificationScanHelp" @disabled($isVerificationBlocked) @if(! $isVerificationBlocked) autofocus @endif>
-                        <span id="verificationScanHelp" class="verification-field-hint">Input dikosongkan dan kembali fokus setelah scan dikirim.</span>
+                        <span id="verificationScanHelp" class="verification-field-hint">Salin dan tempel dinonaktifkan. Input dikosongkan dan kembali fokus setelah scan dikirim.</span>
+                        <div id="scanClipboardStatus" class="text-danger small" role="status"></div>
                     </div>
                     <button type="button" class="btn btn-primary verification-submit" id="btnScan" @disabled($isVerificationBlocked)>
                         <i class="bi bi-check2-circle" aria-hidden="true"></i> Kirim scan
@@ -140,6 +141,7 @@
 
 @section('scripts')
 @include('shared.partials.scan-feedback')
+<script src="{{ asset('js/pages/local-delivery-scan-clipboard.js') }}?v={{ filemtime(public_path('js/pages/local-delivery-scan-clipboard.js')) }}"></script>
 <script src="{{ asset('js/pages/picking-verification-session.js') }}?v={{ filemtime(public_path('js/pages/picking-verification-session.js')) }}"
     data-activity-url="{{ route('delivery.pick.verify.activity', $session->id) }}"
     data-cancel-url="{{ route('delivery.pick.cancel', $session->id) }}"
@@ -207,7 +209,7 @@
     }
 
     function submitScan() {
-        if (window.verificationSessionClosing || isSessionBlocked) return;
+        if (window.verificationSessionClosing || isSessionBlocked || scanInput.dataset.clipboardRejected === '1') return;
         const boxNumber = scanInput.value.trim();
         scanInput.value = '';
         scanInput.focus();

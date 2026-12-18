@@ -30,17 +30,19 @@ class LocalStockBoxMoveService
 
     public function inspect(array $numbers, int $targetId, bool $lock = false): array
     {
-        $boxes = Box::whereIn('box_number', $numbers)->orderBy('id')
-            ->when($lock, fn ($query) => $query->lockForUpdate())->get();
-        $links = DB::table('pallet_boxes')->whereIn('box_id', $boxes->modelKeys())->orderBy('pallet_id')
-            ->when($lock, fn ($query) => $query->lockForUpdate())->get()->groupBy('box_id');
+        $boxes = StockBoxBatchSelection::read($numbers, fn ($chunk) => Box::whereIn('box_number', $chunk)->orderBy('id')
+            ->when($lock, fn ($query) => $query->lockForUpdate())->get(['id', 'box_number', 'part_number', 'pcs_quantity',
+                'is_withdrawn', 'expired_status', 'reactivated_until', 'assigned_delivery_order_id', 'updated_at']));
+        $boxIds = $boxes->pluck('id')->all();
+        $links = StockBoxBatchSelection::read($boxIds, fn ($chunk) => DB::table('pallet_boxes')->whereIn('box_id', $chunk)
+            ->orderBy('pallet_id')->when($lock, fn ($query) => $query->lockForUpdate())->get())->groupBy('box_id');
         $palletIds = $links->flatten(1)->pluck('pallet_id')->push($targetId)->unique()->all();
-        $pallets = Pallet::whereKey($palletIds)->orderBy('id')
-            ->when($lock, fn ($query) => $query->lockForUpdate())->get()->keyBy('id');
-        $stockLocations = StockLocation::whereIn('pallet_id', $palletIds)->orderBy('id')
-            ->when($lock, fn ($query) => $query->lockForUpdate())->get()->keyBy('pallet_id');
-        $masterLocations = MasterLocation::whereIn('current_pallet_id', $palletIds)->orderBy('id')
-            ->when($lock, fn ($query) => $query->lockForUpdate())->get()->keyBy('current_pallet_id');
+        $pallets = StockBoxBatchSelection::read($palletIds, fn ($chunk) => Pallet::whereKey($chunk)->orderBy('id')
+            ->when($lock, fn ($query) => $query->lockForUpdate())->get())->keyBy('id');
+        $stockLocations = StockBoxBatchSelection::read($palletIds, fn ($chunk) => StockLocation::whereIn('pallet_id', $chunk)
+            ->orderBy('id')->when($lock, fn ($query) => $query->lockForUpdate())->get())->keyBy('pallet_id');
+        $masterLocations = StockBoxBatchSelection::read($palletIds, fn ($chunk) => MasterLocation::whereIn('current_pallet_id', $chunk)
+            ->orderBy('id')->when($lock, fn ($query) => $query->lockForUpdate())->get())->keyBy('current_pallet_id');
         $blockedPallets = [];
         foreach ($pallets as $pallet) {
             $pallet->setRelation('stockLocation', $stockLocations->get($pallet->id));
@@ -58,13 +60,15 @@ class LocalStockBoxMoveService
         };
 
         $byNumber = $boxes->keyBy(fn ($box) => 'box:'.$box->box_number);
-        $qaIds = $this->heldIds(ExpiredBoxHandling::whereIn('source_box_id', $boxes->modelKeys()), 'source_box_id', $lock);
-        $pickingIds = $this->heldIds(DB::table('delivery_pick_items')
+        $qaIds = StockBoxBatchSelection::read($boxIds, fn ($chunk) => $this->heldIds(
+            ExpiredBoxHandling::whereIn('source_box_id', $chunk), 'source_box_id', $lock))->flip();
+        $pickingIds = StockBoxBatchSelection::read($boxIds, fn ($chunk) => $this->heldIds(DB::table('delivery_pick_items')
             ->join('delivery_pick_sessions', 'delivery_pick_sessions.id', '=', 'delivery_pick_items.pick_session_id')
-            ->whereIn('delivery_pick_items.box_id', $boxes->modelKeys())
+            ->whereIn('delivery_pick_items.box_id', $chunk)
             ->whereIn('delivery_pick_sessions.status', ['pending', 'scanning', 'blocked', 'approved']),
-            'delivery_pick_items.box_id', $lock);
-        $notFullPallets = $this->heldIds(NotFullBoxRequest::where('status', 'pending')->whereIn('target_pallet_id', $palletIds), 'target_pallet_id', $lock);
+            'delivery_pick_items.box_id', $lock))->flip();
+        $notFullPallets = StockBoxBatchSelection::read($palletIds, fn ($chunk) => $this->heldIds(
+            NotFullBoxRequest::where('status', 'pending')->whereIn('target_pallet_id', $chunk), 'target_pallet_id', $lock))->flip();
         $rows = [];
         foreach ($numbers as $number) {
             $box = $byNumber->get('box:'.$number);
@@ -90,8 +94,12 @@ class LocalStockBoxMoveService
         }
         $bySource = collect($rows)->whereNull('reason')->groupBy('source.id');
         foreach ($bySource as $sourceId => $selected) {
-            if ($notFullPallets->has($sourceId) && ! $pallets->get($sourceId)->storedBoxes()
-                ->whereNotIn('boxes.id', $selected->pluck('id'))->when($lock, fn ($query) => $query->lockForUpdate())->first(['boxes.id'])) {
+            if (! $notFullPallets->has($sourceId)) {
+                continue;
+            }
+            $selectedIds = $selected->pluck('id')->flip();
+            $stored = $pallets->get($sourceId)->storedBoxes()->when($lock, fn ($query) => $query->lockForUpdate())->pluck('boxes.id');
+            if (! $stored->contains(fn ($id) => ! $selectedIds->has($id))) {
                 foreach ($rows as &$row) {
                     if (($row['source']['id'] ?? null) === $sourceId) {
                         $row['reason'] = 'Pallet asal masih menjadi tujuan permintaan Box Not Full.';
@@ -115,10 +123,12 @@ class LocalStockBoxMoveService
             foreach ($boxes->groupBy('part') as $part => $partBoxes) {
                 $this->adjustPart($source, (string) $part, -$partBoxes->count(), -$partBoxes->sum('pcs'));
             }
-            $ids = $boxes->pluck('id')->all();
-            $source->boxes()->detach($ids);
-            $target->boxes()->attach($ids);
-            Box::whereKey($ids)->touch();
+            foreach ($boxes->pluck('id')->chunk(StockBoxBatchSelection::QUERY_CHUNK) as $chunk) {
+                $ids = $chunk->all();
+                $source->boxes()->detach($ids);
+                $target->boxes()->attach($ids);
+                Box::whereKey($ids)->touch();
+            }
 
             if (! $source->storedBoxes()->lockForUpdate()->first(['boxes.id'])) {
                 MasterLocation::where('current_pallet_id', $source->id)->update(['is_occupied' => false, 'current_pallet_id' => null]);
@@ -133,7 +143,7 @@ class LocalStockBoxMoveService
 
     private function heldIds($query, string $column, bool $lock)
     {
-        return $query->when($lock, fn ($query) => $query->lockForUpdate())->pluck($column)->flip();
+        return $query->when($lock, fn ($query) => $query->lockForUpdate())->pluck($column);
     }
 
     private function location(Pallet $pallet): ?MasterLocation

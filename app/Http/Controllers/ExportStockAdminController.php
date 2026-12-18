@@ -11,6 +11,7 @@ use App\Services\ExportCustomerStockPolicy;
 use App\Services\ExportDamagedBoxService;
 use App\Services\ExportStockAdminService;
 use App\Services\ExportStockHistoryService;
+use App\Services\StockBoxBatchSelection;
 use App\Services\StockBoxDeletionBatch;
 use Illuminate\Http\Request;
 
@@ -120,7 +121,7 @@ class ExportStockAdminController extends Controller
         abort_unless($this->actor($request)->canAccess('export_stock_delete_box'), 403);
 
         return response()->json($batch->review($request, ExportStockBox::INVENTORY_SCOPE,
-            $service->inspectBoxDeletion($batch->numbers($request))));
+            $service->inspectBoxDeletion(StockBoxBatchSelection::numbers($request))));
     }
 
     public function deleteBoxBatch(Request $request, ExportStockAdminService $service, StockBoxDeletionBatch $batch)

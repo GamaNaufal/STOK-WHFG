@@ -4,7 +4,7 @@
     const moveDialog = root?.querySelector('[data-bulk-move-dialog]');
     if (!dialog?.showModal && !moveDialog?.showModal) return;
 
-    const {preview, confirm, csrf, storageKey, limit, moveDestinations, movePreview, moveConfirm} = root.dataset;
+    const {preview, confirm, csrf, storageKey, moveDestinations, movePreview, moveConfirm} = root.dataset;
     const select = name => document.querySelector('[data-bulk-' + name + ']');
     const pageBoxes = () => Array.from(document.querySelectorAll('[data-bulk-box]'));
     const numberFormat = new Intl.NumberFormat('id-ID');
@@ -22,6 +22,7 @@
     let reviewing = false;
     let confirming = false;
     let token = null;
+    let deleteNumbers = [];
 
     function save(result = null) {
         try {
@@ -70,17 +71,34 @@
     }
 
     function updateSelection(numbers, add) {
-        const next = new Set(selected);
-        numbers.forEach(number => add ? next.add(number) : next.delete(number));
-        const message = next.size > Number(limit) ? 'Pilih maksimal ' + limit + ' box per tindakan.' : '';
-        showMessage(select('error'), message);
-        if (!message) {
-            selected.clear();
-            next.forEach(number => selected.add(number));
-            save();
-        }
+        numbers.forEach(number => add ? selected.add(number) : selected.delete(number));
+        showMessage(select('error'), '');
+        save();
         render();
-        return !message;
+    }
+
+    function paginateReview(container, rows, renderPage) {
+        const controls = container.querySelector('[data-bulk-review-pages]');
+        const previous = controls.querySelector('[data-bulk-review-prev]');
+        const next = controls.querySelector('[data-bulk-review-next]');
+        const range = controls.querySelector('[data-bulk-review-range]');
+        const pageSize = 100;
+        const total = Math.ceil(rows.length / pageSize);
+        let page = 0;
+
+        function showPage() {
+            const start = page * pageSize;
+            const end = Math.min(start + pageSize, rows.length);
+            renderPage(rows.slice(start, end));
+            previous.disabled = page === 0;
+            next.disabled = page >= total - 1;
+            range.textContent = 'Box ' + format(start + 1) + '–' + format(end) + ' dari ' + format(rows.length);
+        }
+
+        controls.hidden = total <= 1;
+        previous.onclick = () => { page--; showPage(); };
+        next.onclick = () => { page++; showPage(); };
+        showPage();
     }
 
     async function request(url, body) {
@@ -103,12 +121,13 @@
 
     function showReview(data) {
         token = data.token;
+        deleteNumbers = data.rows.filter(box => !box.reason).map(box => box.number);
         const blocked = data.rows.length - data.count;
         select('summary').textContent = format(data.count) + ' box bisa dihapus, ' + format(data.pcs) + ' PCS'
             + (blocked ? '. ' + format(blocked) + ' box tidak dapat dihapus.' : '.');
         showMessage(select('locations'), data.locations.length
             ? 'Lokasi yang akan kosong · ' + data.locations.join(', ') : '');
-        const rows = data.rows.map(box => {
+        paginateReview(dialog, data.rows, page => select('rows').replaceChildren(...page.map(box => {
             const row = document.createElement('tr');
             const pallets = box.pallets?.map(pallet => [pallet.label, pallet.location].filter(Boolean).join(' · '));
             [box.number, box.part ?? '—', box.pcs == null ? '—' : format(box.pcs),
@@ -119,8 +138,7 @@
                 row.append(cell);
             });
             return row;
-        });
-        select('rows').replaceChildren(...rows);
+        })));
         reason.value = '';
         reason.disabled = !token;
         select('reason-field').hidden = !token;
@@ -191,12 +209,11 @@
             field.focus();
             return;
         }
-        if (updateSelection(numbers, true)) {
-            field.value = '';
-            event.target.hidden = true;
-            select('paste-toggle').setAttribute('aria-expanded', 'false');
-            (select('move-open') ?? select('review'))?.focus();
-        }
+        updateSelection(numbers, true);
+        field.value = '';
+        event.target.hidden = true;
+        select('paste-toggle').setAttribute('aria-expanded', 'false');
+        (select('move-open') ?? select('review'))?.focus();
     });
 
     select('close')?.addEventListener('click', () => dialog.close());
@@ -205,6 +222,7 @@
     });
     dialog?.addEventListener('close', () => {
         token = null;
+        deleteNumbers = [];
         select('review')?.focus();
     });
 
@@ -224,7 +242,7 @@
         select('submit').textContent = 'Menghapus Box…';
         showMessage(error, '');
         try {
-            const result = await request(confirm, {token, reason: explanation, confirmed: true});
+            const result = await request(confirm, {token, box_numbers: deleteNumbers, reason: explanation, confirmed: true});
             selected.clear();
             active = false;
             save(result);
@@ -246,11 +264,13 @@
     const moveSubmit = select('move-submit');
     const physicalConfirmed = select('move-physical');
     let moveToken = null;
+    let moveNumbers = [];
     let moveBusy = false;
     let searchVersion = 0;
 
     function resetMoveReview() {
         moveToken = null;
+        moveNumbers = [];
         select('move-details').hidden = true;
         select('move-physical-field').hidden = true;
         physicalConfirmed.checked = false;
@@ -292,15 +312,39 @@
         findDestinations();
     }
 
-    function showMoveReview(data) {
-        moveToken = data.token;
+    function groupBySource(boxes) {
         const groups = new Map();
-        for (const row of data.rows) {
+        for (const row of boxes) {
             const label = row.source ? row.source.label + ' · ' + row.source.location : 'Pallet asal belum tersedia';
             if (!groups.has(label)) groups.set(label, []);
             groups.get(label).push(row);
         }
+        return groups;
+    }
+
+    function showMoveReview(data) {
+        moveToken = data.token;
+        moveNumbers = data.rows.map(box => box.number);
+        paginateReview(moveDialog, [...groupBySource(data.rows).values()].flat(), renderMovePage);
+        const blocked = data.rows.filter(row => row.reason).length;
+        const target = data.destination;
+        select('move-summary').textContent = format(data.count) + ' box · ' + format(data.pcs) + ' PCS'
+            + (target ? ' · Tujuan ' + target.label + ' · ' + target.location : '')
+            + (blocked ? ' · ' + format(blocked) + ' box terhalang' : '');
+        showMessage(select('move-capacity'), target ? 'Isi pallet tujuan · '
+            + format(target.count) + ' → ' + format(target.count + data.count)
+            + (target.limit === null ? ' box' : ' dari kapasitas ' + format(target.limit) + ' box') : '');
+        showMessage(select('move-error'), data.destination_error || (blocked ? 'Koreksi pilihan box sebelum mengonfirmasi.' : ''));
+        select('move-details').hidden = false;
+        select('move-physical-field').hidden = !moveToken;
+        moveSubmit.hidden = !moveToken;
+        moveSubmit.textContent = 'Konfirmasi ' + format(data.count) + ' Box Sudah Dipindahkan';
+        document.getElementById('stock-bulk-move-review-title').focus();
+    }
+
+    function renderMovePage(boxes) {
         const table = select('move-rows');
+        const groups = groupBySource(boxes);
         [...table.tBodies].forEach(body => body.remove());
         for (const [label, rows] of groups) {
             const body = document.createElement('tbody');
@@ -322,20 +366,6 @@
             }
             table.append(body);
         }
-        const blocked = data.rows.filter(row => row.reason).length;
-        const target = data.destination;
-        select('move-summary').textContent = format(data.count) + ' box · ' + format(data.pcs) + ' PCS'
-            + (target ? ' · Tujuan ' + target.label + ' · ' + target.location : '')
-            + (blocked ? ' · ' + format(blocked) + ' box terhalang' : '');
-        showMessage(select('move-capacity'), target ? 'Isi pallet tujuan · '
-            + format(target.count) + ' → ' + format(target.count + data.count)
-            + (target.limit === null ? ' box' : ' dari kapasitas ' + format(target.limit) + ' box') : '');
-        showMessage(select('move-error'), data.destination_error || (blocked ? 'Koreksi pilihan box sebelum mengonfirmasi.' : ''));
-        select('move-details').hidden = false;
-        select('move-physical-field').hidden = !moveToken;
-        moveSubmit.hidden = !moveToken;
-        moveSubmit.textContent = 'Konfirmasi ' + format(data.count) + ' Box Sudah Dipindahkan';
-        document.getElementById('stock-bulk-move-review-title').focus();
     }
 
     moveSearch?.addEventListener('submit', event => {
@@ -393,7 +423,7 @@
         moveSubmit.disabled = true;
         showMessage(error, '');
         try {
-            const result = await request(moveConfirm, {token: moveToken, confirmed: true});
+            const result = await request(moveConfirm, {token: moveToken, box_numbers: moveNumbers, confirmed: true});
             selected.clear();
             active = false;
             save({...result, action: 'moved'});

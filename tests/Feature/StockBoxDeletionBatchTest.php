@@ -69,10 +69,10 @@ class StockBoxDeletionBatchTest extends TestCase
         ], $this->admin);
     }
 
-    private function confirm(string $scope, string $token)
+    private function confirm(string $scope, string $token, array $numbers = [])
     {
         return $this->postJson(route($scope.'.box-delete-batch-confirm'), [
-            'token' => $token, 'confirmed' => true, 'reason' => 'Koreksi inventaris uji',
+            'token' => $token, 'box_numbers' => $numbers, 'confirmed' => true, 'reason' => 'Koreksi inventaris uji',
         ]);
     }
 
@@ -91,7 +91,8 @@ class StockBoxDeletionBatchTest extends TestCase
         $this->assertNotSoftDeleted($first);
         $this->assertNotSoftDeleted($second);
 
-        $reference = $this->confirm('stock-view', $preview->json('token'))->assertOk()->assertJsonPath('count', 2)->json('reference');
+        $numbers = [$first->box_number, $second->box_number];
+        $reference = $this->confirm('stock-view', $preview->json('token'), $numbers)->assertOk()->assertJsonPath('count', 2)->json('reference');
         $this->assertSoftDeleted($first);
         $this->assertSoftDeleted($second);
         $this->assertNotSoftDeleted($expired);
@@ -100,7 +101,7 @@ class StockBoxDeletionBatchTest extends TestCase
         $this->assertDatabaseHas('master_locations', ['code' => 'BULK-L1', 'is_occupied' => false, 'current_pallet_id' => null]);
         $this->assertDatabaseHas('master_locations', ['code' => 'BULK-L2', 'is_occupied' => true, 'current_pallet_id' => $secondPallet->id]);
         $this->assertDatabaseHas('pallet_items', ['pallet_id' => $secondPallet->id, 'box_quantity' => 1, 'pcs_quantity' => 10]);
-        $this->confirm('stock-view', $preview->json('token'))->assertUnprocessable();
+        $this->confirm('stock-view', $preview->json('token'), $numbers)->assertUnprocessable();
         $logs = AuditLog::where('action', 'box_deleted_by_stock_view')->get();
         $this->assertCount(2, $logs);
         foreach ($logs as $log) {
@@ -121,7 +122,8 @@ class StockBoxDeletionBatchTest extends TestCase
         ])->assertOk()->assertJsonPath('locations', ['BULK-L3'])->json('token');
         $this->localBox('00070012', $pallet);
 
-        $this->confirm('stock-view', $token)->assertUnprocessable()->assertJsonValidationErrors('stock');
+        $this->confirm('stock-view', $token, [$first->box_number, $second->box_number])
+            ->assertUnprocessable()->assertJsonValidationErrors('stock');
         $this->assertNotSoftDeleted($first);
         $this->assertNotSoftDeleted($second);
         $this->assertDatabaseMissing('audit_logs', ['action' => 'box_deleted_by_stock_view']);
@@ -143,7 +145,7 @@ class StockBoxDeletionBatchTest extends TestCase
             }
         });
 
-        $this->confirm('stock-view', $token)->assertServerError();
+        $this->confirm('stock-view', $token, [$first->box_number, $second->box_number])->assertServerError();
         $this->assertNotSoftDeleted($first);
         $this->assertNotSoftDeleted($second);
         $this->assertNotSoftDeleted($firstPallet);
@@ -163,14 +165,14 @@ class StockBoxDeletionBatchTest extends TestCase
         $token = $this->postJson($preview, $selection)->assertOk()->assertJsonPath('locations', ['BULK-E1'])->json('token');
         $second->increment('revision');
 
-        $this->confirm('export.stock', $token)->assertUnprocessable()->assertJsonValidationErrors('stock');
+        $this->confirm('export.stock', $token, $selection['box_numbers'])->assertUnprocessable()->assertJsonValidationErrors('stock');
         $this->assertNotSoftDeleted($first);
         $this->assertNotSoftDeleted($second);
         $this->assertTrue($location->fresh()->is_occupied);
         $this->assertDatabaseMissing('audit_logs', ['type' => 'export_stock_admin', 'action' => 'deleted']);
 
         $newToken = $this->postJson($preview, $selection)->assertOk()->json('token');
-        $reference = $this->confirm('export.stock', $newToken)->assertOk()->assertJsonPath('count', 2)->json('reference');
+        $reference = $this->confirm('export.stock', $newToken, $selection['box_numbers'])->assertOk()->assertJsonPath('count', 2)->json('reference');
         $this->assertSoftDeleted($first);
         $this->assertSoftDeleted($second);
         $this->assertNotNull($pallet->fresh()->retired_at);
@@ -202,5 +204,26 @@ class StockBoxDeletionBatchTest extends TestCase
         $this->postJson(route('export.stock.box-delete-batch-preview'), $selection)->assertForbidden();
         $this->confirm('export.stock', $token)->assertForbidden();
         $this->assertNotSoftDeleted($box);
+    }
+
+    public function test_local_deletion_accepts_more_than_one_query_chunk_and_verifies_the_exact_selection(): void
+    {
+        $pallet = $this->localPallet('BULK-MANY');
+        $numbers = [];
+        foreach (range(97001, 97501) as $number) {
+            $numbers[] = $this->localBox(sprintf('%08d', $number), $pallet)->box_number;
+        }
+        $preview = route('stock-view.box-delete-batch-preview');
+        $this->postJson($preview, ['box_numbers' => [...$numbers, $numbers[0]]])
+            ->assertUnprocessable()->assertJsonValidationErrors('box_numbers.501');
+        $token = $this->postJson($preview, ['box_numbers' => $numbers])->assertOk()
+            ->assertJsonPath('count', 501)->assertJsonPath('locations', ['BULK-MANY'])->json('token');
+        $this->assertLessThan(1000, strlen($token));
+        $this->confirm('stock-view', $token, array_slice($numbers, 1))->assertUnprocessable()->assertJsonValidationErrors('stock');
+        $this->assertSame(501, $pallet->storedBoxes()->count());
+        $reference = $this->confirm('stock-view', $token, $numbers)->assertOk()->assertJsonPath('count', 501)->json('reference');
+        $this->assertSoftDeleted($pallet);
+        $this->assertSame(501, AuditLog::where('action', 'box_deleted_by_stock_view')
+            ->where('new_values->batch_reference', $reference)->count());
     }
 }
