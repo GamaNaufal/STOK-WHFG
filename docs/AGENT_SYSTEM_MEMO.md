@@ -2,6 +2,24 @@
 
 Terakhir diverifikasi dari source code: 21 Desember 2026 (pembaruan inkremental).
 
+**Perlindungan pengarsipan Delivery Lokal (BL-003), 21 Desember 2026**
+
+- Pengiriman bertahap hanya melalui Split Delivery. Setiap DO harus dipenuhi
+  seluruhnya sesuai jumlah per part yang tercantum setelah split.
+- `DeliveryOrderController::assertNoShipmentHistory` memeriksa DO yang akan
+  diarsipkan oleh Hapus Jadwal atau DO anak yang akan diarsipkan oleh Restore Split.
+  Pemeriksaan berlangsung di dalam transaksi sebelum pelepasan box, pembatalan
+  sesi atau pengembalian jumlah ke DO induk.
+- Pengarsipan ditolak bila ada item dengan `fulfilled_quantity > 0`, bukti
+  penyelesaian atau Redo, atau riwayat pengeluaran yang terhubung melalui sesi.
+  Audit `stock_withdrawal` dengan aksi `completed` juga melindungi DO melalui
+  `new_values.delivery_order_id`, termasuk pengeluaran lama tanpa sesi.
+  Catatan tanpa ID DO yang valid tidak dicocokkan berdasarkan part atau pelanggan.
+- Tidak ada migrasi atau perubahan data historis. Regresi SQLite lulus 82 tes
+  dengan 712 assertions. MySQL 8.4.3 terisolasi memverifikasi penolakan saat
+  terpenuhi 100 dari 200 PCS, ID audit numerik maupun teks, serta keberhasilan
+  penghapusan DO tanpa riwayat terkait.
+
 **Pengeluaran stok Delivery Lokal (BL-001), 21 Desember 2026**
 
 - Semua pengeluaran lokal wajib memiliki DO dan sesi picking. Hanya
@@ -3506,10 +3524,13 @@ Aturan:
 - parent menjadi `partial`.
 - Hapus Jadwal menolak child hasil split serta parent yang masih memiliki child aktif;
   child hanya dapat dibatalkan melalui Restore Split agar quantity kembali ke parent.
+- Hapus Jadwal juga menolak DO yang pernah dipenuhi atau memiliki riwayat pengeluaran.
 
 Restore split:
 
 - child belum boleh `completed` atau `deleted`;
+- child tidak boleh memiliki jumlah yang sudah terpenuhi atau riwayat pengeluaran,
+  termasuk pengeluaran lama yang dapat ditelusuri melalui audit;
 - child tidak boleh memiliki assignment box atau sesi `pending/scanning/blocked/approved`;
 - seluruh quantity setiap part pada child dikembalikan ke parent;
 - child di-soft-delete;

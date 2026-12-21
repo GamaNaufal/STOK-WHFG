@@ -2,7 +2,7 @@
 
 namespace App\Http\Controllers;
 
-use App\Services\DeliveryAnnouncementService;
+use App\Models\AuditLog;
 use App\Models\Box;
 use App\Models\DeliveryIssue;
 use App\Models\DeliveryOrder;
@@ -13,7 +13,9 @@ use App\Models\NotFullBoxRequest;
 use App\Models\PalletItem;
 use App\Models\PartSetting;
 use App\Models\StockWithdrawal;
+use App\Services\DeliveryAnnouncementService;
 use Carbon\Carbon;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -595,7 +597,8 @@ class DeliveryOrderController extends Controller
 
         try {
             DB::transaction(function () use ($id) {
-                $childOrder = DeliveryOrder::with(['items'])->lockForUpdate()->findOrFail($id);
+                $childOrder = DeliveryOrder::with(['items' => fn ($items) => $items->lockForUpdate()])
+                    ->lockForUpdate()->findOrFail($id);
 
                 if (empty($childOrder->parent_delivery_order_id)) {
                     throw new \RuntimeException('Delivery ini bukan hasil split.');
@@ -607,10 +610,8 @@ class DeliveryOrderController extends Controller
 
                 $parentOrder = DeliveryOrder::with(['items'])->lockForUpdate()->findOrFail((int) $childOrder->parent_delivery_order_id);
 
-                $hasOperationalPickSession = DeliveryPickSession::where('delivery_order_id', (int) $childOrder->id)
-                    ->whereIn('status', ['pending', 'scanning', 'blocked', 'approved'])
-                    ->lockForUpdate()
-                    ->exists();
+                $sessions = $childOrder->pickSessions()->lockForUpdate()->get();
+                $hasOperationalPickSession = $sessions->whereIn('status', ['pending', 'scanning', 'blocked', 'approved'])->isNotEmpty();
 
                 $hasAssignedBoxes = Box::where('assigned_delivery_order_id', (int) $childOrder->id)
                     ->lockForUpdate()
@@ -623,6 +624,8 @@ class DeliveryOrderController extends Controller
                 if ($childOrder->items->isEmpty()) {
                     throw new \RuntimeException('Item split tidak ditemukan.');
                 }
+
+                $this->assertNoShipmentHistory($childOrder, $sessions);
 
                 $parentItems = DeliveryOrderItem::query()
                     ->where('delivery_order_id', (int) $parentOrder->id)
@@ -979,6 +982,40 @@ class DeliveryOrderController extends Controller
         return redirect()->back()->with('success', $msg);
     }
 
+    /** Both deletion and split restoration archive the locked order. */
+    private function assertNoShipmentHistory(DeliveryOrder $order, Collection $sessions): void
+    {
+        $fulfilled = $order->items->first(fn ($item) => (int) $item->fulfilled_quantity > 0);
+        if ($fulfilled) {
+            throw new \RuntimeException(
+                "DO #{$order->id} tidak dapat dihapus karena part {$fulfilled->part_number} sudah terpenuhi "
+                ."{$fulfilled->fulfilled_quantity} dari {$fulfilled->quantity} PCS. Periksa riwayat pengiriman."
+            );
+        }
+
+        if ($order->status === 'completed'
+            || $sessions->contains(fn ($session) => $session->status === 'completed'
+                || $session->completed_at !== null
+                || in_array($session->completion_status, ['completed', 'redone'], true))
+            || ($sessions->isNotEmpty() && StockWithdrawal::withTrashed()->whereIn('pick_session_id', $sessions->modelKeys())->exists())
+        ) {
+            throw new \RuntimeException('Delivery yang sudah memiliki histori completion/withdrawal tidak dapat dihapus.');
+        }
+
+        // Direct withdrawals stored the DO reference only in the audit snapshot.
+        $orderId = "JSON_EXTRACT(CASE WHEN JSON_VALID(new_values) THEN new_values END, '$.delivery_order_id')";
+        $orderId = DB::getDriverName() === 'sqlite' ? "CAST({$orderId} AS TEXT)" : "JSON_UNQUOTE({$orderId})";
+        $hasAudit = AuditLog::where('type', 'stock_withdrawal')
+            ->where('action', 'completed')
+            ->whereIn('model', ['StockWithdrawal', 'DeliveryPickSession'])
+            ->whereRaw("{$orderId} = ?", [(string) $order->id])
+            ->exists();
+
+        if ($hasAudit) {
+            throw new \RuntimeException("DO #{$order->id} tidak dapat dihapus karena audit mencatat pengeluaran stok. Periksa riwayat pengiriman.");
+        }
+    }
+
     public function destroy($id)
     {
         $user = Auth::user();
@@ -988,7 +1025,8 @@ class DeliveryOrderController extends Controller
 
         try {
             DB::transaction(function () use ($id, $user) {
-                $order = DeliveryOrder::whereKey($id)->lockForUpdate()->firstOrFail();
+                $order = DeliveryOrder::with(['items' => fn ($items) => $items->lockForUpdate()])
+                    ->whereKey($id)->lockForUpdate()->firstOrFail();
 
                 if ($order->parent_delivery_order_id !== null) {
                     throw new \RuntimeException('Delivery hasil split tidak dapat dihapus. Gunakan Restore Split untuk mengembalikan quantity ke delivery utama.');
@@ -998,22 +1036,8 @@ class DeliveryOrderController extends Controller
                     throw new \RuntimeException('Delivery utama dengan hasil split aktif tidak dapat dihapus. Restore hasil split terlebih dahulu.');
                 }
 
-                /** @var \Illuminate\Database\Eloquent\Collection<int, DeliveryPickSession> $sessions */
-                $sessions = DeliveryPickSession::where('delivery_order_id', (int) $order->id)
-                    ->lockForUpdate()
-                    ->get();
-
-                $sessionIds = $sessions->pluck('id')->map(fn ($sessionId) => (int) $sessionId)->all();
-                $hasCompletedHistory = (string) $order->status === 'completed'
-                    || $sessions->contains(function (DeliveryPickSession $session) {
-                        return (string) $session->status === 'completed'
-                            || in_array((string) $session->completion_status, ['completed', 'redone'], true);
-                    })
-                    || (! empty($sessionIds) && StockWithdrawal::whereIn('pick_session_id', $sessionIds)->exists());
-
-                if ($hasCompletedHistory) {
-                    throw new \RuntimeException('Delivery yang sudah memiliki histori completion/withdrawal tidak dapat dihapus.');
-                }
+                $sessions = $order->pickSessions()->lockForUpdate()->get();
+                $this->assertNoShipmentHistory($order, $sessions);
 
                 Box::where('assigned_delivery_order_id', (int) $order->id)
                     ->lockForUpdate()
@@ -1023,6 +1047,7 @@ class DeliveryOrderController extends Controller
                     ]);
 
                 if ($sessions->isNotEmpty()) {
+                    $sessionIds = $sessions->modelKeys();
 
                     DeliveryPickItem::whereIn('pick_session_id', $sessionIds)
                         ->lockForUpdate()
