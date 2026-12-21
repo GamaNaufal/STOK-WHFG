@@ -26,15 +26,26 @@ class ExportExpiredBoxService
 
     public function syncStatuses(): void
     {
+        if (StockFreeze::active('export')) {
+            return;
+        }
+
         // Eligibility is also checked from dates at every operational write, independently of this refresh.
         ExportStockBox::whereIn('state', ['received', 'stored'])->orderBy('id')->chunkById(300, function ($boxes) {
-            foreach ($boxes as $box) {
-                $status = match ($box->expiry_label) {
-                    'Expired' => 'expired', 'Warning' => 'warning', default => 'active'
-                };
-                ExportStockBox::whereKey($box->id)->whereIn('state', ['received', 'stored'])
-                    ->where('expired_status', '!=', $status)->update(['expired_status' => $status]);
-            }
+            return DB::transaction(function () use ($boxes) {
+                if (StockFreeze::lockedSession('export')) {
+                    return false;
+                }
+                foreach ($boxes as $box) {
+                    $status = match ($box->expiry_label) {
+                        'Expired' => 'expired', 'Warning' => 'warning', default => 'active'
+                    };
+                    ExportStockBox::whereKey($box->id)->whereIn('state', ['received', 'stored'])
+                        ->where('expired_status', '!=', $status)->update(['expired_status' => $status]);
+                }
+
+                return true;
+            });
         });
     }
 }

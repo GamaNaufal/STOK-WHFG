@@ -40,12 +40,19 @@ class PickingVerificationActivityService
 
     public function expireDue(): int
     {
+        if (StockFreeze::active('domestic')) {
+            return 0;
+        }
+
         $expired = 0;
         DeliveryPickSession::where('status', 'scanning')
             ->where('verification_last_activity_at', '<=', now()->subMinutes(self::TIMEOUT_MINUTES))
             ->select('id')->chunkById(100, function ($sessions) use (&$expired) {
                 foreach ($sessions as $candidate) {
                     $expired += (int) DB::transaction(function () use ($candidate) {
+                        if (StockFreeze::lockedSession('domestic')) {
+                            return false;
+                        }
                         $session = DeliveryPickSession::whereKey($candidate->id)->lockForUpdate()->first();
 
                         return $session && $this->expireLocked($session);

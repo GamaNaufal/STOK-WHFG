@@ -13,6 +13,7 @@ use App\Models\PartSetting;
 use App\Models\StockWithdrawal;
 use App\Services\AuditService;
 use App\Services\LocationAssignmentService;
+use App\Services\StockFreeze;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -371,7 +372,7 @@ class StockWithdrawalController extends Controller
         $this->ensureWarehouseRole();
 
         try {
-            $result = DB::transaction(function () use ($withdrawalId) {
+            $result = StockFreeze::localTransaction(function () use ($withdrawalId) {
                 $withdrawal = StockWithdrawal::whereKey($withdrawalId)->lockForUpdate()->firstOrFail();
 
                 if ($withdrawal->status === 'reversed') {

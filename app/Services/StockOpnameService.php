@@ -25,6 +25,9 @@ class StockOpnameService
         if ($active = StockOpnameSession::where('active_scope', $scope)->first()) return $active;
         try {
             return DB::transaction(function () use ($scope, $token, $actor) {
+                StockFreeze::lockScope($scope);
+                if ($active = StockFreeze::active($scope)) return $active;
+
                 $session = StockOpnameSession::create(['scope' => $scope, 'active_scope' => $scope, 'start_token' => $token,
                     'started_by' => $actor->id, 'started_at' => now()]);
                 $session->update(['source_max_id' => $this->inventory->catalogue($scope)->max('id') ?? 0]);

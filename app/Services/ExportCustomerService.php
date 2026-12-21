@@ -51,7 +51,7 @@ class ExportCustomerService
     {
         abort_unless($actor->canAccess('export_customers_manage'), 403);
         app(ExportCustomerReservationService::class)->assertWrites();
-        return app(ExportInventoryService::class)->transaction(function () use ($data, $actor, $id) {
+        return app(ExportInventoryService::class)->withoutStockChanges(function () use ($data, $actor, $id) {
             $customer = $id ? ExportCustomer::lockForUpdate()->findOrFail($id) : new ExportCustomer;
             if ($id && $customer->revision !== (int) $data['revision']) throw ValidationException::withMessages(['revision' => 'Master customer berubah. Muat ulang sebelum menyimpan.']);
             $before = $id ? $customer->load('aliases')->toArray() : [];
@@ -89,7 +89,7 @@ class ExportCustomerService
         abort_unless($actor->canAccess('export_customers_manage'), 403);
         app(ExportCustomerReservationService::class)->assertWrites();
 
-        app(ExportInventoryService::class)->transaction(function () use ($id, $revision, $archived, $actor) {
+        app(ExportInventoryService::class)->withoutStockChanges(function () use ($id, $revision, $archived, $actor) {
             $customer = ExportCustomer::withTrashed()->lockForUpdate()->findOrFail($id);
             if ($customer->revision !== $revision || $customer->trashed() === $archived) {
                 throw ValidationException::withMessages(['revision' => 'Master customer berubah. Muat ulang daftar sebelum melanjutkan.']);

@@ -17,6 +17,7 @@ use App\Services\AuditService;
 use App\Services\LocationAssignmentService;
 use App\Services\PalletDeliveryLockService;
 use App\Services\PalletNumberService;
+use App\Services\StockFreeze;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -234,7 +235,7 @@ class NotFullBoxRequestController extends Controller
         }
 
         try {
-            DB::transaction(function () use ($request, $partNumber, $fixedQty, $deliveryOrder) {
+            StockFreeze::localTransaction(function () use ($request, $partNumber, $fixedQty, $deliveryOrder) {
                 $notFullRequest = NotFullBoxRequest::create([
                     'box_number' => $request->box_number,
                     'part_number' => $partNumber,
@@ -285,7 +286,7 @@ class NotFullBoxRequestController extends Controller
     public function approve($id)
     {
         try {
-            DB::transaction(function () use ($id) {
+            StockFreeze::localTransaction(function () use ($id) {
                 $requestSnapshot = NotFullBoxRequest::whereKey($id)->firstOrFail();
                 $deliveryOrder = DeliveryOrder::whereKey($requestSnapshot->delivery_order_id)
                     ->lockForUpdate()
@@ -457,7 +458,7 @@ class NotFullBoxRequestController extends Controller
     public function reject($id)
     {
         try {
-            DB::transaction(function () use ($id) {
+            StockFreeze::localTransaction(function () use ($id) {
                 $request = NotFullBoxRequest::whereKey($id)->lockForUpdate()->firstOrFail();
 
                 if ($request->status !== 'pending') {

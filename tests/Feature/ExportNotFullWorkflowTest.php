@@ -337,6 +337,23 @@ class ExportNotFullWorkflowTest extends TestCase
         $this->assertSame('approved', $r->fresh()->status);
     }
 
+    public function test_opname_blocks_export_not_full_approval_only_in_export_scope(): void
+    {
+        $request = $this->nf($this->finalize($this->delivery()));
+        $this->prepare($request);
+        $service = app(\App\Services\StockOpnameService::class);
+        $service->start('domestic', (string) Str::uuid(), $this->admin);
+        $export = $service->start('export', (string) Str::uuid(), $this->operator);
+        $url = route('box-not-full.export.approve', $request);
+        $data = ['revision' => $request->fresh()->revision, 'physical_confirmed' => 1];
+        $this->actingAs($this->supervisor)->postJson($url, $data)
+            ->assertJsonValidationErrors('stock_opname')->assertSee($export->code);
+        $this->assertSame('prepared', $request->fresh()->status);
+        $service->finish($export->id, $this->operator);
+        $this->post($url, $data)->assertSessionHasNoErrors();
+        $this->assertSame('approved', $request->fresh()->status);
+    }
+
     public function test_preparation_and_approval_roles_are_separate_and_invalid_ids_are_rejected(): void
     {
         $d = $this->finalize($this->delivery());

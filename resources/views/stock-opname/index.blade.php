@@ -16,7 +16,12 @@
             <div><span class="opname-badge">Sesi aktif</span><h2>{{ $active->code }}</h2><p>Dimulai {{ $active->started_at->format('d/m/Y H:i') }} oleh {{ $active->starter->name }}.</p><p><strong>{{ $activeSummary['found'] }}</strong> box sesuai · {{ $activeSummary['missing'] }} belum terscan · {{ $activeSummary['ng'] }} scan NG.</p></div>
             <a class="btn btn-primary" href="{{ route($base.'.show', $active) }}">{{ $canManage ? 'Lanjutkan scan' : 'Lihat progres' }} <i class="bi bi-arrow-right" aria-hidden="true"></i></a>
         @else
-            <div><h2>Mulai pemeriksaan {{ $scopeLabel }}</h2><p>Semua box yang masih tercatat, termasuk cadangan, reservasi, expired, dan proses QA/packing, menjadi acuan sesi. Penerimaan dan pengiriman tetap berjalan.</p></div>
+            <div>
+                <h2>Mulai pemeriksaan {{ $scopeLabel }}</h2>
+                <p>Semua box yang masih tercatat, termasuk cadangan, reservasi, expired, dan proses QA/packing, menjadi acuan sesi.</p>
+                <p><strong>Memulai sesi akan mengunci stok {{ $scopeLabel }} untuk semua pengguna.</strong>
+                    Pastikan penerimaan, pemindahan, picking, dan pengiriman sudah berhenti. Stok terbuka kembali setelah hasil disimpan.</p>
+            </div>
             @if($canManage)
                 <form method="POST" action="{{ route($base.'.start') }}">@csrf<input type="hidden" name="request_token" value="{{ $startToken }}"><button class="btn btn-primary" type="submit"><i class="bi bi-upc-scan" aria-hidden="true"></i> Mulai sesi opname</button></form>
             @else<p class="plan-help">Operator atau admin dapat memulai sesi baru.</p>@endif

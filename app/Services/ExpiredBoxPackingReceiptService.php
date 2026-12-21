@@ -7,7 +7,6 @@ use App\Models\ExpiredBoxHandling;
 use App\Models\ExpiredBoxReceipt;
 use App\Models\ExpiredBoxTransaction;
 use App\Support\BoxIdentity;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\ValidationException;
 
@@ -37,7 +36,7 @@ class ExpiredBoxPackingReceiptService
             empty($data['pallet_id']) ? (int) $data['location_id'] : null,
         ], JSON_THROW_ON_ERROR));
 
-        $run = $export ? fn ($work) => app(ExportInventoryService::class)->transaction($work) : fn ($work) => DB::transaction($work);
+        $run = $export ? fn ($work) => app(ExportInventoryService::class)->transaction($work) : fn ($work) => StockFreeze::localTransaction($work);
 
         return $run(function () use ($data, $numbers, $hash, $userId, $export, $transactionModel, $receiptModel, $handlingModel, $workflow) {
             $transaction = $transactionModel::whereKey($data['transaction_id'])->lockForUpdate()->firstOrFail();

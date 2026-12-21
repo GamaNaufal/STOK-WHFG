@@ -46,12 +46,12 @@
                     <form method="POST" action="{{ route($base.'.refresh', $opname) }}" class="mt-3" data-opname-action>
                         @csrf<button type="submit" class="btn btn-outline-primary w-100">Perbarui perbandingan stok</button>
                     </form>
-                    <p class="plan-help mt-2">Stok masuk, keluar, dan perubahan lokasi dibandingkan dengan stok awal saat perbandingan diperbarui dan saat sesi selesai.</p>
+                    <p class="plan-help mt-2">Perbarui perbandingan untuk memeriksa kembali data stok tanpa membuka kunci.</p>
                     <details class="opname-finish">
                         <summary>Selesaikan pemeriksaan</summary>
                         <form method="POST" action="{{ route($base.'.finish', $opname) }}" data-opname-action>
                             @csrf
-                            <label class="opname-confirm"><input type="checkbox" name="confirmed" value="1" required><span>Semua operator sudah selesai memindai. Simpan hasil akhir, termasuk box yang belum terscan dan scan NG.</span></label>
+                            <label class="opname-confirm"><input type="checkbox" name="confirmed" value="1" required><span>Semua operator sudah selesai memindai. Simpan hasil akhir, termasuk box yang belum terscan dan scan NG, lalu buka kembali stok {{ $scopeLabel }}.</span></label>
                             <button type="submit" class="btn btn-primary w-100">Selesaikan sesi &amp; simpan hasil</button>
                         </form>
                     </details>

@@ -19,7 +19,7 @@ class ExpiredBoxHandlingService
             app(ExpiredBoxService::class)->syncStatuses();
         }
 
-        return DB::transaction(function () use ($boxId, $userId, $transactionId) {
+        return StockFreeze::localTransaction(function () use ($boxId, $userId, $transactionId) {
             $box = Box::whereKey($boxId)->lockForUpdate()->first();
             $existing = ExpiredBoxHandling::where('source_box_id', $boxId)->first();
             if ($existing) {
@@ -61,7 +61,7 @@ class ExpiredBoxHandlingService
         if (! in_array($decision, ['passed', 'rejected'], true)) {
             throw new \RuntimeException('Keputusan QA tidak valid.');
         }
-        DB::transaction(function () use ($id, $decision, $notes, $userId) {
+        StockFreeze::localTransaction(function () use ($id, $decision, $notes, $userId) {
             $handling = ExpiredBoxHandling::whereKey($id)->lockForUpdate()->firstOrFail();
             $next = $decision === 'passed' ? 'awaiting_packing' : 'rejected';
             if ($handling->status === $next) {
@@ -93,7 +93,7 @@ class ExpiredBoxHandlingService
 
     public function sendToPacking(int $id, int $userId): void
     {
-        DB::transaction(function () use ($id, $userId) {
+        StockFreeze::localTransaction(function () use ($id, $userId) {
             $handling = ExpiredBoxHandling::whereKey($id)->lockForUpdate()->firstOrFail();
             if ($handling->status === 'at_packing') {
                 return;
@@ -107,7 +107,7 @@ class ExpiredBoxHandlingService
 
     public function receive(int $id, array $data, int $userId, bool $syncPallet = true): void
     {
-        DB::transaction(function () use ($id, $data, $userId, $syncPallet) {
+        StockFreeze::localTransaction(function () use ($id, $data, $userId, $syncPallet) {
             $handling = ExpiredBoxHandling::whereKey($id)->lockForUpdate()->firstOrFail();
             if ($handling->status === 'completed' && $handling->replacement_box_number === $data['box_number']) {
                 return;

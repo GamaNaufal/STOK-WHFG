@@ -21,6 +21,10 @@ class ExpiredBoxService
 
     public function syncStatuses(): void
     {
+        if (StockFreeze::active('domestic')) {
+            return;
+        }
+
         $this->getExpirableBoxesQuery()
             ->where(function ($q) {
                 $q->whereNull('boxes.expired_status')->orWhere('boxes.expired_status', '!=', 'handled');
@@ -37,6 +41,9 @@ class ExpiredBoxService
                     }
 
                     DB::transaction(function () use ($candidate): void {
+                        if (StockFreeze::lockedSession('domestic')) {
+                            return;
+                        }
                         $box = Box::whereKey($candidate->id)->lockForUpdate()->first();
                         if (! $box || $box->is_withdrawn || $box->expired_status === 'handled') {
                             return;

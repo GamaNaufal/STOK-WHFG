@@ -19,6 +19,7 @@ use App\Services\AuditService;
 use App\Services\PalletDeliveryLockService;
 use App\Services\StockBoxBatchSelection;
 use App\Services\StockBoxDeletionBatch;
+use App\Services\StockFreeze;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
@@ -1128,6 +1129,7 @@ class StockViewController extends Controller
         DB::beginTransaction();
 
         try {
+            StockFreeze::assertWritable('domestic');
             $box = Box::withTrashed()->whereKey($boxId)->lockForUpdate()->first();
 
             if (! $box || $box->trashed()) {
@@ -1245,7 +1247,7 @@ class StockViewController extends Controller
             return response()->json([
                 'success' => false,
                 'message' => 'Gagal memperbarui box: '.$e->getMessage(),
-            ], $e instanceof \RuntimeException ? 422 : 500);
+            ], $e instanceof \RuntimeException || $e instanceof \Illuminate\Validation\ValidationException ? 422 : 500);
         }
 
         return response()->json([
@@ -1391,6 +1393,7 @@ class StockViewController extends Controller
         DB::beginTransaction();
 
         try {
+            StockFreeze::assertWritable('domestic');
             $box = Box::withTrashed()->whereKey($boxId)->lockForUpdate()->first();
 
             if (! $box || $box->trashed()) {
@@ -1415,7 +1418,7 @@ class StockViewController extends Controller
             return response()->json([
                 'success' => false,
                 'message' => 'Gagal menghapus box: '.$e->getMessage(),
-            ], $e instanceof \RuntimeException ? 422 : 500);
+            ], $e instanceof \RuntimeException || $e instanceof \Illuminate\Validation\ValidationException ? 422 : 500);
         }
 
         return response()->json([
@@ -1439,7 +1442,7 @@ class StockViewController extends Controller
         abort_unless($this->canDeleteStock($actor) && $actor->canAccess('stock_delete_box'), 403);
         $review = $batch->confirmation($request, Box::INVENTORY_SCOPE);
 
-        DB::transaction(function () use ($batch, $review, $actor) {
+        StockFreeze::localTransaction(function () use ($batch, $review, $actor) {
             $selection = $this->inspectBoxDeletion($review['numbers'], true);
             $batch->assertCurrent($review, $selection);
 
@@ -1657,6 +1660,7 @@ class StockViewController extends Controller
         DB::beginTransaction();
 
         try {
+            StockFreeze::assertWritable('domestic');
             $pallet = Pallet::with(['stockLocation', 'items'])->whereKey($palletId)->lockForUpdate()->firstOrFail();
             $attachedBoxes = $pallet->boxes()->lockForUpdate()->get();
 
@@ -1748,7 +1752,7 @@ class StockViewController extends Controller
             return response()->json([
                 'success' => false,
                 'message' => 'Gagal menghapus pallet: '.$e->getMessage(),
-            ], $e instanceof \RuntimeException ? 422 : 500);
+            ], $e instanceof \RuntimeException || $e instanceof \Illuminate\Validation\ValidationException ? 422 : 500);
         }
 
         return response()->json([

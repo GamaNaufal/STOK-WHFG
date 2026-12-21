@@ -1,5 +1,6 @@
 <?php
 
+use App\Services\StockFreeze;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
@@ -16,7 +17,7 @@ Schedule::command('delivery:expire-verifications')->everyMinute()->withoutOverla
 Artisan::command('expired-box:sync-statuses', function () {
     app(\App\Services\ExpiredBoxService::class)->syncStatuses();
     app(\App\Services\ExportExpiredBoxService::class)->syncStatuses();
-    $this->info('Box expiry statuses synchronized.');
+    $this->info('Sinkronisasi status selesai untuk stok yang tidak terkunci.');
 })->purpose('Synchronize box age and one-month reactivation deadlines');
 
 Schedule::command('expired-box:sync-statuses')->everyMinute()->withoutOverlapping();
@@ -26,9 +27,15 @@ Artisan::command('inspire', function () {
 })->purpose('Display an inspiring quote');
 
 Artisan::command('locations:sync', function () {
+    if ($session = StockFreeze::active('domestic')) {
+        $this->warn(StockFreeze::message($session));
+
+        return 1;
+    }
+
     $this->info('Syncing master_locations with stock_locations...');
 
-    DB::transaction(function () {
+    StockFreeze::localTransaction(function () {
         \App\Models\MasterLocation::query()->update([
             'is_occupied' => false,
             'current_pallet_id' => null,

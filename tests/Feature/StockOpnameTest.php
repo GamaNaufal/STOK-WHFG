@@ -3,9 +3,13 @@
 namespace Tests\Feature;
 
 use App\Models\{AuditLog, Box, ExpiredBoxHandling, ExportStockBox, PartSetting, StockOpnameSession, User};
+use App\Models\{ExportMasterLocation, MasterLocation, Pallet, StockLocation};
+use App\Services\ExportStockReceivingService;
+use App\Services\PalletNumberService;
 use App\Services\StockOpnameService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use PhpOffice\PhpSpreadsheet\Cell\{Cell, DataType, DefaultValueBinder};
 use PhpOffice\PhpSpreadsheet\IOFactory;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
@@ -413,6 +417,98 @@ class StockOpnameTest extends TestCase
         $this->assertSame($legacy->box_number, $legacy->fresh()->box_number);
     }
 
+    public function test_scanned_pallet_cannot_move_until_final_results_are_saved(): void
+    {
+        $box = $this->local('00000001');
+        $pallet = Pallet::create(['pallet_number' => 'PLT-001']);
+        $pallet->boxes()->attach($box->id);
+        $source = MasterLocation::create(['code' => 'A-01', 'is_occupied' => true, 'current_pallet_id' => $pallet->id]);
+        $target = MasterLocation::create(['code' => 'B-05', 'is_occupied' => false]);
+        $location = StockLocation::create(['pallet_id' => $pallet->id, 'master_location_id' => $source->id,
+            'warehouse_location' => $source->code, 'stored_at' => now()]);
+        $move = ['pallet_id' => $pallet->id, 'location_id' => $target->id];
+        $this->get(route('stock-opname.index'))->assertOk()->assertSee('mengunci stok Lokal');
+        $session = $this->start();
+        $this->scan($session, $box->box_number)->assertOk()->assertJsonPath('outcome', 'ok');
+        $this->get(route('stock-view.index'))->assertOk()->assertSee('Stok Lokal terkunci');
+        $this->get(route('reports.stock-input'))->assertOk();
+        $this->get(route('users.index'))->assertOk();
+        $this->post(route('stock-opname.refresh', $session))->assertRedirect();
+        $this->postJson(route('move-pallet.store'), $move)->assertUnprocessable()
+            ->assertJsonValidationErrors('stock_opname')->assertSee($session->code);
+        $this->post(route('merge-pallet.store'))->assertRedirect()->assertSessionHas('error');
+        $this->deleteJson(route('stock-view.box-delete', $box))->assertJsonValidationErrors('stock_opname');
+        $this->artisan('locations:sync')->assertExitCode(1);
+        $this->assertSame('A-01', $location->fresh()->warehouse_location);
+        $this->assertFalse($target->fresh()->is_occupied);
+        $this->assertFalse($box->fresh()->trashed());
+        $this->post(route('stock-opname.finish', $session), ['confirmed' => 1])->assertRedirect();
+        $this->postJson(route('move-pallet.store'), $move)->assertOk();
+        $this->assertSame('B-05', $location->fresh()->warehouse_location);
+        $this->assertSame('A-01', $session->items()->sole()->current_snapshot['location']);
+    }
+
+    public function test_freezes_are_independent_and_cover_direct_inventory_transactions(): void
+    {
+        $box = $this->export('10000001');
+        $location = ExportMasterLocation::create(['code' => 'EX-01']);
+        $place = ['revision' => $box->fresh()->revision, 'request_token' => (string) Str::uuid(),
+            'destination' => 'location:'.$location->id, 'box_limit' => 1];
+        $local = $this->start();
+        $this->postJson(route('stock-input.scan-barcode'), ['barcode' => '20000001'])
+            ->assertJsonValidationErrors('stock_opname')->assertSessionMissing('pending_box');
+        $this->post(route('stock-input.store'), [], ['X-CSRF-TOKEN' => 'test'])
+            ->assertUnprocessable()->assertJsonValidationErrors('stock_opname');
+        try {
+            app(PalletNumberService::class)->create();
+            $this->fail('Pembuatan pallet harus ditolak.');
+        } catch (ValidationException $error) {
+            $this->assertArrayHasKey('stock_opname', $error->errors());
+        }
+        $service = app(ExportStockReceivingService::class);
+        $receipt = ['box_number' => '10000002', 'part_number' => 'OP-A', 'receive_token' => (string) Str::uuid()];
+        $this->assertSame('received', $service->receive($receipt, $this->admin)->state);
+        $export = $this->start('export');
+        $this->get(route('export.stock-opname.show', $export))->assertOk()->assertSee('Stok Lokal dan Ekspor terkunci');
+        $this->scan($export, $box->box_number)->assertJsonPath('outcome', 'ok');
+        $this->post(route('stock-opname.finish', $local), ['confirmed' => 1])->assertRedirect();
+        $this->postJson(route('stock-input.scan-barcode'), ['barcode' => '20000001'])->assertOk();
+        $this->postJson(route('export.receiving.place', $box), $place)
+            ->assertJsonValidationErrors('stock_opname')->assertSee($export->code);
+        try {
+            $service->receive(['box_number' => '10000003', 'receive_token' => (string) Str::uuid()] + $receipt, $this->admin);
+            $this->fail('Penerimaan ekspor harus ditolak.');
+        } catch (ValidationException $error) {
+            $this->assertArrayHasKey('stock_opname', $error->errors());
+        }
+        $this->assertDatabaseMissing('export_stock_boxes', ['box_number' => '10000003']);
+        $this->assertNull($box->fresh()->current_pallet_id);
+        $this->post(route('export.stock-opname.finish', $export), ['confirmed' => 1])->assertRedirect();
+        $this->postJson(route('export.receiving.place', $box), $place)->assertRedirect();
+        $this->assertSame('stored', $box->fresh()->state);
+    }
+
+    public function test_expiry_sync_skips_only_frozen_stock_and_resumes_after_finish(): void
+    {
+        $local = $this->local('00000001');
+        $local->forceFill(['created_at' => now()->subMonths(14), 'expired_status' => 'active'])->save();
+        $export = $this->export('10000001');
+        $export->forceFill(['first_received_at' => now()->subMonths(14), 'expired_status' => 'active'])->save();
+        $session = $this->start();
+        $this->artisan('expired-box:sync-statuses')->assertSuccessful();
+        $this->assertSame('active', $local->fresh()->expired_status);
+        $this->assertSame('expired', $export->fresh()->expired_status);
+        $this->post(route('stock-opname.finish', $session), ['confirmed' => 1])->assertRedirect();
+        $export->update(['first_received_at' => now()]);
+        $session = $this->start('export');
+        $this->artisan('expired-box:sync-statuses')->assertSuccessful();
+        $this->assertSame('expired', $local->fresh()->expired_status);
+        $this->assertSame('expired', $export->fresh()->expired_status);
+        $this->post(route('export.stock-opname.finish', $session), ['confirmed' => 1])->assertRedirect();
+        $this->artisan('expired-box:sync-statuses')->assertSuccessful();
+        $this->assertSame('active', $export->fresh()->expired_status);
+    }
+
     public function test_live_movements_arrivals_and_archives_are_reconciled_and_history_is_immutable(): void
     {
         $first = $this->local('00000001');
@@ -544,6 +640,8 @@ class StockOpnameTest extends TestCase
         }
         $this->assertSame('active', $session->fresh()->status);
         $this->assertSame('domestic', $session->fresh()->active_scope);
+        $this->postJson(route('stock-input.scan-barcode'), ['barcode' => '00000003'])
+            ->assertJsonValidationErrors('stock_opname');
         $this->assertSame(1, $session->items()->count());
     }
 }

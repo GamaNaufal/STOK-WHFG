@@ -17,7 +17,7 @@ class ExportDeliveryPlanDeletionService
     {
         abort_unless($actor->canDeleteExportDeliveryPlan(), 403, 'Hanya Admin Utama, Admin Warehouse, dan Supervisi yang dapat menghapus rencana delivery.');
 
-        return app(ExportInventoryService::class)->transaction(function () use ($id, $actor) {
+        return app(ExportInventoryService::class)->withoutStockChanges(function () use ($id, $actor) {
             $delivery = ExportDeliveryPlan::with('items')->lockForUpdate()->findOrFail($id);
             $planning = ExportPalletPlan::where('export_delivery_plan_id', $id)->lockForUpdate()->first();
             $delivery->setRelation('palletPlan', $planning);

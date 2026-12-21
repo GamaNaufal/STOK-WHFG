@@ -47,6 +47,12 @@
                     </script>
                 @endif
 
+                @if (!empty($frozenScopes))
+                    <div class="alert alert-warning" role="status">
+                        <strong>Stok {{ $frozenScopes }} terkunci selama stock opname.</strong>
+                        Tunda penerimaan, pemindahan fisik, dan pengiriman di lingkup tersebut sampai sesi selesai.
+                    </div>
+                @endif
                 @yield('content')
             </main>
         </div>

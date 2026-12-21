@@ -8,8 +8,8 @@ use App\Models\Pallet;
 use App\Models\StockLocation;
 use App\Services\LocationAssignmentService;
 use App\Services\PalletDeliveryLockService;
+use App\Services\StockFreeze;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 
 class MovePalletController extends Controller
 {
@@ -125,7 +125,7 @@ class MovePalletController extends Controller
         ]);
 
         try {
-            $result = DB::transaction(function () use ($data, $request) {
+            $result = StockFreeze::localTransaction(function () use ($data, $request) {
                 $pallet = Pallet::withTrashed()
                     ->with(['stockLocation.masterLocation'])
                     ->whereKey($data['pallet_id'])
@@ -205,7 +205,7 @@ class MovePalletController extends Controller
                 'success' => true,
                 'message' => "Pallet {$result['pallet_number']} berhasil dipindahkan dari {$result['from']} ke {$result['to']}.",
             ]);
-        } catch (\RuntimeException $e) {
+        } catch (\RuntimeException|\Illuminate\Validation\ValidationException $e) {
             return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
         } catch (\Throwable $e) {
             report($e);

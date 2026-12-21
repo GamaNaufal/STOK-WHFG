@@ -14,6 +14,7 @@ use App\Models\PalletItem;
 use App\Models\PartSetting;
 use App\Models\StockWithdrawal;
 use App\Services\DeliveryAnnouncementService;
+use App\Services\StockFreeze;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\Request;
@@ -1024,7 +1025,7 @@ class DeliveryOrderController extends Controller
         }
 
         try {
-            DB::transaction(function () use ($id, $user) {
+            StockFreeze::localTransaction(function () use ($id, $user) {
                 $order = DeliveryOrder::with(['items' => fn ($items) => $items->lockForUpdate()])
                     ->whereKey($id)->lockForUpdate()->firstOrFail();
 

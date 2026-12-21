@@ -19,6 +19,7 @@ use App\Services\AuditService;
 use App\Services\LocationAssignmentService;
 use App\Services\PalletNumberService;
 use App\Services\PickingVerificationActivityService;
+use App\Services\StockFreeze;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -479,10 +480,7 @@ class DeliveryPickController extends Controller
         $this->verificationActivityService->expireDue();
 
         return DB::transaction(function () use ($order, $userId, $verification) {
-            DB::table('operation_locks')
-                ->where('name', 'global_delivery_pick')
-                ->lockForUpdate()
-                ->first();
+            StockFreeze::assertWritable('domestic', exclusive: true);
 
             $lockedOrder = DeliveryOrder::with('items')
                 ->whereKey($order->id)
@@ -719,6 +717,10 @@ class DeliveryPickController extends Controller
     private function updateVerificationPhase(DeliveryPickSession $session, bool $verification): void
     {
         DB::transaction(function () use ($session, $verification) {
+            if (StockFreeze::lockedSession('domestic')) {
+                return;
+            }
+
             $locked = DeliveryPickSession::whereKey($session->id)->lockForUpdate()->firstOrFail();
             if (! $this->verificationActivityService->expireLocked($locked) && $locked->status === 'scanning') {
                 $locked->verification_last_activity_at = $verification && ! $locked->items()->where('status', 'scanned')->exists()
@@ -734,7 +736,7 @@ class DeliveryPickController extends Controller
         $request->validate(['active' => ['required', 'boolean']]);
         $user = Auth::user();
 
-        $result = DB::transaction(function () use ($request, $sessionId, $user) {
+        $result = StockFreeze::localTransaction(function () use ($request, $sessionId, $user) {
             $session = DeliveryPickSession::whereKey($sessionId)->lockForUpdate()->firstOrFail();
             if ((int) $session->created_by !== (int) $user->id && $user->role !== 'admin') {
                 return ['success' => false, 'message' => 'Sesi ini dimiliki operator lain.', 'status' => 403];
@@ -772,7 +774,7 @@ class DeliveryPickController extends Controller
             return response()->json(['success' => false, 'message' => 'Unauthorized'], 403);
         }
 
-        $result = DB::transaction(function () use ($sessionId, $user) {
+        $result = StockFreeze::localTransaction(function () use ($sessionId, $user) {
             $session = DeliveryPickSession::whereKey($sessionId)->lockForUpdate()->firstOrFail();
 
             if ((int) $session->created_by !== (int) $user->id && $user->role !== 'admin') {
@@ -834,7 +836,7 @@ class DeliveryPickController extends Controller
             ], 423);
         }
 
-        $result = DB::transaction(function () use ($request, $sessionId, $user) {
+        $result = StockFreeze::localTransaction(function () use ($request, $sessionId, $user) {
             $session = DeliveryPickSession::whereKey($sessionId)->lockForUpdate()->firstOrFail();
 
             if ((int) $session->created_by !== (int) $user->id && $user->role !== 'admin') {
@@ -982,7 +984,7 @@ class DeliveryPickController extends Controller
             ], 423);
         }
 
-        $result = DB::transaction(function () use ($request, $sessionId, $user) {
+        $result = StockFreeze::localTransaction(function () use ($request, $sessionId, $user) {
             $session = DeliveryPickSession::whereKey($sessionId)->lockForUpdate()->firstOrFail();
 
             if ((int) $session->created_by !== (int) $user->id && $user->role !== 'admin') {
@@ -1086,7 +1088,7 @@ class DeliveryPickController extends Controller
             abort(404);
         }
 
-        $approved = DB::transaction(function () use ($request, $issueId, $issueSessionId, $user) {
+        $approved = StockFreeze::localTransaction(function () use ($request, $issueId, $issueSessionId, $user) {
             $session = DeliveryPickSession::whereKey($issueSessionId)->lockForUpdate()->firstOrFail();
             $issue = DeliveryIssue::whereKey($issueId)->lockForUpdate()->firstOrFail();
             if ($issue->status !== 'pending') {
@@ -1133,7 +1135,7 @@ class DeliveryPickController extends Controller
         }
 
         try {
-            $result = DB::transaction(function () use ($sessionId, $user) {
+            $result = StockFreeze::localTransaction(function () use ($sessionId, $user) {
                 $session = DeliveryPickSession::with('creator')->whereKey($sessionId)->lockForUpdate()->firstOrFail();
 
                 if ((int) $session->created_by !== (int) $user->id && $user->role !== 'admin') {
@@ -1373,7 +1375,8 @@ class DeliveryPickController extends Controller
                 'message' => $result['message'] ?? null,
             ], $statusCode);
         } catch (\Throwable $e) {
-            return response()->json(['success' => false, 'message' => $e->getMessage()], 500);
+            return response()->json(['success' => false, 'message' => $e->getMessage()],
+                $e instanceof \Illuminate\Validation\ValidationException ? 422 : 500);
         }
     }
 
@@ -1398,6 +1401,7 @@ class DeliveryPickController extends Controller
 
         DB::beginTransaction();
         try {
+            StockFreeze::assertWritable('domestic');
             $session = DeliveryPickSession::with(['order', 'items'])
                 ->whereKey($sessionId)
                 ->lockForUpdate()
@@ -2350,7 +2354,7 @@ class DeliveryPickController extends Controller
         ]);
 
         try {
-            $result = DB::transaction(function () use ($sessionId, $user, $validated) {
+            $result = StockFreeze::localTransaction(function () use ($sessionId, $user, $validated) {
                 $session = DeliveryPickSession::whereKey($sessionId)->lockForUpdate()->firstOrFail();
 
                 if (! in_array((string) $session->status, self::ACTIVE_LOCK_STATUSES, true)) {

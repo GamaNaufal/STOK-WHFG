@@ -36,7 +36,7 @@ class ExportPalletMergeService
     {
         $this->authorize($actor);
 
-        return app(ExportInventoryService::class)->transaction(fn () => $this->context($data, $actor));
+        return app(ExportInventoryService::class)->withoutStockChanges(fn () => $this->context($data, $actor));
     }
 
     private function context(array $data, User $actor): array

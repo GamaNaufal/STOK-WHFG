@@ -11,7 +11,9 @@ use App\Models\DeliveryPickItem;
 use App\Models\DeliveryPickSession;
 use App\Models\User;
 use App\Services\PickingVerificationActivityService;
+use App\Services\StockOpnameService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Str;
 use Tests\TestCase;
 
 class PickingVerificationActivityTest extends TestCase
@@ -64,6 +66,26 @@ class PickingVerificationActivityTest extends TestCase
         }
         $this->postJson(route('delivery.pick.complete', $session->id))->assertStatus(409);
         $this->assertFalse((bool) $box->fresh()->is_withdrawn);
+    }
+
+    public function test_opname_prevents_scan_completion_and_automatic_release_of_an_existing_pick(): void
+    {
+        [$user, $order, $session, $box] = $this->picking();
+        $service = app(StockOpnameService::class);
+        $opname = $service->start('domestic', (string) Str::uuid(), $user);
+        $this->travel(11)->minutes();
+        $this->actingAs($user)->get(route('delivery.pick.verify', [$order, $session]))->assertOk();
+        foreach (['delivery.pick.verify.scan', 'delivery.pick.scan.submit', 'delivery.pick.complete', 'delivery.pick.cancel'] as $route) {
+            $this->postJson(route($route, $session), ['box_number' => $box->box_number])
+                ->assertUnprocessable()->assertJsonValidationErrors('stock_opname');
+        }
+        $this->artisan('delivery:expire-verifications')->assertSuccessful();
+        $this->assertSame('scanning', $session->fresh()->status);
+        $this->assertSame('pending', $session->items()->sole()->status);
+        $this->assertFalse((bool) $box->fresh()->is_withdrawn);
+        $service->finish($opname->id, $user);
+        $this->artisan('delivery:expire-verifications')->assertSuccessful();
+        $this->assertSame('cancelled', $session->fresh()->status);
     }
 
     public function test_scheduler_expires_at_ten_minutes_without_browser_and_preserves_stock(): void

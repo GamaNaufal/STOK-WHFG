@@ -111,6 +111,20 @@ class ExportPickingVerificationTest extends TestCase
         $this->assertSame(1,\App\Models\AuditLog::where('type','export_picking_issue')->where('action','input_error_closed')->count());
     }
 
+    public function test_export_opname_blocks_issue_resolution_on_shared_approval_routes(): void
+    {
+        [$pallet] = $this->mixed();
+        $this->scan($pallet, '99999999')->assertStatus(423);
+        $issue = ExportPickingIssue::sole();
+        $session = app(\App\Services\StockOpnameService::class)->start('export', (string) Str::uuid(), $this->operator);
+        $this->actingAs($this->admin);
+        foreach (['approve', 'input-error'] as $action) {
+            $this->postJson(route('delivery.pick.export-issue.'.$action, $issue))
+                ->assertJsonValidationErrors('stock_opname')->assertSee($session->code);
+        }
+        $this->assertSame('pending', $issue->fresh()->status);
+    }
+
     public function test_operator_cannot_close_unknown_issue_as_input_error_even_with_valid_payload(): void
     {
         [$pallet]=$this->mixed();$this->scan($pallet,'99999999')->assertStatus(423);$issue=ExportPickingIssue::sole();

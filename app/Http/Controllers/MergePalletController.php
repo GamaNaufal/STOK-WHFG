@@ -11,6 +11,7 @@ use App\Models\StockLocation;
 use App\Services\LocationAssignmentService;
 use App\Services\PalletDeliveryLockService;
 use App\Services\PalletNumberService;
+use App\Services\StockFreeze;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -494,6 +495,7 @@ class MergePalletController extends Controller
         DB::beginTransaction();
 
         try {
+            StockFreeze::assertWritable('domestic');
             $palletIds = $request->pallet_ids;
 
             // 1. Lock and collect source pallets, boxes, and validate eligibility
@@ -544,7 +546,7 @@ class MergePalletController extends Controller
                 'new_pallet_number' => $newPallet->pallet_number,
             ]);
 
-        } catch (\RuntimeException $e) {
+        } catch (\RuntimeException|\Illuminate\Validation\ValidationException $e) {
             DB::rollBack();
 
             return response()->json([

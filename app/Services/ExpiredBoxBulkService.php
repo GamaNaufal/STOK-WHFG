@@ -5,7 +5,6 @@ namespace App\Services;
 use App\Models\Box;
 use App\Models\ExpiredBoxHandling;
 use App\Models\ExpiredBoxTransaction;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\ValidationException;
 
@@ -58,7 +57,7 @@ class ExpiredBoxBulkService
             app($export ? ExportExpiredBoxService::class : ExpiredBoxService::class)->syncStatuses();
         }
 
-        $run = $export ? fn ($work) => app(ExportInventoryService::class)->transaction($work) : fn ($work) => DB::transaction($work);
+        $run = $export ? fn ($work) => app(ExportInventoryService::class)->transaction($work) : fn ($work) => StockFreeze::localTransaction($work);
 
         return $run(function () use ($data, $userId, $export, $handlingModel, $transactionModel, $stockModel, $workflow) {
             $rows = collect($data['rows'])->sortBy('id');

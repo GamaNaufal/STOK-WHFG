@@ -12,6 +12,7 @@ use App\Services\AuditService;
 use App\Services\LocationAssignmentService;
 use App\Services\PalletDeliveryLockService;
 use App\Services\PalletNumberService;
+use App\Services\StockFreeze;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
@@ -138,7 +139,7 @@ class StockInputController extends Controller
 
             if ($currentPallet) {
                 if ($currentPalletSource === 'new' && $currentPallet->boxes()->count() === 0 && ! $currentPallet->stockLocation) {
-                    $currentPallet->delete();
+                    StockFreeze::localTransaction(fn () => $currentPallet->delete());
                 }
             }
         }
@@ -589,7 +590,7 @@ class StockInputController extends Controller
         if ($pallet_id) {
             $pallet = Pallet::find($pallet_id);
             if ($pallet && $pallet->boxes->isEmpty() && $palletSource === 'new') {
-                $pallet->delete();
+                StockFreeze::localTransaction(fn () => $pallet->delete());
             }
         }
 
@@ -829,6 +830,7 @@ class StockInputController extends Controller
         DB::beginTransaction(); // Start transaction to ensure data integrity
 
         try {
+            StockFreeze::assertWritable('domestic');
 
             $pallet = Pallet::with(['items', 'stockLocation'])
                 ->lockForUpdate()

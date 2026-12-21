@@ -2,6 +2,41 @@
 
 Terakhir diverifikasi dari source code: 21 Desember 2026 (pembaruan inkremental).
 
+**Penguncian stok selama Stock Opname, 21 Desember 2026**
+
+- Sejak sesi dimulai hingga transaksi penyelesaian dan audit berhasil,
+  `stock_opname_sessions.active_scope` mengunci mutasi pada lingkup terkait
+  untuk semua peran. Lokal (`domestic`) dan Ekspor (`export`) independen.
+  Menutup halaman atau memperbarui perbandingan tidak melepas kunci. Sesi
+  yang masih aktif saat pembaruan aplikasi juga berlaku sebagai pengunci.
+- Input, penerimaan, penempatan, pindah dan gabung pallet, pindah box,
+  koreksi, penghapusan, penanganan expired, Box Not Full, assignment,
+  picking, pengiriman dan Redo tertahan. Termasuk penghapusan DO yang
+  dapat melepas assignment serta perencanaan dan alokasi stok Ekspor.
+  Scan opname bersama, perbandingan, penyelesaian, baca stok, cetak, laporan
+  dan administrasi tanpa mutasi stok tetap mengikuti izin yang ada.
+- `CheckStockFreeze` memeriksa nama rute setelah izin fitur. Untuk mutasi
+  baru, ambil kunci lingkup sebagai langkah pertama di dalam transaksi.
+  Gunakan `StockFreeze::localTransaction` atau `ExportInventoryService::transaction`.
+  Untuk transaksi manual Lokal, gunakan `StockFreeze::assertWritable('domestic')`
+  sebelum pembacaan pertama. Awal opname mengambil kunci eksklusif pada
+  `operation_locks.global_delivery_pick` atau `export_inventory_locks.id = 1`
+  sebelum membuat snapshot. Tidak ada migrasi baru.
+- Sinkronisasi status expired melewati lingkup yang terkunci, termasuk
+  saat dashboard dibuka. Sinkronisasi lokasi dan pembatalan otomatis
+  verifikasi Lokal tertahan saat opname Lokal. Batas waktu asli tetap
+  berlaku setelah sesi selesai. Verifikasi yang telah melewati 10 menit
+  dapat dibatalkan saat pemeriksaan berikutnya.
+- Peringatan di aplikasi meminta operator menunda perpindahan fisik.
+  Sistem tidak mengawasi perpindahan di luar aplikasi. Hasil dan rekonsiliasi
+  sesi lama tetap tersedia.
+- Regresi SQLite lulus 367 tes dengan 3.675 assertions. MySQL 8.4.3
+  terisolasi lulus 7 tes dengan 108 assertions. Dua koneksi memverifikasi
+  bahwa awal opname menunggu penulis stok di lingkup yang sama dan dapat
+  berjalan saat lingkup lain masih bertransaksi. Chrome headless pada
+  HTML hasil render uji memeriksa peringatan dan akses Enter/Tab ke
+  konfirmasi penyelesaian pada lebar 1.366 dan 390 piksel.
+
 **Perlindungan pengarsipan Delivery Lokal (BL-003), 21 Desember 2026**
 
 - Pengiriman bertahap hanya melalui Split Delivery. Setiap DO harus dipenuhi
@@ -1592,7 +1627,8 @@ Stock Opname Lokal / Ekspor 4 November 2026:
   received/stored, cadangan, reservasi dan pallet Siap. Scan salah lingkup,
   histori keluar, tidak dikenal, dan ID selain tepat 8 angka menjadi NG.
   NG tidak memblokir opname dan tidak mengajukan approval atau mengubah stok.
-- Operasional tetap berjalan. Perbandingan merekam kondisi awal, kondisi saat
+- Sejak 21 Desember 2026 mutasi stok pada lingkup sesi dikunci, lihat
+  bagian penguncian di atas. Perbandingan merekam kondisi awal, kondisi saat
   scan, dan kondisi terbaru saat Perbarui perbandingan stok/penyelesaian.
   Ini rekonsiliasi snapshot, bukan ledger setiap perpindahan antara dua
   pembacaan. Masuk selama sesi dan keluar/diarsipkan/ID diganti terpisah dari

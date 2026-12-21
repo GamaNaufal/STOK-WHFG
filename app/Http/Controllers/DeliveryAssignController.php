@@ -18,6 +18,7 @@ use App\Services\AuditService;
 use App\Services\LocationAssignmentService;
 use App\Services\PalletDeliveryLockService;
 use App\Services\PalletNumberService;
+use App\Services\StockFreeze;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -633,7 +634,7 @@ class DeliveryAssignController extends Controller
         $sessionId = null;
         $userId = (int) Auth::id();
 
-        DB::transaction(function () use (
+        StockFreeze::localTransaction(function () use (
             $deliveryOrderId,
             $eligibleBoxes,
             $userId,
@@ -1238,7 +1239,7 @@ class DeliveryAssignController extends Controller
         $userId = (int) Auth::id();
 
         try {
-            DB::transaction(function () use (
+            StockFreeze::localTransaction(function () use (
                 $deliveryOrderId,
                 $eligibleBoxes,
                 $validNewBoxes,

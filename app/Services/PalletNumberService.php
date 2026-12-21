@@ -10,7 +10,7 @@ class PalletNumberService
 {
     public function create(): Pallet
     {
-        return DB::transaction(function (): Pallet {
+        return StockFreeze::localTransaction(function (): Pallet {
             for ($attempt = 0; $attempt < 10; $attempt++) {
                 $sequence = DB::table('pallet_number_sequences')
                     ->where('id', 1)

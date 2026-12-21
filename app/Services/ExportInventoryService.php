@@ -9,11 +9,18 @@ class ExportInventoryService
     public function transaction(callable $callback): mixed
     {
         return DB::transaction(function () use ($callback) {
-            // Always before delivery/plan/part/location locks. This also orders FIFO
-            // allocation against concurrent receipts and newly finalized demands.
-            if (!DB::table('export_inventory_locks')->where('id', 1)->lockForUpdate()->first()) {
-                throw new \RuntimeException('Lock inventory ekspor belum tersedia. Periksa migration.');
-            }
+            StockFreeze::assertWritable('export', exclusive: true);
+
+            return $callback();
+        }, 3);
+    }
+
+    /** Master customer edits and read-only previews still need a consistent view. */
+    public function withoutStockChanges(callable $callback): mixed
+    {
+        return DB::transaction(function () use ($callback) {
+            StockFreeze::lockScope('export');
+
             return $callback();
         }, 3);
     }

@@ -9,7 +9,6 @@ use App\Models\User;
 use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Crypt;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
@@ -76,7 +75,7 @@ class StockBoxMoveBatch
             return ['count' => count($numbers), 'reference' => $review['reference'], 'destination' => $review['destination']];
         };
 
-        return $scope === 'export' ? app(ExportInventoryService::class)->transaction($work) : DB::transaction($work, 3);
+        return $scope === 'export' ? app(ExportInventoryService::class)->transaction($work) : StockFreeze::localTransaction($work, 3);
     }
 
     public static function recordMove(string $model, int $id, array $row, array $destination, string $reference, User $actor): void

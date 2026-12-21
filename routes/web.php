@@ -18,7 +18,7 @@ Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:10
 Route::post('/logout', [AuthController::class, 'logout'])->name('logout');
 
 // Protected Routes
-Route::middleware(['auth', 'active', 'features'])->group(function () {
+Route::middleware(['auth', 'active', 'features', \App\Http\Middleware\CheckStockFreeze::class])->group(function () {
     Route::get('/', [DashboardController::class, 'index'])->name('dashboard');
     Route::get('/dashboard/details', [DashboardController::class, 'details'])->name('dashboard.details');
 
