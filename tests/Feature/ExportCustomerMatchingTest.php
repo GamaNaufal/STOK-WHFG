@@ -169,7 +169,7 @@ class ExportCustomerMatchingTest extends TestCase
         $this->getJson(route('export.customers.options', ['q' => 'Unlisted', 'code' => $this->customer->code]))
             ->assertOk()->assertJsonPath('status', 'archived');
         $this->postJson(route('export.customers.store'), ['code' => 'NEW-CODE', 'name' => 'New Customer', 'aliases' => 'ALPHA DOCUMENT',
-            'warehouse_address' => ['country' => 'SG', 'line_1' => '123 Example Road', 'postal_code' => '018956']])
+            'warehouse_address' => ['country' => 'Singapore', 'text' => '123 Example Road, 018956']])
             ->assertUnprocessable()->assertJsonPath('errors.aliases.0', $message);
         $legacy = $this->payload('ALPHA EXCEL');
         unset($legacy['customer_reference_version']);

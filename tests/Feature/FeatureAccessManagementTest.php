@@ -146,7 +146,7 @@ class FeatureAccessManagementTest extends TestCase
         foreach (['delivery.index', 'delivery.create', 'delivery.approvals', 'delivery.pick.verification', 'delivery.pick.issues', 'audit.index'] as $route) {
             $this->get(route($route))->assertOk();
         }
-        $this->postJson(route('stock-withdrawal.confirm'), [])->assertUnprocessable();
+        $this->postJson(route('stock-withdrawal.preview'), [])->assertUnprocessable();
     }
 
     public function test_granted_order_access_preserves_ownership_checks(): void

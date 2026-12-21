@@ -100,6 +100,14 @@ class ExportPlanPrintTest extends TestCase
         $customer->update(['warehouse_address' => ['country' => 'US', 'line_1' => 'Incomplete street']]);
         $this->get($url)->assertOk()->assertDontSee('Incomplete street')->assertViewHas('addressLines', []);
         $this->get($deliveryPrint)->assertOk()->assertDontSee('Incomplete street')->assertViewHas('addressLines', []);
+
+        $country = 'United States of America';
+        $customer->update(['warehouse_address' => [
+            'country' => $country, 'text' => "1605 Fortune Drive,\n\nWinchester, KY 40391",
+        ]]);
+        $expected = ['1605 Fortune Drive, Winchester, KY 40391', $country];
+        $this->get($url)->assertOk()->assertViewHas('addressLines', $expected)->assertSeeInOrder($expected);
+        $this->get($deliveryPrint)->assertOk()->assertViewHas('addressLines', $expected)->assertSeeInOrder($expected);
     }
 
     public function test_print_requires_current_final_planning_and_links_disappear_after_reopening(): void

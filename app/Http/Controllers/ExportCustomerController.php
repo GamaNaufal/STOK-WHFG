@@ -21,7 +21,7 @@ class ExportCustomerController extends Controller
         $customers = $ready ? ExportCustomer::with('aliases')->when($archived, fn ($query) => $query->onlyTrashed())->when($q !== '', fn ($query) => $query->where(fn ($r) =>
             $r->where('name', 'like', '%'.$q.'%')->orWhere('code', 'like', '%'.$q.'%')->orWhereHas('aliases', fn ($a) => $a->where('label', 'like', '%'.$q.'%'))))
             ->orderBy('name')->paginate(20)->withQueryString() : null;
-        return view('export.customers.index', compact('customers', 'q', 'ready', 'archived') + ['countries' => $this->addresses->countries()]);
+        return view('export.customers.index', compact('customers', 'q', 'ready', 'archived') + ['addresses' => $this->addresses]);
     }
 
     public function create()
@@ -35,34 +35,54 @@ class ExportCustomerController extends Controller
 
     private function form(?ExportCustomer $customer)
     {
+        $storedAddress = $customer?->warehouse_address;
+
         return view('export.customers.form', [
-            'customer' => $customer, 'countries' => $this->addresses->countries(), 'addressLabels' => $this->addresses->labels(),
+            'customer' => $customer,
+            'address' => $this->addresses->formValues($storedAddress),
+            'legacyAddress' => $storedAddress && ! isset($storedAddress['text']),
         ]);
     }
 
-    private function data(Request $request, bool $edit): array
+    private function data(Request $request, ?ExportCustomer $customer = null): array
     {
-        $country = $request->input('warehouse_address.country');
+        $address = $request->input('warehouse_address');
+        $storedAddress = $customer?->warehouse_address;
+        $keepLegacy = false;
+        if (is_array($address) && is_string($address['text'] ?? null)) {
+            $address['text'] = str_replace(["\r\n", "\r"], "\n", $address['text']);
+            $request->merge(['warehouse_address' => $address]);
 
-        return $request->validate(['code' => 'required|string|max:100', 'name' => 'required|string|max:255',
-            'aliases' => 'nullable|string|max:20000', 'revision' => ($edit ? 'required' : 'nullable').'|integer|min:1']
-            + $this->addresses->rules($country), [
+            if ($storedAddress && ! isset($storedAddress['text'])) {
+                $legacy = $this->addresses->formValues($storedAddress);
+                $keepLegacy = ($address['country'] ?? null) === $legacy['country'] && $address['text'] === $legacy['text'];
+            }
+        }
+
+        $data = $request->validate(['code' => 'required|string|max:100', 'name' => 'required|string|max:255',
+            'aliases' => 'nullable|string|max:20000', 'revision' => ($customer ? 'required' : 'nullable').'|integer|min:1']
+            + $this->addresses->rules($keepLegacy), [
                 'warehouse_address.required' => 'Isi alamat gudang customer.',
-                'warehouse_address.country.required' => 'Pilih negara tujuan.',
-                'warehouse_address.country.in' => 'Pilih negara yang tersedia di daftar.',
-                'warehouse_address.*.required' => 'Kolom :attribute wajib diisi.',
+                'warehouse_address.country.required' => 'Isi negara tujuan.',
+                'warehouse_address.text.required' => 'Isi alamat gudang customer.',
                 'warehouse_address.*.string' => 'Kolom :attribute harus berupa teks.',
                 'warehouse_address.*.max' => 'Kolom :attribute maksimal :max karakter.',
-            ], $this->addresses->attributes($country)) + ['is_active' => true];
+            ], ['warehouse_address.country' => 'negara', 'warehouse_address.text' => 'alamat gudang']);
+
+        if ($keepLegacy) {
+            unset($data['warehouse_address']);
+        }
+
+        return $data + ['is_active' => true];
     }
     public function store(Request $request, ExportCustomerService $service)
     {
-        $service->save($this->data($request, false), $request->user());
+        $service->save($this->data($request), $request->user());
         return redirect()->route('export.customers.index')->with('success', 'Customer ditambahkan.');
     }
     public function update(Request $request, ExportCustomer $customer, ExportCustomerService $service)
     {
-        $service->save($this->data($request, true), $request->user(), $customer->id);
+        $service->save($this->data($request, $customer), $request->user(), $customer->id);
         return redirect()->route('export.customers.index')->with('success', 'Master customer diperbarui, snapshot delivery lama tetap.');
     }
 

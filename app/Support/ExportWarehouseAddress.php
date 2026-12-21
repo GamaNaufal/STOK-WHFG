@@ -2,24 +2,13 @@
 
 namespace App\Support;
 
-use Illuminate\Validation\Rule;
+use Illuminate\Support\Str;
 
 class ExportWarehouseAddress
 {
-    private const LABELS = [
-        'line_1' => 'Alamat utama',
-        'line_2' => 'Detail gedung atau unit',
-        'region' => 'Provinsi atau wilayah',
-        'city' => 'Kota atau lokalitas',
-        'district' => 'Distrik atau kecamatan',
-        'postal_code' => 'Kode pos',
-        'sorting_code' => 'Kode sortir pos',
-    ];
+    public const MAX_TEXT_LENGTH = 200;
 
-    private const MAX_LENGTH = [
-        'line_1' => 255, 'line_2' => 255, 'region' => 120, 'city' => 120,
-        'district' => 120, 'postal_code' => 24, 'sorting_code' => 24,
-    ];
+    public const MAX_COUNTRY_LENGTH = 100;
 
     private ?array $countries = null;
 
@@ -28,13 +17,28 @@ class ExportWarehouseAddress
         return $this->countries ??= $this->readReference('countries');
     }
 
-    public function labels(): array
+    public function formValues(?array $address): array
     {
-        return self::LABELS;
+        $country = $address['country'] ?? '';
+        if (isset($address['text'])) {
+            return ['country' => $country, 'text' => $address['text']];
+        }
+
+        return [
+            'country' => $country === '' ? '' : ($this->countries()[$country]['name'] ?? $country),
+            'text' => Str::trim(str_replace(["\r\n", "\r"], "\n", implode("\n", $this->legacyLines($address)))),
+        ];
     }
 
     public function printLines(?array $address): array
     {
+        if (isset($address['text'])) {
+            $text = Str::squish($address['text']);
+            $country = Str::squish($address['country'] ?? '');
+
+            return $text !== '' && $country !== '' ? [$text, $country] : [];
+        }
+
         $country = $this->countries()[$address['country'] ?? ''] ?? null;
         if (! $country) {
             return [];
@@ -45,39 +49,25 @@ class ExportWarehouseAddress
             }
         }
 
+        return [...$this->legacyLines($address), $country['name']];
+    }
+
+    private function legacyLines(?array $address): array
+    {
         return array_values(array_filter([
             $address['line_1'] ?? '', $address['line_2'] ?? '',
             implode(', ', array_filter([$address['district'] ?? '', $address['city'] ?? ''])),
             implode(' ', array_filter([$address['region'] ?? '', $address['postal_code'] ?? '', $address['sorting_code'] ?? ''])),
-            $country['name'],
         ], fn ($line) => trim($line) !== ''));
     }
 
-    public function rules(mixed $country): array
+    public function rules(bool $keepLegacy): array
     {
-        $fields = is_string($country) ? ($this->countries()[$country]['fields'] ?? []) : [];
-        $rules = [
-            'warehouse_address' => ['required', 'array:country,'.implode(',', array_keys(self::LABELS))],
-            'warehouse_address.country' => ['required', 'string', Rule::in(array_keys($this->countries()))],
+        return [
+            'warehouse_address' => ['required', 'array:country,text'],
+            'warehouse_address.country' => ['required', 'string', 'max:'.self::MAX_COUNTRY_LENGTH],
+            'warehouse_address.text' => $keepLegacy ? ['required', 'string'] : ['required', 'string', 'max:'.self::MAX_TEXT_LENGTH],
         ];
-        foreach (self::MAX_LENGTH as $key => $length) {
-            $rules['warehouse_address.'.$key] = isset($fields[$key])
-                ? [$fields[$key]['required'] ? 'required' : 'nullable', 'string', 'max:'.$length]
-                : ['exclude'];
-        }
-
-        return $rules;
-    }
-
-    public function attributes(mixed $country): array
-    {
-        $fields = is_string($country) ? ($this->countries()[$country]['fields'] ?? []) : [];
-        $attributes = ['warehouse_address' => 'alamat gudang', 'warehouse_address.country' => 'negara'];
-        foreach (self::LABELS as $key => $label) {
-            $attributes['warehouse_address.'.$key] = mb_strtolower($fields[$key]['label'] ?? $label);
-        }
-
-        return $attributes;
     }
 
     public function suggestions(string $country, string $field, string $query, string $region, string $city): array

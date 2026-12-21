@@ -80,7 +80,7 @@ class ExportOperatorRoleTest extends TestCase
         }
         $this->postJson(route('stock-input.scan-barcode'), ['barcode' => '12345678'])->assertForbidden();
         $this->postJson(route('stock-input.store'), [])->assertForbidden();
-        $this->postJson(route('stock-withdrawal.confirm'), [])->assertForbidden();
+        $this->postJson(route('delivery.pick.complete', 1), [])->assertForbidden();
         $this->putJson(route('access.update'), ['role' => 'export_operator', 'permissions' => ['stock_input']])
             ->assertForbidden();
         $this->assertDatabaseCount('boxes', 0);

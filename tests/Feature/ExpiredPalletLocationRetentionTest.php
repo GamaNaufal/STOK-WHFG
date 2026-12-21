@@ -122,12 +122,15 @@ class ExpiredPalletLocationRetentionTest extends TestCase
         $this->assertSoftDeleted($f['pallet']);
     }
 
-    public function test_direct_withdrawal_of_last_active_stock_preserves_expired_pallet(): void
+    public function test_even_admin_cannot_withdraw_last_active_stock_without_a_delivery(): void
     {
         $f = $this->inventory(1, true);
         app(ExpiredBoxService::class)->syncStatuses();
-        $this->postJson(route('stock-withdrawal.confirm'), ['part_number' => 'ACTIVE', 'pcs_quantity' => 100])->assertOk()->assertJson(['success' => true]);
-        $this->assertTrue($f['active']->fresh()->is_withdrawn);
+        $this->postJson('/delivery-stock/confirm-withdrawal', ['part_number' => 'ACTIVE', 'pcs_quantity' => 100])
+            ->assertStatus(405);
+        $this->assertFalse($f['active']->fresh()->is_withdrawn);
+        $this->assertDatabaseCount('stock_withdrawals', 0);
+        $this->assertSame(100, (int) $f['pallet']->items()->sum('pcs_quantity'));
         $this->assertRetained($f);
     }
 

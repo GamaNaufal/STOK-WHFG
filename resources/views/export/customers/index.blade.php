@@ -56,9 +56,10 @@
                                 <th scope="row">{{ $customer->name }}</th>
                                 <td>{{ $customer->aliases->where('kind', 'alias')->pluck('label')->join(', ') ?: 'Belum ada alias tambahan' }}</td>
                                 <td>
-                                    @if($address = $customer->warehouse_address)
-                                        <div class="text-break">{{ $address['line_1'] }}</div>
-                                        <small class="text-body-secondary">{{ implode(', ', array_filter([$address['city'] ?? null, $address['region'] ?? null, $countries[$address['country']]['name'] ?? $address['country']])) }}</small>
+                                    @if($customer->warehouse_address)
+                                        @php($address = $addresses->formValues($customer->warehouse_address))
+                                        <div class="text-break">{{ $address['text'] }}</div>
+                                        <small class="text-body-secondary">{{ $address['country'] }}</small>
                                     @else
                                         <span class="text-warning-emphasis">Alamat belum lengkap</span>
                                     @endif

@@ -31,7 +31,7 @@ return [
     'delivery_assign_new_box' => ['delivery_assign', 'Input box baru saat assignment', [], 'Membuat stok baru langsung dalam assignment, kapasitas tetap diperiksa.'],
     'delivery_verify' => ['delivery_pick', 'Verifikasi picking lokal', ['delivery.pick.start-verification', 'delivery.pick.verify', 'delivery.pick.verify.*'], 'Memulai verifikasi dan memindai box yang dipilih.'],
     'delivery_ship_scan' => ['delivery_pick', 'Scan pengiriman lokal', ['delivery.pick.start', 'delivery.pick.scan', 'delivery.pick.scan.submit'], 'Memulai dan melakukan scan pengambilan/pengiriman.'],
-    'delivery_pick_complete' => ['delivery_pick', 'Selesaikan pengiriman lokal', ['delivery.pick.complete', 'stock-withdrawal.confirm'], 'Mengonfirmasi pengeluaran stok dengan jumlah tepat.'],
+    'delivery_pick_complete' => ['delivery_pick', 'Selesaikan pengiriman lokal', ['delivery.pick.complete'], 'Mengonfirmasi pengeluaran stok dengan jumlah tepat.'],
     'delivery_pick_cancel' => ['delivery_pick', 'Batalkan sesi picking lokal', ['delivery.pick.cancel'], 'Menghentikan sesi sesuai kepemilikan dan statusnya.'],
     'delivery_pick_print' => ['delivery_pick', 'Cetak picklist lokal', ['delivery.pick.pdf', 'delivery.pick.print-preview'], 'Membaca/cetak picklist, pembatasan pemilik sesi tetap berlaku.'],
     'delivery_issue_approve' => ['delivery_issues', 'Setujui penanganan issue lokal', ['delivery.pick.issue.approve'], 'Memberi keputusan terhadap salah scan lokal.'],

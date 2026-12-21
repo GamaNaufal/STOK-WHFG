@@ -1295,7 +1295,7 @@ class DeliveryFlowConsistencyTest extends TestCase
             ]);
     }
 
-    public function test_legacy_fulfill_and_confirm_are_blocked_when_additional_not_full_request_pending(): void
+    public function test_fulfill_is_blocked_when_additional_not_full_request_pending(): void
     {
         PartSetting::create(['part_number' => 'P-GATE-LEGACY', 'qty_box' => 10]);
 
@@ -1327,18 +1327,7 @@ class DeliveryFlowConsistencyTest extends TestCase
         $fulfillResponse->assertRedirect(route('delivery.index'));
         $fulfillResponse->assertSessionHas('error', 'Delivery diblokir: masih ada request box not full yang menunggu approval supervisi.');
 
-        $confirmResponse = $this->actingAs($operator)
-            ->postJson(route('stock-withdrawal.confirm'), [
-                'part_number' => 'P-GATE-LEGACY',
-                'pcs_quantity' => 1,
-                'delivery_order_id' => $order->id,
-            ]);
-
-        $confirmResponse->assertStatus(423)
-            ->assertJson([
-                'success' => false,
-                'message' => 'Terjadi kesalahan: Delivery diblokir: masih ada request box not full yang menunggu approval supervisi.',
-            ]);
+        $this->assertDatabaseCount('stock_withdrawals', 0);
     }
 
     public function test_delivery_schedule_marks_order_not_ready_when_additional_not_full_request_pending(): void

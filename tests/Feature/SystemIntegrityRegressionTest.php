@@ -11,7 +11,6 @@ use App\Models\PalletItem;
 use App\Models\PartSetting;
 use App\Models\StockInput;
 use App\Models\StockLocation;
-use App\Models\StockWithdrawal;
 use App\Models\User;
 use App\Services\ExpiredBoxService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -45,10 +44,11 @@ class SystemIntegrityRegressionTest extends TestCase
             ->assertOk()->assertJsonPath('success', true);
 
         $payload = ['part_number' => $part, 'pcs_quantity' => 10, 'delivery_order_item_id' => $item->id];
-        $this->postJson(route('stock-withdrawal.confirm'), $payload)->assertStatus(423);
+        $this->postJson('/delivery-stock/confirm-withdrawal', $payload)->assertStatus(405);
         DeliveryPickSession::whereKey($session)->update(['status' => 'blocked']);
-        $this->postJson(route('stock-withdrawal.confirm'), $payload + ['delivery_order_id' => $order->id])
-            ->assertStatus(423);
+        $this->postJson('/delivery-stock/confirm-withdrawal', $payload + ['delivery_order_id' => $order->id])
+            ->assertStatus(405);
+        $this->postJson(route('delivery.pick.complete', $session))->assertStatus(423);
         $this->assertSame(0, (int) $item->fresh()->fulfilled_quantity);
         $this->assertFalse($spare->fresh()->is_withdrawn);
         $this->assertDatabaseCount('stock_withdrawals', 0);
@@ -114,27 +114,57 @@ class SystemIntegrityRegressionTest extends TestCase
         $this->assertDatabaseCount('stock_withdrawals', 0);
     }
 
-    public function test_direct_withdrawal_rejects_unapproved_closed_and_archived_deliveries_without_changing_stock(): void
+    public static function invalidCompletionStates(): array
     {
+        return [
+            'pending approval' => ['pending', 'scanning', 'scanned', 409],
+            'rejected' => ['rejected', 'scanning', 'scanned', 409],
+            'correction' => ['correction', 'scanning', 'scanned', 409],
+            'closed' => ['completed', 'scanning', 'scanned', 409],
+            'archived' => [null, 'scanning', 'scanned', 409],
+            'inactive session' => ['approved', 'approved', 'scanned', 409],
+            'verification only' => ['approved', 'scanning', 'verified', 422],
+            'failed scan' => ['approved', 'scanning', 'failed', 422],
+            'empty picklist' => ['approved', 'scanning', null, 422],
+        ];
+    }
+
+    #[DataProvider('invalidCompletionStates')]
+    public function test_completion_rechecks_order_session_and_final_scan(
+        ?string $orderStatus, string $sessionStatus, ?string $scanStatus, int $expectedStatus
+    ): void {
         $operator = User::factory()->create(['role' => 'warehouse_operator']);
-        $sales = User::factory()->create(['role' => 'sales']);
         PartSetting::create(['part_number' => 'SEC-APPROVAL', 'qty_box' => 10]);
         [, $box] = $this->createStoredBox($operator, 'SEC-APPROVAL', 10, '92110001', 'SEC-LOC');
-        foreach (['pending', 'rejected', 'correction', 'completed', 'approved'] as $status) {
-            $order = DeliveryOrder::create(['sales_user_id' => $sales->id, 'customer_name' => 'Dummy approval',
-                'delivery_date' => now()->addDay(), 'status' => $status]);
-            $item = DeliveryOrderItem::create(['delivery_order_id' => $order->id, 'part_number' => 'SEC-APPROVAL',
-                'quantity' => 10, 'fulfilled_quantity' => 0]);
-            if ($status === 'approved') $order->delete();
-            $this->actingAs($operator)->postJson(route('stock-withdrawal.confirm'), [
-                'part_number' => 'SEC-APPROVAL', 'pcs_quantity' => 10,
-                'delivery_order_id' => $order->id, 'delivery_order_item_id' => $item->id,
-            ])->assertStatus(422)->assertJsonPath('success', false);
-            $this->assertSame(0, (int) $item->fresh()->fulfilled_quantity);
-            $this->assertSame($status, $order->fresh()->status);
-            $this->assertFalse((bool) $box->fresh()->is_withdrawn);
-            $this->assertDatabaseCount('stock_withdrawals', 0);
+        $order = DeliveryOrder::create(['sales_user_id' => $operator->id, 'customer_name' => 'Approval',
+            'delivery_date' => now()->addDay(), 'status' => 'approved']);
+        $item = $order->items()->create(['part_number' => 'SEC-APPROVAL', 'quantity' => 10, 'fulfilled_quantity' => 0]);
+
+        $this->actingAs($operator);
+        $sessionId = $this->postJson(route('delivery.pick.start', $order))->assertOk()->json('session_id');
+        $session = DeliveryPickSession::findOrFail($sessionId);
+        if ($scanStatus === 'scanned') {
+            $this->postJson(route('delivery.pick.scan.submit', $session), ['box_number' => $box->box_number])
+                ->assertOk()->assertJsonPath('success', true);
+        } elseif ($scanStatus === null) {
+            $session->items()->delete();
+        } else {
+            $session->items()->update(['status' => $scanStatus]);
         }
+        $session->update(['status' => $sessionStatus]);
+        if ($orderStatus === null) {
+            $order->delete();
+        } else {
+            $order->update(['status' => $orderStatus]);
+        }
+
+        $this->postJson(route('delivery.pick.complete', $session))
+            ->assertStatus($expectedStatus)->assertJsonPath('success', false);
+        $this->assertSame(0, (int) $item->fresh()->fulfilled_quantity);
+        $this->assertSame($sessionStatus, $session->fresh()->status);
+        $this->assertSame($orderStatus, DeliveryOrder::find($order->id)?->status);
+        $this->assertFalse($box->fresh()->is_withdrawn);
+        $this->assertDatabaseCount('stock_withdrawals', 0);
     }
 
     public function test_split_cannot_remove_a_pending_not_full_hold(): void
@@ -174,18 +204,11 @@ class SystemIntegrityRegressionTest extends TestCase
     public function test_sales_cannot_execute_stock_withdrawal(): void
     {
         $sales = User::factory()->create(['role' => 'sales']);
-        PartSetting::create(['part_number' => 'P-AUTH-01', 'qty_box' => 100]);
-
-        $response = $this->actingAs($sales)->postJson(route('stock-withdrawal.confirm'), [
-            'part_number' => 'P-AUTH-01',
-            'pcs_quantity' => 100,
-        ]);
-
-        $response->assertForbidden();
+        $this->actingAs($sales)->postJson(route('delivery.pick.complete', 1))->assertForbidden();
         $this->assertDatabaseCount('stock_withdrawals', 0);
     }
 
-    public function test_withdrawal_rolls_back_when_exact_quantity_cannot_be_fulfilled(): void
+    public function test_picking_cannot_start_when_exact_quantity_cannot_be_fulfilled(): void
     {
         $operator = User::factory()->create(['role' => 'warehouse_operator']);
         $sales = User::factory()->create(['role' => 'sales']);
@@ -206,21 +229,15 @@ class SystemIntegrityRegressionTest extends TestCase
             'fulfilled_quantity' => 0,
         ]);
 
-        $response = $this->actingAs($operator)->postJson(route('stock-withdrawal.confirm'), [
-            'part_number' => 'P-EXACT-01',
-            'pcs_quantity' => 100,
-            'delivery_order_id' => $order->id,
-            'delivery_order_item_id' => $item->id,
-        ]);
-
-        $response->assertStatus(422);
+        $this->actingAs($operator)->postJson(route('delivery.pick.start', $order))->assertStatus(422);
+        $this->assertDatabaseCount('delivery_pick_sessions', 0);
         $this->assertDatabaseCount('stock_withdrawals', 0);
         $this->assertDatabaseHas('boxes', ['id' => $box->id, 'is_withdrawn' => 0]);
         $this->assertDatabaseHas('delivery_order_items', ['id' => $item->id, 'fulfilled_quantity' => 0]);
         $this->assertDatabaseHas('pallets', ['id' => $pallet->id, 'deleted_at' => null]);
     }
 
-    public function test_withdrawal_updates_fulfillment_using_actual_quantity(): void
+    public function test_approved_order_requires_final_scan_and_completion_withdraws_exactly_once(): void
     {
         $operator = User::factory()->create(['role' => 'warehouse_operator']);
         $sales = User::factory()->create(['role' => 'sales']);
@@ -241,17 +258,34 @@ class SystemIntegrityRegressionTest extends TestCase
             'fulfilled_quantity' => 0,
         ]);
 
-        $response = $this->actingAs($operator)->postJson(route('stock-withdrawal.confirm'), [
+        $this->actingAs($operator);
+        $this->get(route('delivery.fulfill', $order))->assertOk()
+            ->assertSee('Gunakan sistem pengambilan')->assertDontSee('withdrawModal')->assertDontSee('confirm-withdrawal');
+        $this->assertFalse(Route::has('stock-withdrawal.confirm'));
+        $this->postJson('/delivery-stock/confirm-withdrawal', [
             'part_number' => 'P-ACTUAL-01',
             'pcs_quantity' => 60,
             'delivery_order_id' => $order->id,
             'delivery_order_item_id' => $item->id,
-        ]);
+        ])->assertStatus(405);
+        $this->assertFalse($box->fresh()->is_withdrawn);
+        $this->assertDatabaseCount('stock_withdrawals', 0);
 
-        $response->assertOk()->assertJsonPath('actual_withdrawn_qty', 60);
+        $session = $this->postJson(route('delivery.pick.start', $order))->assertOk()->json('session_id');
+        $this->postJson(route('delivery.pick.complete', $session))->assertStatus(422);
+        $this->postJson(route('delivery.pick.scan.submit', $session), ['box_number' => $box->box_number])->assertOk();
+        $this->assertFalse($box->fresh()->is_withdrawn);
+        $this->assertSame(0, (int) $item->fresh()->fulfilled_quantity);
+        $this->assertDatabaseCount('stock_withdrawals', 0);
+
+        $this->postJson(route('delivery.pick.complete', $session))->assertOk()->assertJsonPath('success', true);
+        $this->postJson(route('delivery.pick.complete', $session))->assertOk()->assertJsonPath('success', true);
+        $this->assertTrue($box->fresh()->is_withdrawn);
+        $this->assertDatabaseCount('stock_withdrawals', 1);
         $this->assertDatabaseHas('audit_logs', ['type' => 'stock_withdrawal', 'action' => 'completed',
-            'model' => 'StockWithdrawal', 'user_id' => $operator->id]);
+            'model' => 'DeliveryPickSession', 'model_id' => $session, 'user_id' => $operator->id]);
         $this->assertDatabaseHas('stock_withdrawals', [
+            'pick_session_id' => $session,
             'box_id' => $box->id,
             'pcs_quantity' => 60,
             'status' => 'completed',

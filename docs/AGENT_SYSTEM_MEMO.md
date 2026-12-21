@@ -1,6 +1,16 @@
 # Memo Sistem STOK WHFG untuk Agent
 
-Terakhir diverifikasi dari source code: 18 Desember 2026 (pembaruan inkremental).
+Terakhir diverifikasi dari source code: 21 Desember 2026 (pembaruan inkremental).
+
+**Pengeluaran stok Delivery Lokal (BL-001), 21 Desember 2026**
+
+- Semua pengeluaran lokal wajib memiliki DO dan sesi picking. Hanya
+  `delivery.pick.complete` yang mencatat stok keluar setelah scan final.
+  Izin `delivery_pick_complete` berlaku untuk aksi tersebut.
+- Rute POST `/delivery-stock/confirm-withdrawal`, fungsi `confirm` dan `store`
+  pada `StockWithdrawalController` serta modal lama sudah dihapus.
+  Pencarian, pratinjau dan riwayat pengeluaran lama tetap tersedia.
+  Perubahan ini tidak memerlukan migrasi atau perubahan data historis.
 
 **Acuan update rutin production**
 
@@ -174,11 +184,10 @@ Terakhir diverifikasi dari source code: 18 Desember 2026 (pembaruan inkremental)
 
 **Pencegahan selisih picklist Delivery Lokal, 15 Desember 2026**
 
-- Withdrawal langsung untuk order dengan sesi `scanning` atau `blocked`
-  ditolak dengan HTTP 423, termasuk bila permintaan hanya menyertakan ID
-  item delivery. Pemeriksaan dilakukan setelah mengunci order yang juga
-  dikunci saat memulai picking. Scan terakhir belum menambah jumlah terpenuhi.
-  Selesaikan pengiriman mencatat pemenuhan dan pengeluaran stok bersama.
+- Pada 15 Desember pengeluaran langsung diblokir selama picking aktif.
+  Sejak 21 Desember jalur itu dihapus untuk semua status DO (BL-001).
+  Scan terakhir belum menambah jumlah terpenuhi. Selesaikan pengiriman
+  mencatat pemenuhan dan pengeluaran stok bersama.
 - Pemilihan box reservasi dan FIFO untuk picking, pratinjau box dan withdrawal
   mencocokkan nomor part secara persis, termasuk kapitalisasi dan spasi akhir
   pada MySQL/MariaDB. Saat penyelesaian, server mengunci detail order dan
@@ -266,7 +275,25 @@ Terakhir diverifikasi dari source code: 18 Desember 2026 (pembaruan inkremental)
   satuan menjadi satu halaman, dan 81 baris part tetap termuat satu halaman.
   Regresi cetak, alamat, serta pengumuman lulus 13 tes dengan 238 assertions.
 
-**Alamat gudang Master Customer Ekspor, 10 Desember 2026**
+**Input manual alamat gudang Master Customer Ekspor, 21 Desember 2026**
+
+- Tambah/Ubah Customer mewajibkan Negara yang diketik manual dan satu kotak
+  Alamat Gudang bebas. Browser menampilkan penghitung dan server memvalidasi
+  maksimal 200 karakter untuk alamat. Negara disimpan terpisah, maksimal
+  100 karakter. Form tidak lagi menampilkan pilihan negara dan wilayah.
+- JSON `warehouse_address` yang sudah ada menyimpan `country` dan `text` untuk
+  alamat baru. Editor mengisi alamat lama dari komponennya dan mengubah kode
+  negara lama menjadi nama. Alamat lama tetap utuh jika kedua isian alamat
+  disimpan tanpa perubahan, termasuk jika lebih panjang dari 200 karakter.
+  Penyimpanan alamat yang diubah memakai batas baru tanpa pemotongan otomatis.
+- Cetakan delivery dan label pallet membungkus teks alamat mengikuti lebar
+  cetakan dan meletakkan negara setelah alamat. Cetakan alamat lama masih
+  memakai format lama. Tidak ada migrasi baru. Chrome headless memverifikasi
+  form pada 1.366 dan 390 px serta PDF dengan alamat sepanjang 200 karakter,
+  dua pallet, dan sampai 81 baris part. Keduanya masing-masing muat satu A4
+  dengan alamat, baris part terakhir, dan footer lengkap.
+
+**Format awal alamat gudang Master Customer Ekspor, 10 Desember 2026**
 
 - Master Data Ekspor → Master Customer → Tambah/Ubah Customer mewajibkan satu
   alamat gudang per customer. Negara, alamat utama dan komponen wajib negara
@@ -2916,7 +2943,7 @@ Verifikasi tambahan 21 Oktober 2026 (Audit Trail): Handle box expired kini membu
 `expired_box_reports`; request berulang saat box masih aktif tidak membuat entri baru.
 Pengajuan/keputusan Box Not Full, perubahan sesi picking (mulai, verifikasi sukses,
 scan final sukses, batal/timeout/selesai, terminate lock), pembuatan dan approval
-issue scan, withdrawal langsung, CRUD master lokasi/part dan user, serta pembaruan profil kini
+issue scan, pengeluaran stok lewat picking, CRUD master lokasi/part dan user, serta pembaruan profil kini
 memiliki entri audit tersendiri. Jalur baru memakai `AuditService::record` yang
 mewajibkan audit tersimpan dalam transaksi mutasi; sandi tidak masuk snapshot.
 CRUD/status PPC/split/restore/hapus Delivery Order tetap dikecualikan atas permintaan
@@ -3433,20 +3460,23 @@ Admin memiliki lock management untuk menghentikan sesi aktif yang macet. Pembata
 
 ### 12. Penyelesaian delivery dan stock withdrawal
 
-Delivery hanya dapat diselesaikan apabila:
+Saat penyelesaian, server mengunci sesi, DO, detail DO dan item picking.
+Permintaan ulang untuk sesi `completed` tidak mengeluarkan stok dua kali.
+Untuk pengeluaran baru berlaku ketentuan berikut.
 
-- session bukan blocked, stale, atau completed;
-- tidak ada pending issue;
-- tidak ada pick item berstatus pending;
-- quantity hasil scan memenuhi seluruh sisa quantity setiap part.
-- quantity hasil scan sama persis dengan seluruh sisa quantity setiap part;
+- Sesi berstatus `scanning` dan DO belum diarsipkan.
+- Status DO masih `approved`, `processing` atau `partial`, sama seperti saat mulai picking.
+- Tidak ada issue atau permintaan additional not full yang menunggu persetujuan.
+- Sesi berisi setidaknya satu box dan semua item berstatus `scanned` dari scan final.
+  Verifikasi awal saja tidak cukup.
+- Quantity hasil scan sama persis dengan seluruh sisa quantity setiap part.
 - snapshot part dan PCS pick item masih sama dengan data box aktif saat completion;
 - seluruh box masih berada pada canonical pallet dengan lokasi valid.
 
 Saat completion:
 
 - `fulfilled_quantity` diperbarui;
-- dibuat `stock_withdrawals` per box;
+- dibuat `stock_withdrawals` per box dengan `pick_session_id` yang merujuk ke sesi DO tersebut;
 - box menjadi withdrawn;
 - `pallet_items` dikurangi;
 - lokasi dikosongkan jika palet tidak lagi memiliki inventory;
@@ -3459,7 +3489,7 @@ Saat completion:
 File utama:
 
 - `app/Http/Controllers/DeliveryPickController.php`
-- `app/Http/Controllers/StockWithdrawalController.php`
+- `app/Services/AuditService.php` (snapshot pengeluaran per sesi)
 
 ### 13. Split delivery
 

@@ -5,8 +5,6 @@ namespace App\Http\Controllers;
 use App\Services\DeliveryAnnouncementService;
 use App\Models\Box;
 use App\Models\DeliveryOrder;
-use App\Models\DeliveryOrderItem;
-use App\Models\DeliveryPickSession;
 use App\Models\MasterLocation;
 use App\Models\NotFullBoxRequest;
 use App\Models\Pallet;
@@ -19,13 +17,10 @@ use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Str;
 
 class StockWithdrawalController extends Controller
 {
     private const DELIVERY_APPROVAL_PENDING_MESSAGE = 'Delivery diblokir: masih ada request box not full yang menunggu approval supervisi.';
-
-    private const PICKING_ACTIVE_MESSAGE = 'Withdrawal langsung ditolak karena sesi picking delivery ini masih aktif. Lanjutkan dari sesi picking tersebut.';
 
     public function __construct(
         private readonly LocationAssignmentService $locationAssignmentService
@@ -60,7 +55,7 @@ class StockWithdrawalController extends Controller
             ->groupBy('pb.box_id');
     }
 
-    private function resolveStoredPalletForBox(int $boxId, bool $lockRows = false): ?Pallet
+    private function resolveStoredPalletForBox(int $boxId): ?Pallet
     {
         $query = Pallet::query()
             ->select('pallets.*')
@@ -71,126 +66,13 @@ class StockWithdrawalController extends Controller
             ->orderByDesc('pallet_boxes.id')
             ->with('stockLocation');
 
-        if ($lockRows) {
-            $query->lockForUpdate();
-        }
-
         return $query->first();
     }
 
-    private function syncLinkedPalletsAfterBoxDeactivation(Box $box, bool $deleteEmptyPallet): void
-    {
-        $linkedPallets = $box->pallets()
-            ->with('stockLocation')
-            ->lockForUpdate()
-            ->get();
-
-        foreach ($linkedPallets as $linkedPallet) {
-            $activeForPart = $linkedPallet->activeBoxes()
-                ->where('boxes.part_number', $box->part_number)
-                ->get(['boxes.id', 'boxes.pcs_quantity']);
-
-            $item = PalletItem::where('pallet_id', $linkedPallet->id)
-                ->where('part_number', $box->part_number)
-                ->lockForUpdate()
-                ->first();
-
-            if ($item) {
-                $item->box_quantity = $activeForPart->count();
-                $item->pcs_quantity = (int) $activeForPart->sum('pcs_quantity');
-                $item->save();
-            }
-
-            $masterLocation = MasterLocation::where('current_pallet_id', $linkedPallet->id)
-                ->lockForUpdate()
-                ->first();
-            if ($masterLocation) {
-                $masterLocation->autoVacateIfEmpty();
-            }
-
-            if (! $linkedPallet->hasStoredInventory()) {
-                if ($linkedPallet->stockLocation) {
-                    $linkedPallet->stockLocation->delete();
-                }
-
-                if ($deleteEmptyPallet) {
-                    $linkedPallet->delete();
-                }
-            }
-        }
-    }
-
-    private function selectBoxesForWithdrawal(string $partNumber, int $requestedQty, ?int $deliveryOrderId = null)
-    {
-        $selected = collect();
-        $remaining = $requestedQty;
-
-        if ($deliveryOrderId) {
-            $reservedBoxes = $this->getReservedBoxesForOrder($deliveryOrderId, $partNumber);
-            foreach ($reservedBoxes as $box) {
-                if ($remaining <= 0) {
-                    break;
-                }
-
-                if ((int) $box->pcs_quantity > $remaining) {
-                    continue;
-                }
-
-                $selected->push($box);
-                $remaining -= (int) $box->pcs_quantity;
-            }
-        }
-
-        if ($remaining <= 0) {
-            return $selected;
-        }
-
-        $fifoQuery = Box::query()
-            ->forExactPart($partNumber)
-            ->where('boxes.is_withdrawn', false)
-            ->where(function ($q) {
-                \App\Models\Box::applyUsableExpiryFilter($q, 'boxes');
-            })
-            ->whereNotIn('boxes.id', function ($q) {
-                $q->select('box_id')
-                    ->from('delivery_pick_items')
-                    ->whereIn('pick_session_id', function ($q2) {
-                        $q2->select('id')
-                            ->from('delivery_pick_sessions')
-                            ->whereIn('status', ['scanning', 'blocked', 'approved']);
-                    });
-            })
-            ->whereNull('boxes.assigned_delivery_order_id')
-            ->orderBy('boxes.created_at', 'asc')
-            ->select('boxes.*');
-
-        $fifoQuery = $this->applyStoredLocationExistsFilter($fifoQuery);
-
-        $fifoBoxes = $fifoQuery->get();
-        foreach ($fifoBoxes as $box) {
-            if ($remaining <= 0) {
-                break;
-            }
-
-            if ((int) $box->pcs_quantity > $remaining) {
-                continue;
-            }
-
-            $selected->push($box);
-            $remaining -= (int) $box->pcs_quantity;
-        }
-
-        return $selected;
-    }
-
-    private function hasPendingAdditionalNotFullRequestForOrder(int $orderId, bool $lockRows = false): bool
+    private function hasPendingAdditionalNotFullRequestForOrder(int $orderId): bool
     {
         $query = NotFullBoxRequest::where('delivery_order_id', $orderId)
             ->where('status', 'pending');
-
-        if ($lockRows) {
-            $query->lockForUpdate();
-        }
 
         return $query->exists();
     }
@@ -411,319 +293,6 @@ class StockWithdrawalController extends Controller
             'total_available' => $orderId ? ($reservedTotal + $this->getTotalStockForPart($partNumber, true)) : $this->getTotalStockForPart($partNumber, true),
             'locations' => $locations,
         ]);
-    }
-
-    /**
-     * Confirm and execute withdrawal
-     */
-    public function confirm(Request $request)
-    {
-        $this->ensureWarehouseRole();
-
-        $request->validate([
-            'part_number' => 'required|string',
-            'pcs_quantity' => 'required|integer|min:1',
-            'notes' => 'nullable|string',
-            'delivery_order_id' => 'nullable|integer|exists:delivery_orders,id',
-            'delivery_order_item_id' => 'nullable|integer|exists:delivery_order_items,id',
-        ]);
-
-        $partNumber = $request->input('part_number');
-        $requestedQty = (int) $request->input('pcs_quantity');
-        $notes = $request->input('notes');
-
-        if (! $this->findExactPartSetting($partNumber)) {
-            return response()->json([
-                'success' => false,
-                'message' => 'No Part tidak ditemukan di Master Part.',
-            ], 422);
-        }
-
-        try {
-            $deliveryOrderItemId = (int) $request->input('delivery_order_item_id');
-            $deliveryOrderId = (int) $request->input('delivery_order_id');
-            if ($deliveryOrderId <= 0 && $deliveryOrderItemId > 0) {
-                $deliveryOrderId = (int) DeliveryOrderItem::whereKey($deliveryOrderItemId)->value('delivery_order_id');
-            }
-
-            $withdrawals = DB::transaction(function () use ($partNumber, $requestedQty, $notes, $deliveryOrderId, $deliveryOrderItemId) {
-                $batchId = Str::uuid();
-                $withdrawals = [];
-                $deliveryItem = null;
-
-                // Picking starts under the same order lock. Read sessions only after acquiring it.
-                if ($deliveryOrderId > 0) {
-                    $order = DeliveryOrder::whereKey($deliveryOrderId)->lockForUpdate()->first();
-                    if (! $order || ! in_array($order->status, ['approved', 'processing', 'partial'], true)) {
-                        throw new \RuntimeException('Delivery belum disetujui atau sudah tidak dapat diproses.');
-                    }
-                    if ($order->pickSessions()->whereIn('status', DeliveryPickSession::ACTIVE_LOCK_STATUSES)->exists()) {
-                        throw new \RuntimeException(self::PICKING_ACTIVE_MESSAGE);
-                    }
-                }
-                if ($deliveryOrderItemId > 0) {
-                    $deliveryItem = DeliveryOrderItem::whereKey($deliveryOrderItemId)->lockForUpdate()->first();
-                    if (! $deliveryItem) {
-                        throw new \RuntimeException('Item delivery sudah berubah. Muat ulang sebelum mengambil stok.');
-                    }
-                }
-
-                if ($deliveryItem) {
-                    if ((string) $deliveryItem->part_number !== $partNumber) {
-                        throw new \RuntimeException('Part withdrawal tidak sesuai dengan item delivery.');
-                    }
-
-                    if ((int) $deliveryItem->delivery_order_id !== $deliveryOrderId) {
-                        throw new \RuntimeException('Item delivery tidak sesuai dengan delivery order.');
-                    }
-
-                    $remainingDeliveryQty = max(
-                        0,
-                        (int) $deliveryItem->quantity - (int) $deliveryItem->fulfilled_quantity
-                    );
-                    if ($requestedQty > $remainingDeliveryQty) {
-                        throw new \RuntimeException(
-                            "Quantity withdrawal melebihi sisa delivery ({$remainingDeliveryQty} PCS)."
-                        );
-                    }
-                }
-
-                if ($deliveryOrderId > 0 && $this->hasPendingAdditionalNotFullRequestForOrder($deliveryOrderId, true)) {
-                    throw new \RuntimeException(self::DELIVERY_APPROVAL_PENDING_MESSAGE);
-                }
-
-                if ($deliveryOrderId > 0 && ! $deliveryItem) {
-                    throw new \RuntimeException('Item delivery wajib dipilih untuk withdrawal delivery.');
-                }
-
-                $selectedBoxes = $this->selectBoxesForWithdrawal($partNumber, $requestedQty, $deliveryOrderId > 0 ? $deliveryOrderId : null);
-                $selectedQty = (int) $selectedBoxes->sum('pcs_quantity');
-                if ($selectedQty !== $requestedQty) {
-                    throw new \RuntimeException(
-                        "Kombinasi box tidak memenuhi quantity exact. Terpilih {$selectedQty} dari {$requestedQty} PCS."
-                    );
-                }
-
-                $actualWithdrawnQty = 0;
-                $boxDetails = [];
-
-                foreach ($selectedBoxes as $selectedBox) {
-                    $box = Box::whereKey($selectedBox->id)->lockForUpdate()->first();
-                    if (
-                        ! $box
-                        || $box->is_withdrawn
-                        || $box->isExpiryUnavailable()
-                    ) {
-                        throw new \RuntimeException('Stok berubah saat withdrawal. Silakan hitung ulang FIFO.');
-                    }
-
-                    $pallet = $this->resolveStoredPalletForBox((int) $box->id, true);
-                    if (! $pallet) {
-                        throw new \RuntimeException('Lokasi box tidak lagi tersedia. Silakan hitung ulang FIFO.');
-                    }
-
-                    $palletItem = PalletItem::where('pallet_id', $pallet->id)
-                        ->where('part_number', $box->part_number)
-                        ->lockForUpdate()
-                        ->first();
-
-                    $withdrawal = StockWithdrawal::create([
-                        'withdrawal_batch_id' => $batchId,
-                        'user_id' => Auth::id(),
-                        'pallet_item_id' => $palletItem?->id,
-                        'box_id' => $box->id,
-                        'part_number' => $box->part_number,
-                        'pcs_quantity' => (int) $box->pcs_quantity,
-                        'box_quantity' => 1,
-                        'warehouse_location' => $pallet->stockLocation?->warehouse_location ?? 'Unknown',
-                        'status' => 'completed',
-                        'notes' => $notes,
-                        'withdrawn_at' => now(),
-                    ]);
-
-                    $withdrawals[] = $withdrawal;
-                    $actualWithdrawnQty += (int) $box->pcs_quantity;
-                    $boxDetails[] = [
-                        'box_number' => $box->box_number,
-                        'part_number' => $box->part_number,
-                        'pcs_quantity' => (int) $box->pcs_quantity,
-                        'warehouse_location' => $withdrawal->warehouse_location,
-                    ];
-
-                    $box->is_withdrawn = true;
-                    $box->withdrawn_at = now();
-                    $box->save();
-
-                    $this->syncLinkedPalletsAfterBoxDeactivation($box, true);
-                }
-
-                if ($actualWithdrawnQty !== $requestedQty) {
-                    throw new \RuntimeException(
-                        "Withdrawal dibatalkan karena quantity aktual {$actualWithdrawnQty} tidak sama dengan request {$requestedQty} PCS."
-                    );
-                }
-
-                if ($deliveryItem) {
-                    $deliveryItem->fulfilled_quantity = min(
-                        (int) $deliveryItem->quantity,
-                        (int) $deliveryItem->fulfilled_quantity + $actualWithdrawnQty
-                    );
-                    $deliveryItem->save();
-
-                    $order = DeliveryOrder::whereKey($deliveryItem->delivery_order_id)
-                        ->lockForUpdate()
-                        ->first();
-
-                    if ($order) {
-                        $orderItems = $order->items()->lockForUpdate()->get();
-                        $isComplete = true;
-                        foreach ($orderItems as $checkItem) {
-                            if ((int) $checkItem->fulfilled_quantity < (int) $checkItem->quantity) {
-                                $isComplete = false;
-                                break;
-                            }
-                        }
-
-                        if ($isComplete) {
-                            $order->status = 'completed';
-                            $order->save();
-                        } elseif ($order->status !== 'processing') {
-                            $order->status = 'processing';
-                            $order->save();
-                        }
-                        app(DeliveryAnnouncementService::class)->sync($order, $boxDetails);
-                    }
-                }
-
-                AuditService::record('stock_withdrawal', 'completed', 'StockWithdrawal', $withdrawals[0]->id, Auth::id(),
-                    [], ['withdrawal_batch_id' => (string) $batchId, 'delivery_order_id' => $deliveryOrderId ?: null,
-                        'part_number' => $partNumber, 'pcs_quantity' => $actualWithdrawnQty,
-                        'box_quantity' => count($withdrawals), 'boxes' => $boxDetails, 'notes' => $notes],
-                    "Withdrawal langsung {$actualWithdrawnQty} PCS ({$partNumber}) selesai.");
-
-                return [
-                    'withdrawals' => $withdrawals,
-                    'actual_withdrawn_qty' => $actualWithdrawnQty,
-                ];
-            });
-
-            return response()->json([
-                'success' => true,
-                'message' => "Pengambilan stok berhasil! {$withdrawals['actual_withdrawn_qty']} PCS {$partNumber} telah diambil",
-                'actual_withdrawn_qty' => $withdrawals['actual_withdrawn_qty'],
-                'withdrawals' => $withdrawals['withdrawals'],
-            ]);
-        } catch (\Throwable $e) {
-            $message = (string) $e->getMessage();
-            $statusCode = in_array($message, [self::DELIVERY_APPROVAL_PENDING_MESSAGE, self::PICKING_ACTIVE_MESSAGE], true)
-                ? 423
-                : ($e instanceof \RuntimeException ? 422 : 500);
-
-            return response()->json([
-                'success' => false,
-                'message' => 'Terjadi kesalahan: '.$message,
-            ], $statusCode);
-        }
-    }
-
-    /**
-     * Store withdrawal - process multiple items from cart
-     */
-    public function store(Request $request)
-    {
-        $request->validate([
-            'items' => 'required|array',
-            'items.*.part_number' => 'required|string',
-            'items.*.pcs_quantity' => 'required|integer|min:1',
-        ]);
-
-        $items = $request->input('items');
-        $invalidPart = $this->findInvalidMasterPartNumber($items);
-        if ($invalidPart !== null) {
-            return response()->json([
-                'success' => false,
-                'message' => "No Part {$invalidPart} tidak ditemukan di Master Part.",
-            ], 422);
-        }
-        try {
-            DB::transaction(function () use ($items) {
-                $batchId = Str::uuid();
-                $boxDetails = [];
-                $totalPcs = 0;
-
-                foreach ($items as $cartItem) {
-                    $partNumber = (string) $cartItem['part_number'];
-                    $requestedQty = (int) $cartItem['pcs_quantity'];
-
-                    $selectedBoxes = $this->selectBoxesForWithdrawal($partNumber, $requestedQty, null);
-                    $selectedQty = (int) $selectedBoxes->sum('pcs_quantity');
-                    if ($selectedQty !== $requestedQty) {
-                        throw new \RuntimeException(
-                            "Kombinasi box tidak memenuhi quantity exact. Terpilih {$selectedQty} dari {$requestedQty} PCS."
-                        );
-                    }
-
-                    foreach ($selectedBoxes as $selectedBox) {
-                        $box = Box::whereKey($selectedBox->id)->lockForUpdate()->first();
-                        if (
-                            ! $box
-                            || $box->is_withdrawn
-                            || $box->isExpiryUnavailable()
-                        ) {
-                            throw new \RuntimeException('Stok berubah saat withdrawal. Silakan hitung ulang FIFO.');
-                        }
-
-                        $pallet = $this->resolveStoredPalletForBox((int) $box->id, true);
-                        if (! $pallet) {
-                            throw new \RuntimeException('Lokasi box tidak lagi tersedia. Silakan hitung ulang FIFO.');
-                        }
-
-                        $palletItem = PalletItem::where('pallet_id', $pallet->id)
-                            ->where('part_number', $box->part_number)
-                            ->lockForUpdate()
-                            ->first();
-
-                        $withdrawal = StockWithdrawal::create([
-                            'withdrawal_batch_id' => $batchId,
-                            'user_id' => Auth::id(),
-                            'pallet_item_id' => $palletItem?->id,
-                            'box_id' => $box->id,
-                            'part_number' => $box->part_number,
-                            'pcs_quantity' => (int) $box->pcs_quantity,
-                            'box_quantity' => 1,
-                            'warehouse_location' => $pallet->stockLocation?->warehouse_location ?? 'Unknown',
-                            'status' => 'completed',
-                            'notes' => null,
-                            'withdrawn_at' => now(),
-                        ]);
-                        $totalPcs += (int) $box->pcs_quantity;
-                        $boxDetails[] = ['box_number' => $box->box_number, 'part_number' => $box->part_number,
-                            'pcs_quantity' => (int) $box->pcs_quantity,
-                            'warehouse_location' => $withdrawal->warehouse_location];
-
-                        $box->is_withdrawn = true;
-                        $box->withdrawn_at = now();
-                        $box->save();
-
-                        $this->syncLinkedPalletsAfterBoxDeactivation($box, false);
-                    }
-                }
-                AuditService::record('stock_withdrawal', 'completed', 'StockWithdrawal', $withdrawal->id, Auth::id(),
-                    [], ['withdrawal_batch_id' => (string) $batchId, 'pcs_quantity' => $totalPcs,
-                        'box_quantity' => count($boxDetails), 'boxes' => $boxDetails],
-                    "Withdrawal langsung {$totalPcs} PCS selesai.");
-            });
-
-            return response()->json([
-                'success' => true,
-                'message' => 'Pengambilan stok dari '.count($items).' part berhasil diproses',
-            ]);
-        } catch (\Throwable $e) {
-            return response()->json([
-                'success' => false,
-                'message' => $e->getMessage(),
-            ], 422);
-        }
     }
 
     /**
@@ -1164,7 +733,7 @@ class StockWithdrawalController extends Controller
         return $locations;
     }
 
-    private function getReservedBoxesForOrder(int $orderId, string $partNumber, $deliveryDate = null, bool $lockRows = false)
+    private function getReservedBoxesForOrder(int $orderId, string $partNumber)
     {
         $query = Box::query()
             ->with(['pallets.stockLocation'])
@@ -1184,10 +753,6 @@ class StockWithdrawalController extends Controller
                     });
             })
             ->orderBy('boxes.created_at', 'asc');
-
-        if ($lockRows) {
-            $query->lockForUpdate();
-        }
 
         return $this->applyStoredLocationExistsFilter($query)->get();
     }

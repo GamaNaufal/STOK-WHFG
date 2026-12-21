@@ -31,6 +31,8 @@ class DeliveryPickController extends Controller
 
     private const SESSION_RECALC_MESSAGE = 'Sesi picking ini perlu dihitung ulang karena ada order dengan prioritas tanggal lebih awal.';
 
+    private const PICKABLE_ORDER_STATUSES = ['approved', 'processing', 'partial'];
+
     private const ACTIVE_LOCK_STATUSES = DeliveryPickSession::ACTIVE_LOCK_STATUSES;
 
     public function __construct(
@@ -263,7 +265,7 @@ class DeliveryPickController extends Controller
         }
 
         $orders = DeliveryOrder::with('items')
-            ->whereIn('status', ['approved', 'processing', 'partial'])
+            ->whereIn('status', self::PICKABLE_ORDER_STATUSES)
             ->orderBy('delivery_date', 'asc')
             ->limit(100)
             ->get();
@@ -487,7 +489,7 @@ class DeliveryPickController extends Controller
                 ->lockForUpdate()
                 ->firstOrFail();
 
-            if (! in_array((string) $lockedOrder->status, ['approved', 'processing', 'partial'], true)) {
+            if (! in_array((string) $lockedOrder->status, self::PICKABLE_ORDER_STATUSES, true)) {
                 throw new \RuntimeException('Delivery ini tidak dapat memulai picking pada status saat ini.');
             }
 
@@ -1146,10 +1148,6 @@ class DeliveryPickController extends Controller
                     return ['success' => true, 'message' => 'Session sudah completed.'];
                 }
 
-                if (in_array($session->status, ['cancelled', 'pending'], true)) {
-                    return ['success' => false, 'message' => 'Sesi tidak aktif. Silakan mulai kembali.', 'status' => 409];
-                }
-
                 if ($this->verificationActivityService->expireLocked($session)) {
                     return ['success' => false, 'message' => PickingVerificationActivityService::EXPIRED_MESSAGE, 'status' => 409];
                 }
@@ -1162,6 +1160,10 @@ class DeliveryPickController extends Controller
                     return ['success' => false, 'message' => 'Session diblokir.', 'status' => 423];
                 }
 
+                if ($session->status !== 'scanning') {
+                    return ['success' => false, 'message' => 'Sesi tidak aktif. Silakan mulai kembali.', 'status' => 409];
+                }
+
                 $hasPendingIssue = DeliveryIssue::where('pick_session_id', $session->id)
                     ->where('status', 'pending')
                     ->lockForUpdate()
@@ -1170,20 +1172,19 @@ class DeliveryPickController extends Controller
                     return ['success' => false, 'message' => 'Ada issue scan yang belum di-approve.', 'status' => 423];
                 }
 
-                $pendingItemsCount = DeliveryPickItem::where('pick_session_id', $session->id)
-                    ->where('status', 'pending')
-                    ->lockForUpdate()
-                    ->count();
-                if ($pendingItemsCount > 0) {
-                    return ['success' => false, 'message' => 'Masih ada box yang belum discan.', 'status' => 422];
+                $order = DeliveryOrder::with(['items' => fn ($items) => $items->lockForUpdate()])
+                    ->whereKey($session->delivery_order_id)->lockForUpdate()->first();
+                if (! $order || ! in_array($order->status, self::PICKABLE_ORDER_STATUSES, true)) {
+                    return ['success' => false, 'message' => 'DO tidak aktif atau belum disetujui untuk pengiriman.', 'status' => 409];
                 }
 
-                $order = DeliveryOrder::with(['items' => fn ($items) => $items->lockForUpdate()])
-                    ->whereKey($session->delivery_order_id)->lockForUpdate()->firstOrFail();
                 $sessionItems = DeliveryPickItem::query()
                     ->where('pick_session_id', $session->id)
                     ->lockForUpdate()
                     ->get();
+                if ($sessionItems->isEmpty() || $sessionItems->contains(fn ($item) => $item->status !== 'scanned')) {
+                    return ['success' => false, 'message' => 'Semua box wajib melalui scan final sebelum pengiriman diselesaikan.', 'status' => 422];
+                }
 
                 $requiredByPart = $order->items
                     ->mapWithKeys(fn ($item) => [

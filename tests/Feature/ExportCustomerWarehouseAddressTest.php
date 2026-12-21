@@ -11,28 +11,31 @@ class ExportCustomerWarehouseAddressTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_address_required_fields_follow_selected_country_and_keep_postal_code_as_text(): void
+    public function test_address_accepts_manual_country_and_enforces_200_characters(): void
     {
         $this->withoutVite();
         $this->actingAs(User::factory()->create(['role' => 'admin']));
         $url = route('export.customers.store');
         $data = ['code' => 'WAREHOUSE-US', 'name' => 'US Customer'];
         $this->postJson($url, $data)->assertUnprocessable()->assertJsonValidationErrors('warehouse_address');
-        $this->postJson($url, $data + ['warehouse_address' => ['country' => 'ZZ', 'line_1' => '123 Example Road']])
+        $this->postJson($url, $data + ['warehouse_address' => ['text' => '123 Example Road']])
             ->assertUnprocessable()->assertJsonValidationErrors('warehouse_address.country');
 
-        $address = ['country' => 'US', 'line_1' => '123 Example Road', 'region' => 'Massachusetts', 'city' => 'Boston'];
-        $this->postJson($url, $data + ['warehouse_address' => $address])->assertUnprocessable()
-            ->assertJsonValidationErrors('warehouse_address.postal_code');
+        $text = "123 Example Road\n02108 ".str_repeat('倉', 177);
+        $address = ['country' => 'United States of America', 'text' => $text];
+        $this->assertSame(200, mb_strlen($text));
+        $this->postJson($url, $data + ['warehouse_address' => array_replace($address, ['text' => $text.'倉'])])
+            ->assertUnprocessable()->assertJsonValidationErrors('warehouse_address.text');
         $this->assertDatabaseCount('export_customers', 0);
 
-        $address['postal_code'] = '02108';
-        $this->post($url, $data + ['warehouse_address' => $address])->assertRedirect(route('export.customers.index'));
+        $this->post($url, $data + ['warehouse_address' => array_replace($address, ['text' => str_replace("\n", "\r\n", $text)])])
+            ->assertRedirect(route('export.customers.index'));
         $customer = ExportCustomer::sole();
         $this->assertTrue($customer->is_active);
         $this->assertEquals($address, $customer->warehouse_address);
-        $this->get(route('export.customers.index'))->assertOk()->assertSee('123 Example Road')->assertSee('Amerika Serikat');
-        $this->get(route('export.customers.edit', $customer))->assertOk()->assertSee('02108')->assertSee('ZIP code')
+        $this->get(route('export.customers.index'))->assertOk()->assertSee('123 Example Road')->assertSee($address['country']);
+        $this->get(route('export.customers.edit', $customer))->assertOk()->assertSee('02108')->assertSee('200 / 200 karakter')
+            ->assertSee('data-address-limit="200"', false)->assertDontSee('Pilih negara')
             ->assertDontSee('Referensi wilayah')->assertDontSee('Aktif untuk pemetaan dan rencana baru')
             ->assertDontSee('Nonaktif tidak membatalkan')->assertDontSee('name="is_active"', false);
     }
@@ -51,12 +54,42 @@ class ExportCustomerWarehouseAddressTest extends TestCase
         $this->putJson($url, $data)->assertUnprocessable()->assertJsonValidationErrors('warehouse_address');
         $this->assertNull($customer->fresh()->warehouse_address);
 
-        $address = ['country' => 'HK', 'line_1' => '示例大廈 5 樓', 'region' => 'Kowloon', 'city' => 'Kwun Tong Industrial Area'];
-        $this->put($url, $data + ['warehouse_address' => $address + ['postal_code' => '000000']])
+        $address = ['country' => 'Hong Kong', 'text' => '示例大廈 5 樓, Kwun Tong Industrial Area, Kowloon'];
+        $this->put($url, $data + ['warehouse_address' => $address])
             ->assertRedirect(route('export.customers.index'));
         $this->assertEquals($address, $customer->fresh()->warehouse_address);
         $this->assertTrue($customer->fresh()->is_active);
         $this->get(route('export.customers.index'))->assertOk()->assertDontSee('Alamat belum lengkap');
+    }
+
+    public function test_legacy_address_prefills_all_fields_without_truncation_and_can_be_replaced(): void
+    {
+        $this->withoutVite();
+        $this->actingAs(User::factory()->create(['role' => 'admin']));
+        $address = [
+            'country' => 'US', 'line_1' => str_repeat('Warehouse ', 22).'Entrance',
+            'line_2' => 'Unit 12', 'city' => 'Boston', 'region' => 'MA', 'postal_code' => '02108',
+        ];
+        $customer = ExportCustomer::create([
+            'code' => 'LEGACY-ADDR', 'name' => 'Legacy Customer', 'is_active' => true,
+            'revision' => 1, 'warehouse_address' => $address,
+        ]);
+        $text = $address['line_1']."\nUnit 12\nBoston\nMA 02108";
+        $this->get(route('export.customers.edit', $customer))->assertOk()
+            ->assertSee('Amerika Serikat')->assertSee($text)->assertSee('Alamat lama tetap tersimpan.');
+
+        $url = route('export.customers.update', $customer);
+        $data = ['code' => $customer->code, 'name' => $customer->name, 'revision' => 1];
+        $manualAddress = ['country' => 'Amerika Serikat', 'text' => $text];
+        $this->putJson($url, $data + ['warehouse_address' => array_replace($manualAddress, ['text' => $text.'!'])])
+            ->assertUnprocessable()->assertJsonValidationErrors('warehouse_address.text');
+        $this->put($url, $data + ['warehouse_address' => $manualAddress])->assertRedirect(route('export.customers.index'));
+        $this->assertEquals($address, $customer->fresh()->warehouse_address);
+
+        $data['revision'] = 2;
+        $manualAddress['text'] = '123 Example Road, Unit 12, Boston, MA 02108';
+        $this->put($url, $data + ['warehouse_address' => $manualAddress])->assertRedirect(route('export.customers.index'));
+        $this->assertEquals($manualAddress, $customer->fresh()->warehouse_address);
     }
 
     public function test_location_suggestions_respect_country_and_indonesian_city_hierarchy(): void
