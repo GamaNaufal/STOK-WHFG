@@ -189,7 +189,7 @@ class SystemIntegrityRegressionTest extends TestCase
     public function test_demo_seeders_in_production_preserve_existing_users_and_create_none(): void
     {
         $actor = User::factory()->create(['role' => 'admin']);
-        $before = $actor->getAttributes();
+        $before = $actor->fresh()->getAttributes();
         $this->app->instance('env', 'production');
         try {
             (new \Database\Seeders\UserSeeder)->run();

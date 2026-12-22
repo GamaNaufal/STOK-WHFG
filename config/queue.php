@@ -14,6 +14,7 @@ return [
     */
 
     'default' => env('QUEUE_CONNECTION', 'database'),
+    'report_exports_enabled' => env('REPORT_EXPORT_QUEUE_ENABLED', false),
 
     /*
     |--------------------------------------------------------------------------
@@ -33,6 +34,14 @@ return [
 
         'sync' => [
             'driver' => 'sync',
+        ],
+
+        'report-exports' => [
+            'driver' => 'database',
+            'table' => 'jobs',
+            'queue' => 'report-exports',
+            'retry_after' => 960,
+            'after_commit' => false,
         ],
 
         'database' => [

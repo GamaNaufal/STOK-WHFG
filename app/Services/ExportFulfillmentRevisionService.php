@@ -29,7 +29,7 @@ class ExportFulfillmentRevisionService
     public function contents(ExportPlannedPallet $pallet): array
     {
         $items = $pallet->items()->get();
-        $commitments = $pallet->fulfillmentBoxes()->with('stockBox.currentPallet')->get();
+        $commitments = $pallet->fulfillmentBoxes()->with('stockBox.currentPallet.plannedPallet')->get();
         $physical = ExportStockPallet::where('export_planned_pallet_id', $pallet->id)->whereNull('retired_at')->first();
         $location = ExportMasterLocation::find($pallet->master_location_id);
         if (! $location || $location->current_pallet_id || $location->stockLocations()->exists()
@@ -74,16 +74,24 @@ class ExportFulfillmentRevisionService
         return [$physical, $items, $commitments];
     }
 
-    public function preview(ExportPlannedPallet $pallet, array $quantities, array $additions = []): array
+    public function preview(ExportPlannedPallet $pallet, array $quantities, array $additions = [], bool $planning = false): array
     {
         [$physical, $items, $commitments] = $this->contents($pallet);
         if ($items->pluck('id')->sort()->values()->all() !== $this->partIds($quantities)) {
             $this->fail('Rincian part berubah. Muat ulang revisi.');
         }
 
-        $parts = PartSetting::whereKey($this->partIds($additions))->get()->keyBy('id');
+        $pallet->loadMissing('palletPlan.deliveryPlan.items');
+        $delivery = $pallet->palletPlan->deliveryPlan;
+        $planning = $planning || $pallet->confirmed_at !== null;
+        $rdCatalog = $planning ? ExportBoxRequirements::catalog($delivery) : collect();
+        $parts = $planning
+            ? $rdCatalog->only(array_keys($additions))->map(fn ($part) => [
+                'id' => $part['part_setting_id'], 'part_number' => $part['part_number'], 'qty_box' => $part['pcs_per_box'],
+            ])
+            : PartSetting::whereKey($this->partIds($additions))->get()->keyBy('id');
         if ($parts->count() !== count($additions)) {
-            $this->fail('Nomor part tambahan tidak tersedia di master.');
+            $this->fail($planning ? 'Part atau kapasitas box tambahan tidak tercantum di rencana delivery.' : 'Nomor part tambahan tidak tersedia di master.');
         }
         $changes = [];
         $selected = collect();
@@ -102,14 +110,14 @@ class ExportFulfillmentRevisionService
                 $selected = $selected->concat($rows->take(max(0, $rows->count() - $quantity)));
             }
         }
-        foreach ($parts as $part) {
-            $quantity = (int) $additions[$part->id];
-            $pcs = (int) $part->qty_box;
-            $key = ExportBoxRequirements::key($part->id, $pcs);
+        foreach ($parts as $inputKey => $part) {
+            $quantity = (int) $additions[$inputKey];
+            $pcs = (int) $part['qty_box'];
+            $key = ExportBoxRequirements::key($part['id'], $pcs);
             if ($pcs < 1 || $quantity < 1 || $quantity > self::MAX_QUANTITY || isset($changes[$key])) {
                 $this->fail('Gunakan baris yang sudah ada untuk mengubah part dengan PCS/box yang sama. Part baru harus memiliki jumlah dan PCS/box yang valid.');
             }
-            $changes[$key] = ['id' => null, 'part_id' => $part->id, 'part_number' => $part->part_number,
+            $changes[$key] = ['id' => null, 'part_id' => $part['id'], 'part_number' => $part['part_number'],
                 'pcs' => $pcs, 'before' => 0, 'after' => $quantity];
         }
         $total = array_sum(array_column($changes, 'after'));
@@ -117,8 +125,17 @@ class ExportFulfillmentRevisionService
         if ($changes === []) {
             $this->fail('Ubah jumlah box atau tambahkan nomor part sebelum meninjau revisi.');
         }
-        $pallet->loadMissing('palletPlan.deliveryPlan');
-        $this->deliveryChanges($pallet->palletPlan->deliveryPlan, $changes);
+        if ($planning) {
+            $allocated = $this->allocatedOutsidePallet($pallet);
+            foreach ($changes as $key => $change) {
+                $remaining = ($rdCatalog->get($key)['required'] ?? 0) - ($allocated->get($key) ?? 0);
+                if ($change['after'] > $change['before'] && $change['after'] > $remaining) {
+                    $this->fail('Jumlah '.$change['part_number'].' melebihi sisa alokasi rencana delivery.');
+                }
+            }
+        } else {
+            $this->deliveryChanges($delivery, $changes);
+        }
 
         $allocator = app(ExportStockAllocationService::class);
         $added = $difference = $recommended = 0;
@@ -142,7 +159,22 @@ class ExportFulfillmentRevisionService
         $returns = $selected->filter($this->requiresReturn(...))->values();
         $returnedIds = $returns->pluck('id')->flip();
         $released = $selected->reject(fn ($f) => $returnedIds->has($f->id))->values();
-        $state = [$pallet->id, $quantities,
+        $canPrepare = $recommended > 0;
+        if ($planning && $canPrepare) {
+            $counts = $commitments->countBy('export_planned_pallet_item_id');
+            $releasedCounts = $selected->countBy('export_planned_pallet_item_id');
+            foreach ($items as $item) {
+                $key = ExportBoxRequirements::key($item->part_setting_id, $item->pcs_per_box);
+                $change = $changes[$key] ?? [];
+                $candidates = $change['candidates'] ?? null;
+                $covered = $counts->get($item->id, 0) - $releasedCounts->get($item->id, 0) + ($candidates?->count() ?? 0);
+                if ($covered !== ($change['after'] ?? $item->box_quantity)) $canPrepare = false;
+            }
+            foreach ($changes as $change) {
+                if (! $change['id'] && $change['candidates']->count() !== $change['after']) $canPrepare = false;
+            }
+        }
+        $state = [$pallet->id, $planning, $quantities,
             $items->map(fn ($i) => [$i->id, $i->box_quantity])->all(),
             $commitments->map(fn ($f) => [$f->id, $f->placed_at?->toJSON(), $f->picking_started_at?->toJSON(), $f->picking_verified_at?->toJSON(),
                 $f->stockBox->revision, $f->stockBox->state, $f->stockBox->current_pallet_id])->all(),
@@ -154,7 +186,16 @@ class ExportFulfillmentRevisionService
         $fingerprint = hash('sha256', json_encode($state, JSON_THROW_ON_ERROR));
 
         return compact('physical', 'items', 'selected', 'returns', 'released', 'fingerprint', 'quantities', 'additions',
-            'changes', 'difference', 'added', 'recommended', 'total');
+            'changes', 'difference', 'added', 'recommended', 'total', 'planning', 'canPrepare');
+    }
+
+    public function allocatedOutsidePallet(ExportPlannedPallet $pallet): \Illuminate\Support\Collection
+    {
+        return \App\Models\ExportPlannedPalletItem::whereHas('pallet', fn ($row) => $row
+            ->where('export_pallet_plan_id', $pallet->export_pallet_plan_id)->whereKeyNot($pallet->id))
+            ->selectRaw('part_setting_id, pcs_per_box, SUM(box_quantity) as allocated')
+            ->groupBy('part_setting_id', 'pcs_per_box')->get()
+            ->mapWithKeys(fn ($item) => [ExportBoxRequirements::key($item->part_setting_id, $item->pcs_per_box) => (int) $item->allocated]);
     }
 
     public function requiresReturn(ExportFulfillmentBox $commitment): bool
@@ -275,9 +316,11 @@ class ExportFulfillmentRevisionService
                 $released[] = $row + ['warehouse_location' => $box->currentPallet?->location_code];
             }
         }
-        foreach ($this->deliveryChanges($delivery, $preview['changes']) as $update) {
-            $line = $update['line']?->fill($update['attributes']) ?? $delivery->items()->create($update['attributes']);
-            ExportBoxRequirements::updateComposition($line, $update['composition']);
+        if (! $preview['planning']) {
+            foreach ($this->deliveryChanges($delivery, $preview['changes']) as $update) {
+                $line = $update['line']?->fill($update['attributes']) ?? $delivery->items()->create($update['attributes']);
+                ExportBoxRequirements::updateComposition($line, $update['composition']);
+            }
         }
         $items = $preview['items']->keyBy('id');
         foreach ($preview['changes'] as $row) {
@@ -297,8 +340,10 @@ class ExportFulfillmentRevisionService
         if (! $pallet->items()->exists()) {
             $this->retireEmptyPallet($pallet);
         }
-        $delivery->load('items');
-        $delivery->update(['total_boxes' => $delivery->items->sum('box_quantity'), 'total_pcs' => $delivery->items->sum('pcs_quantity'), 'updated_by' => $actor->id]);
+        if (! $preview['planning']) {
+            $delivery->load('items');
+            $delivery->update(['total_boxes' => $delivery->items->sum('box_quantity'), 'total_pcs' => $delivery->items->sum('pcs_quantity'), 'updated_by' => $actor->id]);
+        }
 
         return ['boxes' => $returned, 'released_boxes' => $released,
             'returned_box_quantity' => count($returned), 'returned_pcs_quantity' => array_sum(array_column($returned, 'pcs_quantity'))];

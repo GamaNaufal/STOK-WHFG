@@ -122,7 +122,7 @@ class AuditTrailActivityTest extends TestCase
 
         $this->actingAs($supervisor)->get(route('audit.index'))
             ->assertOk()->assertViewHas('auditLogs', fn ($page) => $page->total() === 5)
-            ->assertSee('detailModal'.$legacy->id);
+            ->assertSee(route('audit.show', $legacy));
         $this->get(route('audit.show', $qa))->assertOk()->assertSee('00000071')->assertDontSee('00000072');
         $this->get(route('audit.show', $first))->assertOk()->assertSee('00000072')->assertDontSee('00000073');
         $this->get(route('audit.show', $second))->assertOk()->assertSee('00000073')->assertDontSee('00000072');

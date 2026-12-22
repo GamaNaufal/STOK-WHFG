@@ -188,7 +188,7 @@ class OperationalReportService
     private function reportDays(Carbon $start, Carbon $end, $firstSeries, $secondSeries): iterable
     {
         if ($start->diffInDays($end) <= 366) {
-            return $start->copy()->startOfDay()->daysUntil($end->copy()->startOfDay()->addDay());
+            return $start->copy()->startOfDay()->daysUntil($end->copy()->startOfDay());
         }
 
         return $firstSeries->keys()->merge($secondSeries->keys())->unique()->sort()

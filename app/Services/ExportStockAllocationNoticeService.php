@@ -35,7 +35,8 @@ class ExportStockAllocationNoticeService
             $delivery = ExportDeliveryPlan::whereKey($deliveryId)->lockForUpdate()->firstOrFail();
             $plan = ExportPalletPlan::where('export_delivery_plan_id', $delivery->id)->lockForUpdate()->firstOrFail();
             $notice = ExportStockAllocationNotice::whereKey($noticeId)->where('export_pallet_plan_id', $plan->id)->lockForUpdate()->firstOrFail();
-            if (! $plan->isFinalFor($delivery) || $plan->revision !== $revision || $notice->plan_revision !== $plan->revision) {
+            if ((! $plan->isFinalFor($delivery) && ! $plan->pallets()->confirmedForPlacement()->exists())
+                || $plan->revision !== $revision || $notice->plan_revision !== $plan->revision) {
                 throw ValidationException::withMessages(['allocation' => 'Perencanaan sudah berubah. Buka dan tinjau hasil FIFO terbaru.']);
             }
             if ($notice->acknowledged_at) {

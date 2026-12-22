@@ -6,6 +6,7 @@ use App\Models\User;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Http\Request;
+use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 
@@ -61,7 +62,7 @@ class ShipmentReportService
             ->whereNull('s.id');
     }
 
-    private function localLines(string $source, bool $totalsOnly): Builder
+    private function localLines(string $source, string $projection, array $filters, ?array $keys): Builder
     {
         $legacy = $source === 'legacy';
         $picking = $source === 'picking';
@@ -78,23 +79,67 @@ class ShipmentReportService
             }
             $key = $this->concat(["'local-s'", $this->text('s.id')]);
         }
-        // The withdrawal branch can probe the unique (session, box) index directly.
-        // Picking-only sessions still retain their item rows and empty-session fallback.
-        $query->leftJoin('delivery_pick_items as i', function ($join) use ($picking) {
-            $join->on('i.pick_session_id', '=', 's.id');
-            if (! $picking) {
-                $join->on('i.box_id', '=', 'w.box_id');
-            }
-        });
+        $this->restrictLocalKeys($query, $legacy, $keys);
+        if (! $legacy && (($filters['start_date'] ?? '') !== '' || ($filters['end_date'] ?? '') !== '')) {
+            // A completed_at shared by every line can be filtered before grouping.
+            // Historical sessions without it may span several withdrawal dates.
+            $query->where(function ($query) use ($filters, $picking) {
+                $this->dateRange($query, 's.completed_at', $filters);
+                if (! $picking) {
+                    $query->orWhereNull('s.completed_at');
+                }
+            });
+        }
 
         $status = "CASE WHEN s.completion_status = 'redone' OR w.status = 'reversed' THEN 'reversed'
             WHEN w.deleted_at IS NOT NULL OR w.status = 'cancelled' THEN 'cancelled' ELSE 'completed' END";
+        $selection = [
+            'event_key' => $key, 'status' => $status, 'occurred_at' => 'COALESCE(s.completed_at, w.withdrawn_at)',
+        ];
+        $keyword = ($filters['q'] ?? '') !== '';
+        $customer = $keyword || ($filters['customer_name'] ?? '') !== '';
+        $part = $keyword || ($filters['part_number'] ?? '') !== '';
+        $location = $keyword || ($filters['warehouse_location'] ?? '') !== '';
+        $operator = ($filters['user_id'] ?? '') !== '';
+        if ($projection === 'full' || ($projection === 'totals' && $picking) || ($projection === 'selection' && $part)) {
+            $query->leftJoin('delivery_pick_items as i', function ($join) use ($picking) {
+                $join->on('i.pick_session_id', '=', 's.id');
+                if (! $picking) {
+                    $join->on('i.box_id', '=', 'w.box_id');
+                }
+            });
+        }
+        if ($projection === 'selection') {
+            if ($customer) {
+                $query->leftJoin('delivery_orders as d', 'd.id', '=', 's.delivery_order_id');
+                $selection['customer_name'] = "COALESCE(d.customer_name, '')";
+            }
+            if ($part) {
+                $selection['part_number'] = "COALESCE(w.part_number, i.part_number, '')";
+            }
+            if ($location) {
+                $selection['location'] = "COALESCE(w.warehouse_location, '')";
+            }
+            if ($operator) {
+                $query->leftJoin('users as actor', 'actor.id', '=', DB::raw('COALESCE(w.user_id, s.created_by)'));
+                $selection['actor_id'] = 'actor.id';
+            }
+            if ($keyword) {
+                $query->leftJoin('boxes as b', 'b.id', '=', DB::raw($picking ? 'i.box_id' : 'w.box_id'));
+                $selection += ['box_number' => "COALESCE(b.box_number, '')", 'notes' => "COALESCE(w.notes, '')",
+                    'document_number' => $selection['part_number'],
+                    'reference' => $legacy ? "COALESCE(w.withdrawal_batch_id, '')" : $this->concat(["'DO #'", $this->text('d.id')])];
+            }
+
+            return $this->select($query, $selection);
+        }
         $totals = [
             'event_key' => $key, 'status' => $status, 'legacy' => $legacy ? '1' : '0',
-            'pcs_quantity' => 'COALESCE(w.pcs_quantity, i.pcs_quantity, 0)',
-            'box_quantity' => 'CASE WHEN w.id IS NOT NULL THEN w.box_quantity WHEN i.id IS NOT NULL THEN 1 ELSE 0 END',
+            'pcs_quantity' => $projection === 'totals' && ! $picking ? 'w.pcs_quantity' : 'COALESCE(w.pcs_quantity, i.pcs_quantity, 0)',
+            'box_quantity' => $projection === 'totals' && ! $picking ? 'w.box_quantity'
+                : 'CASE WHEN w.id IS NOT NULL THEN w.box_quantity WHEN i.id IS NOT NULL THEN 1 ELSE 0 END',
         ];
-        if ($totalsOnly) {
+        if ($projection === 'totals') {
             return $this->select($query, $totals);
         }
 
@@ -116,6 +161,7 @@ class ShipmentReportService
             'actor_id' => 'actor.id', 'operator_name' => "COALESCE(actor.name, '')", 'scanned_at' => 'i.scanned_at',
             'scanner_name' => "COALESCE(scanner.name, '')", 'received_at' => 'NULL', 'placed_at' => 'NULL', 'placer_name' => "''",
             'notes' => "COALESCE(w.notes, '')", 'delivery_notes' => "COALESCE(d.notes, '')", 'approval_notes' => "COALESCE(s.approval_notes, '')",
+            'line_pallet_id' => 'NULL', 'line_item_id' => 'NULL',
         ]);
     }
 
@@ -126,22 +172,59 @@ class ShipmentReportService
             ->whereNotNull('plan.completed_at');
     }
 
-    private function exportLines(bool $totalsOnly): Builder
+    private function exportLines(string $projection, array $filters, ?array $keys): Builder
     {
-        $query = $this->completedExportPlans()
+        $query = $this->completedExportPlans();
+        $this->dateRange($query, 'plan.completed_at', $filters);
+        if ($keys !== null) {
+            $query->whereIn('plan.id', $this->numericKeys($keys, 'export-p'));
+        }
+
+        $keyword = ($filters['q'] ?? '') !== '';
+        $part = $keyword || ($filters['part_number'] ?? '') !== '';
+        $location = $keyword || ($filters['warehouse_location'] ?? '') !== '';
+        if ($projection !== 'selection' || $part || $location) {
+            $query
             ->leftJoin('export_planned_pallets as p', 'p.export_pallet_plan_id', '=', 'plan.id')
-            ->leftJoin('export_planned_pallet_items as i', 'i.export_planned_pallet_id', '=', 'p.id')
-            ->leftJoin('export_fulfillment_boxes as b', 'b.export_planned_pallet_item_id', '=', 'i.id');
+            ->when($projection !== 'selection' || $part, fn ($query) => $query
+                ->leftJoin('export_planned_pallet_items as i', 'i.export_planned_pallet_id', '=', 'p.id'))
+            ->when($projection !== 'selection' || $keyword, fn ($query) => $query
+                ->leftJoin('export_fulfillment_boxes as b', 'b.export_planned_pallet_item_id', '=', 'i.id'));
+        }
+        $eventKey = $this->concat(["'export-p'", $this->text('plan.id')]);
+        if ($projection === 'selection') {
+            $selection = ['event_key' => $eventKey, 'status' => "'completed'", 'occurred_at' => 'plan.completed_at'];
+            if ($keyword || ($filters['customer_name'] ?? '') !== '') {
+                $selection['customer_name'] = 'd.customer_name';
+            }
+            if ($part) {
+                $selection['part_number'] = "COALESCE(i.part_number, '')";
+            }
+            if ($location) {
+                $selection['location'] = "COALESCE(p.location_code, '')";
+            }
+            if (($filters['user_id'] ?? '') !== '') {
+                $query->leftJoin('users as actor', 'actor.id', '=', 'plan.completed_by');
+                $selection['actor_id'] = 'actor.id';
+            }
+            if ($keyword) {
+                $this->joinExportDocumentPart($query);
+                $selection += ['reference' => 'd.plan_code', 'box_number' => "COALESCE(b.box_number, '')", 'notes' => "''",
+                    'document_number' => "COALESCE(di.document_part_number, di.part_number, i.part_number, '')"];
+            }
+
+            return $this->select($query, $selection);
+        }
         $totals = [
-            'event_key' => $this->concat(["'export-p'", $this->text('plan.id')]), 'status' => "'completed'", 'legacy' => '0',
+            'event_key' => $eventKey, 'status' => "'completed'", 'legacy' => '0',
             'pcs_quantity' => 'COALESCE(b.pcs_quantity, 0)', 'box_quantity' => 'CASE WHEN b.id IS NULL THEN 0 ELSE 1 END',
         ];
-        if ($totalsOnly) {
+        if ($projection === 'totals') {
             return $this->select($query, $totals);
         }
 
-        $query->leftJoin('export_delivery_plan_items as di', fn ($j) => $j->on('di.export_delivery_plan_id', '=', 'd.id')->on('di.part_setting_id', '=', 'i.part_setting_id'))
-            ->leftJoin('users as actor', 'actor.id', '=', 'plan.completed_by')
+        $this->joinExportDocumentPart($query);
+        $query->leftJoin('users as actor', 'actor.id', '=', 'plan.completed_by')
             ->leftJoin('users as scanner', 'scanner.id', '=', 'b.picking_verified_by')
             ->leftJoin('users as placer', 'placer.id', '=', 'b.placed_by');
         return $this->select($query, $totals + [
@@ -155,20 +238,60 @@ class ShipmentReportService
             'actor_id' => 'actor.id', 'operator_name' => "COALESCE(actor.name, '')", 'scanned_at' => 'b.picking_verified_at',
             'scanner_name' => "COALESCE(scanner.name, '')", 'received_at' => 'b.first_received_at', 'placed_at' => 'b.placed_at',
             'placer_name' => "COALESCE(placer.name, '')", 'notes' => "''", 'delivery_notes' => "COALESCE(d.source_name, '')", 'approval_notes' => "''",
+            'line_pallet_id' => 'p.id', 'line_item_id' => 'i.id',
         ]);
+    }
+
+    private function joinExportDocumentPart(Builder $query): void
+    {
+        $query->leftJoin('export_delivery_plan_items as di', fn ($join) => $join
+            ->on('di.export_delivery_plan_id', '=', 'd.id')->on('di.part_setting_id', '=', 'i.part_setting_id'));
+    }
+
+    private function dateRange(Builder $query, string $column, array $filters): void
+    {
+        if (($filters['start_date'] ?? '') !== '') {
+            $query->where($column, '>=', $filters['start_date'].' 00:00:00');
+        }
+        if (($filters['end_date'] ?? '') !== '') {
+            $query->where($column, '<', \Carbon\CarbonImmutable::parse($filters['end_date'])->addDay()->toDateString().' 00:00:00');
+        }
+    }
+
+    private function numericKeys(array $keys, string $prefix): array
+    {
+        return array_values(array_map(fn ($key) => substr($key, strlen($prefix)), array_filter($keys,
+            fn ($key) => str_starts_with($key, $prefix) && ctype_digit(substr($key, strlen($prefix))))));
+    }
+
+    private function restrictLocalKeys(Builder $query, bool $legacy, ?array $keys): void
+    {
+        if ($keys === null) {
+            return;
+        }
+        if (! $legacy) {
+            $query->whereIn('s.id', $this->numericKeys($keys, 'local-s'));
+
+            return;
+        }
+        $batches = array_values(array_map(fn ($key) => substr($key, 7),
+            array_filter($keys, fn ($key) => str_starts_with($key, 'local-b'))));
+        $query->where(fn ($query) => $query->whereIn('w.withdrawal_batch_id', $batches)
+            ->orWhere(fn ($query) => $query->whereIn('w.id', $this->numericKeys($keys, 'local-w'))
+                ->where(fn ($query) => $query->whereNull('w.withdrawal_batch_id')->orWhere('w.withdrawal_batch_id', ''))));
     }
 
     public function lines(string $scope): Builder
     {
-        return $this->shipmentLines($scope, false);
+        return $this->shipmentLines($scope, 'full');
     }
 
-    private function shipmentLines(string $scope, bool $totalsOnly): Builder
+    private function shipmentLines(string $scope, string $projection, array $filters = [], ?array $keys = null): Builder
     {
         if ($scope === 'export') {
-            $base = $this->exportLines($totalsOnly);
+            $base = $this->exportLines($projection, $filters, $keys);
         } else {
-            [$base, $picking, $legacy] = array_map(fn ($source) => $this->localLines($source, $totalsOnly), self::LOCAL_SOURCES);
+            [$base, $picking, $legacy] = array_map(fn ($source) => $this->localLines($source, $projection, $filters, $keys), self::LOCAL_SOURCES);
             $base->unionAll($picking)->unionAll($legacy);
         }
 
@@ -203,9 +326,9 @@ class ShipmentReportService
         };
     }
 
-    public function events(string $scope): Builder
+    public function events(string $scope, ?array $keys = null, array $filters = []): Builder
     {
-        return DB::query()->fromSub($this->lines($scope), 'l')->groupBy('event_key')
+        return DB::query()->fromSub($this->shipmentLines($scope, 'full', $filters, $keys), 'l')->groupBy('event_key')
             ->select('event_key')->selectRaw("MIN(id) AS id, MIN(order_id) AS order_id, MIN(session_id) AS session_id,
                 MIN(reference) AS reference, MIN(customer_name) AS customer_name, MIN(delivery_deadline) AS delivery_deadline,
                 MIN(occurred_at) AS occurred_at, MIN(started_at) AS started_at, MAX(changed_at) AS changed_at,
@@ -221,35 +344,85 @@ class ShipmentReportService
 
     public function query(array $filters, ?string $event = null): Builder
     {
-        $query = DB::query()->fromSub($this->events($filters['scope']), 'events');
-        if ($event !== null) return $query->where('event_key', $event);
-        foreach (['start_date' => '>=', 'end_date' => '<='] as $field => $operator) {
-            if ($filters[$field] !== '') $query->whereDate('occurred_at', $operator, $filters[$field]);
+        $groups = $this->events($filters['scope'], $event === null ? null : [$event], $event === null ? $filters : []);
+        if ($event !== null) {
+            return DB::query()->fromSub($groups, 'events')->where('event_key', $event);
         }
-        if ($filters['status'] !== '') $query->where('status', $filters['status']);
-        if ($filters['customer_name'] !== '') $query->where('customer_name', 'like', '%'.$filters['customer_name'].'%');
-        $lineFilters = array_intersect_key($filters, array_flip(['part_number', 'warehouse_location', 'user_id']));
-        foreach ($lineFilters as $field => $value) {
-            if ($value === '') continue;
-            $column = ['part_number' => 'part_number', 'warehouse_location' => 'location', 'user_id' => 'actor_id'][$field];
-            $lines = $this->lines($filters['scope'])->select('event_key');
-            $field === 'user_id' ? $lines->where($column, $value) : $lines->where($column, 'like', '%'.$value.'%');
-            $query->whereIn('event_key', $lines);
-        }
-        if ($filters['q'] !== '') {
-            $needle = '%'.$filters['q'].'%';
-            $lines = $this->lines($filters['scope'])->select('event_key')->where(fn ($q) => $q
-                ->where('box_number', 'like', $needle)->orWhere('part_number', 'like', $needle)
-                ->orWhere('document_number', 'like', $needle)->orWhere('location', 'like', $needle)->orWhere('notes', 'like', $needle));
-            $query->where(fn ($q) => $q->where('reference', 'like', $needle)->orWhere('customer_name', 'like', $needle)
-                ->orWhere('event_key', 'like', $needle)->orWhereIn('event_key', $lines));
-        }
+
+        $this->filterEvents($groups, $filters);
+        $query = DB::query()->fromSub($groups, 'events');
+        $this->dateRange($query, 'occurred_at', $filters);
+
         return $query->orderByDesc('occurred_at')->orderByDesc('event_key');
     }
 
     public function selectedLines(array $filters, ?string $event = null): Builder
     {
-        return $this->lines($filters['scope'])->whereIn('event_key', $this->query($filters, $event)->reorder()->select('event_key'));
+        if ($event !== null) {
+            return $this->shipmentLines($filters['scope'], 'full', keys: [$event])->where('event_key', $event);
+        }
+
+        $lines = $this->shipmentLines($filters['scope'], 'full', $filters);
+        $lineFiltered = $filters['q'] !== '' || $filters['part_number'] !== '' || $filters['warehouse_location'] !== ''
+            || $filters['customer_name'] !== '' || $filters['user_id'] !== '';
+        if (! $lineFiltered && $filters['scope'] === 'export') {
+            // Export has one completion timestamp and status per plan. Source date predicates
+            // already select entire events, so a second grouped scan cannot change the result.
+            return in_array($filters['status'], ['', 'completed'], true) ? $lines : $lines->whereRaw('1 = 0');
+        }
+        if (! $lineFiltered && $filters['status'] === '' && $filters['start_date'] === '' && $filters['end_date'] === '') {
+            return $lines;
+        }
+
+        return $lines->whereIn('event_key', $this->selectedEvents($filters)->select('event_key'));
+    }
+
+    public function page(array $filters, int $size = 15): LengthAwarePaginator
+    {
+        $page = $this->selectedEvents($filters)->orderByDesc('occurred_at')->orderByDesc('event_key')->paginate($size);
+        $keys = $page->getCollection()->pluck('event_key')->all();
+        if ($keys !== []) {
+            $rows = $this->events($filters['scope'], $keys)->get()->keyBy('event_key');
+            // A write may remove an event between the two reads.
+            $page->setCollection($page->getCollection()->map(fn ($row) => $rows->get($row->event_key))->filter()->values());
+        }
+
+        return $page;
+    }
+
+    private function selectedEvents(array $filters): Builder
+    {
+        $lines = $this->shipmentLines($filters['scope'], 'selection', $filters);
+        $groups = $lines->groupBy('event_key')->select('event_key')->selectRaw('MIN(occurred_at) AS occurred_at');
+        $this->filterEvents($groups, $filters);
+        $query = DB::query()->fromSub($groups, 'event_selection');
+        $this->dateRange($query, 'occurred_at', $filters);
+
+        return $query;
+    }
+
+    private function filterEvents(Builder $groups, array $filters): void
+    {
+        if ($filters['status'] !== '') {
+            $groups->havingRaw(self::EVENT_STATUS.' = ?', [$filters['status']]);
+        }
+        if ($filters['customer_name'] !== '') {
+            $groups->havingRaw('MIN(customer_name) LIKE ?', ['%'.$filters['customer_name'].'%']);
+        }
+        // Each filter can match a different line. The complete event remains in the report.
+        foreach (['part_number' => 'part_number', 'warehouse_location' => 'location', 'user_id' => 'actor_id'] as $field => $column) {
+            if ($filters[$field] !== '') {
+                $operator = $field === 'user_id' ? '=' : 'LIKE';
+                $value = $field === 'user_id' ? $filters[$field] : '%'.$filters[$field].'%';
+                $groups->havingRaw("MAX(CASE WHEN {$column} {$operator} ? THEN 1 ELSE 0 END) = 1", [$value]);
+            }
+        }
+        if ($filters['q'] !== '') {
+            $pattern = '%'.$filters['q'].'%';
+            $groups->havingRaw("(MIN(reference) LIKE ? OR MIN(customer_name) LIKE ? OR event_key LIKE ?
+                OR MAX(CASE WHEN box_number LIKE ? OR part_number LIKE ? OR document_number LIKE ? OR location LIKE ?
+                    OR notes LIKE ? THEN 1 ELSE 0 END) = 1)", array_fill(0, 8, $pattern));
+        }
     }
 
     public function parts(array $filters, ?string $event = null): Builder
@@ -259,12 +432,13 @@ class ShipmentReportService
             ->select('event_key', 'status')->selectRaw('MIN(reference) AS reference, MIN(customer_name) AS customer_name,
                 MIN(occurred_at) AS occurred_at, MIN(part_number) AS part_number, MIN(document_number) AS document_number,
                 SUM(box_quantity) AS box_quantity, SUM(pcs_quantity) AS pcs_quantity')
-            ->orderBy('event_key')->orderBy('part_number')->orderBy('document_number')->orderBy('status');
+            ->orderBy('event_key')->orderBy('part_number')->orderBy('document_number')->orderBy('status')
+            ->orderByRaw($this->identity('MIN(part_number)').', '.$this->identity('MIN(document_number)'));
     }
 
     public function summary(string $scope): object
     {
-        $totals = $this->shipmentLines($scope, true)->groupBy('event_key')
+        $totals = $this->shipmentLines($scope, 'totals')->groupBy('event_key')
             ->selectRaw(self::EVENT_STATUS." AS status, MAX(legacy) AS legacy,
                 SUM(CASE WHEN status = 'completed' THEN pcs_quantity ELSE 0 END) AS shipped_pcs,
                 SUM(CASE WHEN status = 'completed' THEN box_quantity ELSE 0 END) AS shipped_boxes");

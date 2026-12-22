@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 
 class ExportPalletPlan extends Model
@@ -14,6 +15,13 @@ class ExportPalletPlan extends Model
     public function pallets() { return $this->hasMany(ExportPlannedPallet::class)->orderBy('position'); }
     public function reservations() { return $this->hasMany(ExportPalletLocationReservation::class); }
     public function finalizedBy() { return $this->belongsTo(User::class, 'finalized_by'); }
+
+    public function scopeCurrentForPlacement(Builder $query): Builder
+    {
+        return $query->where('status', '<>', 'cancelled')->whereNull('completed_at')
+            ->whereHas('deliveryPlan', fn ($delivery) => $delivery->where('status', '<>', 'cancelled')
+                ->whereColumn('export_delivery_plans.revision', 'export_pallet_plans.delivery_revision'));
+    }
 
     public function isFinalFor(ExportDeliveryPlan $delivery): bool
     {

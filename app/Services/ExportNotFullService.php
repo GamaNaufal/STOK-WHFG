@@ -30,7 +30,8 @@ class ExportNotFullService
                 JOIN export_planned_pallets p ON p.id=i.export_planned_pallet_id
                 JOIN export_pallet_plans plan ON plan.id=p.export_pallet_plan_id
                 JOIN export_stock_boxes b ON b.id=f.export_stock_box_id
-                WHERE plan.export_delivery_plan_id=export_not_full_requests.export_delivery_plan_id AND plan.status=\'final\'
+                WHERE plan.export_delivery_plan_id=export_not_full_requests.export_delivery_plan_id AND plan.status<>\'cancelled\'
+                AND (plan.status=\'final\' OR p.confirmed_at IS NOT NULL)
                 AND i.part_setting_id=export_not_full_requests.part_setting_id AND i.pcs_per_box=export_not_full_requests.pcs_quantity
                 AND f.placed_at IS NOT NULL AND f.placed_by IS NOT NULL AND f.placed_location_id=p.master_location_id
                 AND b.pcs_quantity=i.pcs_per_box AND b.part_setting_id=i.part_setting_id AND b.deleted_at IS NULL AND b.state=\'stored\')');
@@ -109,7 +110,7 @@ class ExportNotFullService
             $before, $request->fresh()->toArray(), $description);
     }
 
-    /** The destination is read from a final plan; it cannot be overridden by a request payload. */
+    /** The destination must already be confirmed for placement. */
     public function target(ExportNotFullRequest $request): ?ExportPlannedPalletItem
     {
         if ($request->status === 'cancelled' || ! $request->item || ! collect(ExportBoxRequirements::composition($request->item))->contains(fn ($r) => $r['pcs_per_box'] === $request->pcs_quantity)
@@ -118,13 +119,13 @@ class ExportNotFullService
         }
         $delivery = $request->delivery;
         $plan = $delivery?->palletPlan;
-        if (! $delivery || $delivery->trashed() || ! $plan?->isFinalFor($delivery) || $plan->completed_at) {
+        if (! $delivery || $delivery->trashed() || ! $plan || $plan->completed_at) {
             return null;
         }
 
         $items = ExportPlannedPalletItem::with('pallet')->withCount('fulfillmentBoxes')->where('part_setting_id', $request->part_setting_id)
             ->where('pcs_per_box', $request->pcs_quantity)
-            ->whereHas('pallet', fn ($q) => $q->where('export_pallet_plan_id', $plan->id))->orderBy('id')->get();
+            ->whereHas('pallet', fn ($q) => $q->where('export_pallet_plan_id', $plan->id)->confirmedForPlacement())->orderBy('id')->get();
 
         return $items->first(fn ($i) => $i->fulfillment_boxes_count < $i->box_quantity)
             ?? $items->first(fn ($i) => $i->fulfillmentBoxes()->whereNull('placed_at')->exists()) ?? $items->first();
@@ -143,7 +144,7 @@ class ExportNotFullService
 
         return match ($request->status) {
             'prepared' => 'Menunggu approval', 'rejected' => 'Ditolak · wajib disiapkan kembali',
-            'approved' => 'Approval tercatat', default => $target ? 'Menunggu penyiapan' : 'Menunggu perencanaan pallet final'
+            'approved' => 'Approval tercatat', default => $target ? 'Menunggu penyiapan' : 'Menunggu konfirmasi pallet'
         };
     }
 

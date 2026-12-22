@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Exports\{AuditTrailExport, StockInputExport, StockViewByBoxIdExport, StockViewByPalletExport, StockViewByPartExport};
 use App\Models\{AuditLog, StockInput, User};
 use PhpOffice\PhpSpreadsheet\Cell\{Cell, DataType};
+use PhpOffice\PhpSpreadsheet\Cell\DefaultValueBinder;
 use PhpOffice\PhpSpreadsheet\IOFactory;
 use Tests\TestCase;
 
@@ -38,6 +39,7 @@ class ReportTextSafetyTest extends TestCase
             $file = $response->getFile()->getPathname();
             try {
                 $this->assertSame($previous, Cell::getValueBinder());
+                Cell::setValueBinder(new DefaultValueBinder);
                 $book = IOFactory::load($file);
                 $sheet = $book->getActiveSheet();
                 foreach ($texts as $address => $expected) {
@@ -56,11 +58,11 @@ class ReportTextSafetyTest extends TestCase
 
     public function test_failed_download_restores_the_previous_binder(): void
     {
-        $previous = Cell::getValueBinder();
         \Maatwebsite\Excel\Facades\Excel::shouldReceive('download')->once()->andReturnUsing(function ($export) {
             Cell::setValueBinder($export);
             throw new \RuntimeException('Dummy export failure');
         });
+        $previous = Cell::getValueBinder();
         try {
             (new StockViewByPartExport(collect()))->download('dummy.xlsx');
             $this->fail('Expected dummy failure');

@@ -11,7 +11,7 @@ class ExportFulfillmentActionController extends Controller
     private function pallet(ExportDeliveryPlan $delivery, ExportPlannedPallet $pallet): void
     {
         $plan = $delivery->palletPlan;
-        abort_unless($plan && $plan->isFinalFor($delivery) && (int) $pallet->export_pallet_plan_id === $plan->id, 404);
+        abort_unless($plan && $pallet->isConfirmedFor($delivery, $plan), 404);
     }
 
     private function versions(Request $request): array
@@ -42,14 +42,17 @@ class ExportFulfillmentActionController extends Controller
     {
         $max = ExportFulfillmentRevisionService::MAX_QUANTITY;
 
-        return $request->validate(['quantities' => 'required|array|min:1|max:5000', 'quantities.*' => "required|integer|min:0|max:$max",
+        return $request->validate(['planning' => 'sometimes|boolean',
+            'quantities' => 'required|array|min:1|max:5000', 'quantities.*' => "required|integer|min:0|max:$max",
             'additions' => 'sometimes|array|max:5000', 'additions.*' => "required|integer|min:1|max:$max"]);
     }
 
     public function revise(Request $request, ExportDeliveryPlan $deliveryPlan, ExportPlannedPallet $pallet, ExportFulfillmentCompletionService $service)
     {
         $this->pallet($deliveryPlan, $pallet);
-        [, $items, $commitments] = app(ExportFulfillmentRevisionService::class)->contents($pallet);
+        $revisionService = app(ExportFulfillmentRevisionService::class);
+        $planning = $pallet->confirmed_at !== null || $request->boolean('planning');
+        [, $items, $commitments] = $revisionService->contents($pallet);
         $quantities = $items->pluck('box_quantity', 'id')->all();
         $additions = [];
         $preview = null;
@@ -60,7 +63,7 @@ class ExportFulfillmentActionController extends Controller
             $quantities = $data['quantities'];
             $additions = $data['additions'] ?? [];
             if (! $request->boolean('edit')) {
-                $preview = $service->reduction($pallet, $quantities, $additions);
+                $preview = $service->reduction($pallet, $quantities, $additions, $planning);
             }
         }
 
@@ -69,10 +72,24 @@ class ExportFulfillmentActionController extends Controller
             $choices['pallets'] = $choices['pallets']->whereNull('export_planned_pallet_id');
         }
         $catalog = collect();
+        $limits = [];
         if (! $preview) {
             $existing = $items->keyBy(fn ($row) => ExportBoxRequirements::key($row->part_setting_id, $row->pcs_per_box));
-            $catalog = PartSetting::where('qty_box', '>', 0)->orderBy('part_number')->get(['id', 'part_number', 'qty_box'])
-                ->reject(fn ($part) => $existing->has(ExportBoxRequirements::key($part->id, (int) $part->qty_box)))->values();
+            if ($planning) {
+                $allocated = $revisionService->allocatedOutsidePallet($pallet);
+                $remaining = ExportBoxRequirements::catalog($deliveryPlan)->map(fn ($part, $key) =>
+                    max(0, $part['required'] - ($allocated->get($key) ?? 0)));
+                foreach ($existing as $key => $item) {
+                    $limits[$item->id] = max($item->box_quantity, $remaining->get($key) ?? 0);
+                }
+                $catalog = ExportBoxRequirements::catalog($deliveryPlan)
+                    ->filter(fn ($part, $key) => ! $existing->has($key) && $remaining[$key] > 0)
+                    ->map(fn ($part, $key) => ['id' => $key, 'part_number' => $part['part_number'],
+                        'qty_box' => $part['pcs_per_box'], 'limit' => $remaining[$key]])->sortBy('part_number')->values();
+            } else {
+                $catalog = PartSetting::where('qty_box', '>', 0)->orderBy('part_number')->get(['id', 'part_number', 'qty_box'])
+                    ->reject(fn ($part) => $existing->has(ExportBoxRequirements::key($part->id, (int) $part->qty_box)))->values();
+            }
         }
         $pendingFifo = ExportStockAllocationNotice::where('export_pallet_plan_id', $deliveryPlan->palletPlan->id)
             ->where('plan_revision', $deliveryPlan->palletPlan->revision)->whereNull('acknowledged_at')
@@ -82,7 +99,7 @@ class ExportFulfillmentActionController extends Controller
             'items' => $items, 'reserved' => $commitments->countBy('export_planned_pallet_item_id'),
             'placed' => $commitments->whereNotNull('placed_at')->countBy('export_planned_pallet_item_id'),
             'quantities' => $quantities, 'additions' => $additions, 'preview' => $preview, 'catalog' => $catalog,
-            'pendingFifo' => $pendingFifo] + $choices)->header('Cache-Control', 'private, no-store');
+            'pendingFifo' => $pendingFifo, 'planning' => $planning, 'limits' => $limits] + $choices)->header('Cache-Control', 'private, no-store');
     }
 
     public function reduce(Request $request, int $deliveryPlan, int $pallet, ExportFulfillmentCompletionService $service)
@@ -90,7 +107,15 @@ class ExportFulfillmentActionController extends Controller
         $data = $this->versions($request) + $this->revisionInputs($request) + $request->validate([
             'fingerprint' => 'required|string|size:64', 'destination' => ['nullable', 'required_if:return_confirmed,1', 'regex:/^(location|pallet):[1-9][0-9]*$/'],
             'request_token' => 'required|uuid', 'return_confirmed' => 'sometimes|accepted']);
+        $planning = $request->boolean('planning') || ExportPlannedPallet::whereKey($pallet)->whereNotNull('confirmed_at')->exists();
         $service->reduce($deliveryPlan, $pallet, $data, $request->user());
+
+        if ($planning) {
+            $delivery = ExportDeliveryPlan::findOrFail($deliveryPlan);
+            $route = $request->user()->canAccessRoute('export.pallet-plans.edit') ? 'export.pallet-plans.edit' : 'export.fulfillment.show';
+            return redirect()->route($route, $delivery)
+                ->with('success', 'Pembagian pallet disimpan. Periksa sisa alokasi dan antrean penempatan.');
+        }
 
         return (ExportDeliveryPlan::find($deliveryPlan)
             ? redirect()->route('export.fulfillment.show', $deliveryPlan)

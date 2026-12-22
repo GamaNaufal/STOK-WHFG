@@ -35,7 +35,10 @@ class OperationalAuditCoverageTest extends TestCase
         $this->assertSame(['created', 'updated', 'deleted'], AuditLog::where('type', 'master_part')
             ->where('model_id', $part->id)->orderBy('id')->pluck('action')->all());
         $this->assertDatabaseHas('audit_logs', ['type' => 'master_part', 'action' => 'updated', 'user_id' => $admin->id]);
-        $this->get(route('audit.index', ['type' => 'master_part']))->assertOk()->assertSee('AUD-PART');
+        $edit = AuditLog::where('type', 'master_part')->where('action', 'updated')->sole();
+        $this->get(route('audit.index', ['type' => 'master_part', 'q' => 'AUD-PART']))->assertOk()
+            ->assertViewHas('auditLogs', fn ($page) => $page->pluck('id')->contains($edit->id));
+        $this->get(route('audit.show', $edit))->assertOk()->assertSee('AUD-PART');
         $exportRows = (new AuditTrailExport(AuditLog::where('type', 'master_part')->with('user')->orderBy('id')->get()))->collection();
         $this->assertSame('Master Part', $exportRows->first()['Tipe Aksi']);
         $this->assertSame('Dibuat', $exportRows->first()['Status']);

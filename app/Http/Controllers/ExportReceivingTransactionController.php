@@ -85,7 +85,7 @@ class ExportReceivingTransactionController extends Controller
         abort_unless(auth()->user()->canAccess('export_stock_input'), 403);
         $pallet->load('palletPlan.deliveryPlan');
         $delivery = $pallet->palletPlan->deliveryPlan;
-        abort_unless($delivery && $pallet->palletPlan->isFinalFor($delivery), 404);
+        abort_unless($delivery && $pallet->isConfirmedFor($delivery), 404);
         $boxes = $service->previousDeliveryBoxes($pallet)->with($view::RELATIONS)->orderBy('first_received_at')->orderBy('id')->get();
         abort_if($boxes->isEmpty(), 404);
 

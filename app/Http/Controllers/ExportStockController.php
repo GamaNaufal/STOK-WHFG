@@ -5,11 +5,12 @@ namespace App\Http\Controllers;
 use App\Models\ExportStockBox;
 use App\Models\ExportStockPallet;
 use App\Exports\ExportStockExport;
+use App\Exports\ReportSnapshot;
+use App\Exports\StreamingWorkbook;
 use App\Services\ExportStockQueryService;
 use App\Services\ExportStockCustomerReadiness;
 use App\Services\ExportStockViewService;
 use Illuminate\Http\Request;
-use Maatwebsite\Excel\Facades\Excel;
 
 class ExportStockController extends Controller
 {
@@ -60,9 +61,7 @@ class ExportStockController extends Controller
     public function export(Request $request, ExportStockQueryService $stock)
     {
         $filters = $stock->filters($request);
-        $query = $stock->boxes($filters)
-            ->with('fulfillment.plannedItem.pallet.palletPlan.deliveryPlan');
-        if (app(\App\Services\ExportCustomerStockPolicy::class)->ready()) $query->with('customerReservation.customer');
+        $query = $stock->boxes($filters);
         if ($filters['mode'] === 'pallet') {
             $query->reorder()->orderByRaw('CASE WHEN current_pallet_id IS NULL THEN 1 ELSE 0 END')
                 ->orderBy('current_pallet_id')->orderBy('first_received_at')->orderBy('id');
@@ -70,7 +69,9 @@ class ExportStockController extends Controller
             $stock->orderBoxes($query, $filters['sort']);
         }
 
-        $response = Excel::download(new ExportStockExport($query), 'stok_ekspor_'.now()->format('Ymd_His').'.xlsx');
+        $sheet = (new ExportStockExport($query))->stream();
+        $name = 'stok_ekspor_'.now()->format('Ymd_His').'.xlsx';
+        $response = ReportSnapshot::read(fn () => (new StreamingWorkbook)->download([$sheet], $name));
         $response->headers->set('Cache-Control', 'private, no-store');
         return $response;
     }

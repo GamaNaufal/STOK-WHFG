@@ -70,6 +70,9 @@ class ExportPalletOperationalPrintTest extends TestCase
         $this->get($url)->assertOk()->assertSee($physical->number)->assertSee('LOKASI PALLET');
         $this->get(route('export.pallet-print.planned.details', $parameters))->assertOk()->assertSee($physical->number)
             ->assertSee('aria-label="1 of 2"', false)->assertDontSee('aria-label="2 of 2"', false);
+        $this->get(route('export.pallet-plans.print-pallet', $parameters))->assertOk()
+            ->assertSeeInOrder(['DELIVERY DATE', '25-Dec-2026', '>Pallet 1<'], false)
+            ->assertDontSee($physical->number)->assertDontSee($planned->location_code);
         $this->get(route('export.fulfillment.show', $delivery))->assertOk()->assertSee($url);
         $this->assertSame($audits, AuditLog::count());
         $other = $this->plan();

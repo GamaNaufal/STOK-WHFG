@@ -3,7 +3,10 @@
 namespace App\Http\Controllers;
 
 use App\Exports\StockOpnameExport;
+use App\Exports\ReportSnapshot;
+use App\Exports\StreamingWorkbook;
 use App\Exports\StockOpnameWorkbookWriter;
+use App\Models\StockOpnameAnnouncement;
 use App\Models\StockOpnameSession;
 use App\Services\StockOpnameService;
 use App\Services\StockOpnamePartNumbers;
@@ -28,19 +31,52 @@ class StockOpnameController extends Controller
     {
         $context = $this->context($request);
         $active = StockOpnameSession::where('active_scope', $context['scope'])->with('starter')->first();
+        $announcement = $active ? null : StockOpnameAnnouncement::where('pending_scope', $context['scope'])->first();
         $history = StockOpnameSession::where('scope', $context['scope'])->where('status', 'completed')
             ->with(['starter', 'finisher'])->latest('id')->paginate(20);
         return response()->view('stock-opname.index', $context + [
-            'active' => $active, 'history' => $history, 'startToken' => (string) Str::uuid(),
+            'active' => $active, 'history' => $history, 'announcement' => $announcement,
+            'canStart' => $request->user()->canAccessRoute($context['base'].'.start'),
+            'startToken' => (string) Str::uuid(), 'announcementToken' => (string) Str::uuid(),
             'activeSummary' => $active ? $service->summary($active) : null,
         ])->header('Cache-Control', 'private, no-store');
+    }
+
+    public function notices(Request $request)
+    {
+        $sessions = StockOpnameSession::whereNotNull('active_scope')->orderBy('active_scope')->get(['id', 'scope']);
+        $announcements = StockOpnameAnnouncement::whereNotNull('pending_scope')
+            ->orWhereIn('stock_opname_session_id', $sessions->modelKeys())->orderBy('locks_at')->get();
+        $startedAnnouncements = $announcements->whereNotNull('stock_opname_session_id')->keyBy('stock_opname_session_id');
+
+        return response()->json([
+            'announcements' => $announcements->whereNotNull('pending_scope')->values()->map(fn (StockOpnameAnnouncement $announcement) => [
+                'id' => $announcement->id, 'scope' => $announcement->scope, 'label' => $announcement->scope_label,
+                'locksAt' => $announcement->locks_at->getTimestampMs(),
+                'announcedByCurrentUser' => $announcement->announced_by === $request->user()->id,
+            ]),
+            'activeSessions' => $sessions->map(fn (StockOpnameSession $session) => [
+                'id' => $startedAnnouncements->get($session->id)?->id ?? 'session-'.$session->id,
+                'scope' => $session->scope, 'label' => $session->scope_label,
+            ]),
+            'serverTime' => now()->getTimestampMs(),
+        ])->header('Cache-Control', 'private, no-store');
+    }
+
+    public function announce(Request $request, StockOpnameService $service)
+    {
+        $context = $this->context($request);
+        $data = $request->validate(['delay_minutes' => 'required|integer|min:1|max:1440', 'request_token' => 'required|uuid']);
+        $service->announce($context['scope'], (int) $data['delay_minutes'], $data['request_token'], $request->user());
+
+        return redirect()->route($context['base'].'.index');
     }
 
     public function start(Request $request, StockOpnameService $service)
     {
         $context = $this->context($request);
-        $data = $request->validate(['request_token' => 'required|uuid']);
-        $session = $service->start($context['scope'], $data['request_token'], $request->user());
+        $data = $request->validate(['request_token' => 'required|uuid', 'announcement_id' => 'required|integer|min:1']);
+        $session = $service->start($context['scope'], $data['request_token'], $request->user(), (int) $data['announcement_id']);
         return redirect()->route($context['base'].'.show', $session);
     }
 
@@ -99,9 +135,19 @@ class StockOpnameController extends Controller
         abort_unless($opname->status === 'completed', 404);
 
         $opname->load(['starter', 'finisher']);
-        $file = $writer->write(new StockOpnameExport($opname));
+        $export = new StockOpnameExport($opname);
+        $name = 'stock-opname-'.$opname->code.'.xlsx';
+        $summary = $opname->summary;
+        $scanCount = $summary['scans'] ?? $opname->scans()->count();
+        $itemCount = $summary['tracked'] ?? $opname->items()->count();
+        if (max($scanCount, $itemCount) > StreamingWorkbook::DATA_ROWS_PER_SHEET) {
+            return ReportSnapshot::read(fn () => (new StreamingWorkbook)->download(
+                array_map(fn ($sheet) => $sheet->stream(), $export->sheets()), $name,
+            ));
+        }
+        $file = $writer->write($export);
 
-        $response = response()->download($file->getLocalPath(), 'stock-opname-'.$opname->code.'.xlsx', [
+        $response = response()->download($file->getLocalPath(), $name, [
             'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
         ])->deleteFileAfterSend();
         $response->headers->set('Cache-Control', 'private, no-store');

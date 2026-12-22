@@ -15,6 +15,9 @@
     @include('export.fulfillment.customer-link')
     @include('export.delivery-plans.revision-banner')
     @if($overview->fulfillment_status === 'paused')<div class="alert alert-warning" role="status"><strong>Perencanaan perlu diselesaikan kembali.</strong> Rencana sedang direvisi atau berubah dari acuan final. Periksa pembagian dan finalisasi ulang sebelum melanjutkan pemenuhan.</div>@endif
+    @if($overview->planning_status === 'draft' && $overview->fulfillment_status !== 'paused')
+        <p class="alert alert-info" role="status">Perencanaan masih draft. Penempatan berjalan untuk pallet yang sudah dikonfirmasi.</p>
+    @endif
     @if($metrics['invalid'] || $metrics['excess'])<div class="alert alert-warning" role="alert"><strong>Periksa pencatatan box.</strong> {{ number_format($metrics['invalid'], 0, ',', '.') }} box tidak sesuai part, kapasitas, atau lokasi tujuan, {{ number_format($metrics['excess'], 0, ',', '.') }} alokasi box melebihi kebutuhan. Box yang tidak sesuai tidak dihitung terpenuhi.</div>@endif
     <section class="plan-panel fulfillment-total" aria-labelledby="fulfillment-progress-title">
         <div class="plan-panel-heading"><h2 id="fulfillment-progress-title">Progres pemenuhan</h2>@include('export.fulfillment.status', ['state' => $overview->fulfillment_status])</div>
@@ -27,6 +30,7 @@
     <section aria-labelledby="fulfillment-pallet-title"><div class="fulfillment-section-heading"><h2 id="fulfillment-pallet-title">Kebutuhan per pallet</h2><p>Buka pallet untuk melihat rincian nomor part.</p></div>
         @foreach($pallets as $entry)
             @php($pallet = $entry['pallet'])
+            @php($confirmed = $pallet->isConfirmedFor($delivery, $delivery->palletPlan))
             @php($pm = $entry['metrics'])
             @php($heldForRevision = $delivery->pendingRevision?->pallets->contains('id', $pallet->id))
             <details class="plan-panel fulfillment-pallet" @if($loop->first) open @endif>
@@ -34,10 +38,10 @@
                 <div class="plan-table-scroll" tabindex="0" role="region" aria-label="Pemenuhan pallet {{ $pallet->position }}"><table class="table plan-table"><thead><tr><th scope="col">Nomor part</th><th scope="col">PCS / box</th><th scope="col">Butuh</th><th scope="col">Terpenuhi</th><th scope="col">Reservasi</th><th scope="col">Sisa</th></tr></thead><tbody>
                     @forelse($entry['items'] as $item)
                         <tr><th scope="row">{{ $item->part_number }}@if($item->metrics['invalid'] || $item->metrics['excess'])<small class="fulfillment-row-warning">{{ $item->metrics['invalid'] }} tidak sesuai · {{ $item->metrics['excess'] }} berlebih</small>@endif</th><td>{{ number_format($item->pcs_per_box, 0, ',', '.') }}</td><td>{{ number_format($item->metrics['required'], 0, ',', '.') }}</td><td>{{ number_format($item->metrics['fulfilled'], 0, ',', '.') }}</td><td>{{ number_format($item->metrics['reserved'], 0, ',', '.') }}</td><td>{{ number_format($item->metrics['remaining'], 0, ',', '.') }}
-                        @if(app(\App\Services\ExportCustomerStockPolicy::class)->ready() && !$pallet->ready_at && auth()->user()->canAccess('export_stock_customer_exception') && app(\App\Services\ExportCustomerStockPolicy::class)->customerId($delivery))<a class="btn btn-sm btn-outline-primary mt-2" href="{{ route('export.customer-exceptions.preview', [$delivery, 'item_id'=>$item->item_id]) }}">Ambil Dari Stok Lain</a>@endif</td></tr>
+                        @if($overview->planning_status === 'final' && app(\App\Services\ExportCustomerStockPolicy::class)->ready() && !$pallet->ready_at && auth()->user()->canAccess('export_stock_customer_exception') && app(\App\Services\ExportCustomerStockPolicy::class)->customerId($delivery))<a class="btn btn-sm btn-outline-primary mt-2" href="{{ route('export.customer-exceptions.preview', [$delivery, 'item_id'=>$item->item_id]) }}">Ambil Dari Stok Lain</a>@endif</td></tr>
                     @empty<tr><td colspan="6">Pembagian pallet belum diisi.</td></tr>@endforelse
                 </tbody></table></div>
-                @if($pm['unreserved'] > 0 && $overview->fulfillment_status !== 'paused')
+                @if($pm['unreserved'] > 0 && $overview->planning_status === 'final' && $overview->fulfillment_status !== 'paused')
                     @foreach($pendingDamage->get($pallet->id, []) as $replacement)
                         @if($entry['items']->firstWhere('item_id', $replacement->item_id)?->metrics['unreserved'] > 0)
                             <div class="plan-panel-body d-flex flex-wrap gap-2 align-items-center">
@@ -50,17 +54,18 @@
                     @endforeach
                 @endif
                 <div class="plan-panel-body d-flex flex-wrap gap-2 align-items-center">
-                    @if(!$delivery->pendingRevision && $overview->fulfillment_status !== 'paused')
+                    @if(!$delivery->pendingRevision && $overview->planning_status === 'final' && $overview->fulfillment_status !== 'paused')
                         @include('export.print.pallet-actions', ['plannedTarget' => $pallet, 'deliveryTarget' => $delivery])
                     @endif
                     @if($pallet->ready_at)<span class="fulfillment-status fulfillment-status-complete">Siap · {{ $pallet->ready_at->format('d/m/Y H:i') }} · Lokasi {{ $pallet->location_code }}</span>@endif
                     @if($heldForRevision)
                         <span class="fulfillment-status fulfillment-status-adjustment">Menunggu Penyesuaian</span>
-                    @elseif($overview->fulfillment_status !== 'paused' && $pm['required'] > 0 && $pm['fulfilled'] === $pm['required'] && !$pm['invalid'] && !$pm['excess'])
+                    @elseif(!$confirmed)<span class="plan-help">Menunggu konfirmasi perencanaan.</span>
+                    @elseif($pm['required'] > 0 && $pm['fulfilled'] === $pm['required'] && !$pm['invalid'] && !$pm['excess'])
                         @unless($pallet->ready_at)<button type="button" class="btn btn-primary" data-ready-url="{{ route('export.fulfillment.ready-form', [$delivery, $pallet]) }}">Konfirmasi Pallet {{ $pallet->position }} siap</button>@endunless
                     @else<span class="plan-help">Konfirmasi tersedia setelah seluruh kebutuhan pallet ditempatkan.</span>@endif
-                    @if(!$delivery->pendingRevision && $overview->fulfillment_status !== 'paused' && $pm['required'] > 0)
-                        <a class="btn btn-outline-secondary" href="{{ route('export.fulfillment.revise', [$delivery, $pallet]) }}">Revisi pallet {{ $pallet->position }}</a>
+                    @if(!$delivery->pendingRevision && $confirmed && $pm['required'] > 0 && auth()->user()->canAccess('export_fulfillment_revise'))
+                        <a class="btn btn-outline-secondary" href="{{ route('export.fulfillment.revise', [$delivery, $pallet, 'planning' => 1]) }}">Revisi pallet {{ $pallet->position }}</a>
                     @endif
                 </div>
             </details>
@@ -94,7 +99,7 @@
     @php($readyCount = $pallets->filter(fn ($entry) => (bool) $entry['pallet']->ready_at)->count())
     <section class="plan-panel"><div class="plan-panel-heading"><h2>Kesiapan pengiriman</h2><span>{{ $readyCount }} / {{ $pallets->count() }} pallet siap</span></div><div class="plan-panel-body">
         <p>Setiap pallet harus dikonfirmasi siap beserta lokasi fisiknya. Selesaikan permintaan hanya setelah seluruh box keluar gudang.</p>
-        @if(!$delivery->pendingRevision && $overview->fulfillment_status !== 'paused' && auth()->user()->canDeleteExportDeliveryPlan())<a class="btn btn-outline-danger me-2" href="{{ route('export.fulfillment.cancel-form', $delivery) }}">Batalkan permintaan</a>@endif
+        @if(!$delivery->pendingRevision && $overview->planning_status === 'final' && $overview->fulfillment_status !== 'paused' && auth()->user()->canDeleteExportDeliveryPlan())<a class="btn btn-outline-danger me-2" href="{{ route('export.fulfillment.cancel-form', $delivery) }}">Batalkan permintaan</a>@endif
         @if($overview->fulfillment_status === 'complete' && $readyCount === $pallets->count() && $readyCount > 0)
             <button type="button" class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#complete-request-modal" data-permission="export_fulfillment_complete">Selesaikan permintaan</button>
         @else<button type="button" class="btn btn-secondary" disabled>Selesaikan permintaan</button>@endif

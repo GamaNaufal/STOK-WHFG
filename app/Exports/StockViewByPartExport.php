@@ -24,6 +24,19 @@ class StockViewByPartExport extends TextSafeExport implements FromCollection, Wi
 
     public function collection()
     {
+        $this->groupEndRows = [];
+
+        return collect($this->rows(true));
+    }
+
+    public function stream(): array
+    {
+        return ['title' => 'Stok per Part', 'headings' => $this->headings(), 'widths' => [22, 15, 15, 16, 16],
+            'rows' => $this->rows()];
+    }
+
+    private function rows(bool $trackGroupRows = false): \Generator
+    {
         $rows = collect($this->stocks)->sort(function ($left, $right) {
             return match ($this->sortMode) {
                 'part_desc' => $this->compareNullableString($right['part_number'] ?? null, $left['part_number'] ?? null),
@@ -39,22 +52,20 @@ class StockViewByPartExport extends TextSafeExport implements FromCollection, Wi
             };
         })->values();
 
-        $data = collect();
         $currentRow = 2;
         
         foreach ($rows as $stock) {
-            $data->push([
+            yield [
                 'No Part' => $stock['part_number'] ?? '-',
                 'Total Box' => (int) ($stock['total_box'] ?? $stock['box_quantity'] ?? 0),
                 'Total PCS' => (int) ($stock['total_pcs'] ?? $stock['pcs_quantity'] ?? 0),
                 'Box Expired' => (int) ($stock['expired_box'] ?? 0),
                 'PCS Expired' => (int) ($stock['expired_pcs'] ?? 0),
-            ]);
-            $currentRow++;
-            $this->groupEndRows[] = $currentRow - 1;
+            ];
+            if ($trackGroupRows) {
+                $this->groupEndRows[] = $currentRow++;
+            }
         }
-
-        return $data;
     }
 
     public function headings(): array

@@ -6,6 +6,7 @@ use App\Models\AuditLog;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Builder as EloquentBuilder;
 use Illuminate\Database\Query\Builder;
+use Illuminate\Pagination\LengthAwarePaginator as Paginator;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
@@ -13,16 +14,62 @@ class AuditTrailActivities
 {
     public function __construct(private readonly AuditTrailSearch $search) {}
 
-    public function paginate(array $filters, int $limit = 50): LengthAwarePaginator
-    {
-        $page = $this->matchingActivities($filters)
-            ->selectRaw('COALESCE(MAX(CASE WHEN preferred THEN id END), MAX(id)) AS representative_id')
-            ->selectRaw('MAX(created_at) AS activity_at')
-            ->selectRaw('COUNT(*) AS member_count')
-            ->selectRaw('SUM(box_count) AS box_count')
-            ->orderByDesc('activity_at')->orderByDesc('representative_id')->paginate($limit);
+    // Only these types can participate in an activity with more than one record.
+    private const GROUP_TYPES = [
+        'other', 'export_stock_admin', 'export_receiving_batch', 'export_stock_receipt',
+        'export_stock_placement', 'box_pallet_moved', 'export_customer_stock', 'expired_box',
+        'export_expired_box', 'stock_withdrawal', 'delivery_pick', 'delivery_redo',
+    ];
 
-        $logs = AuditLog::with('user')->whereKey($page->getCollection()->pluck('representative_id')->all())
+    private const GROUP_CANDIDATE = "CASE type
+        WHEN 'other' THEN action IN ('box_deleted_by_stock_view', 'pallet_deleted_by_stock_view')
+        WHEN 'export_stock_admin' THEN action = 'deleted'
+        WHEN 'export_receiving_batch' THEN action = 'processed'
+        WHEN 'export_stock_receipt' THEN action = 'received'
+        WHEN 'export_stock_placement' THEN action = 'placed'
+        WHEN 'box_pallet_moved' THEN action = 'box_moved_batch'
+        WHEN 'export_customer_stock' THEN action IN ('reserved', 'owner_changed', 'released')
+        WHEN 'expired_box' THEN 1
+        WHEN 'export_expired_box' THEN 1
+        WHEN 'stock_withdrawal' THEN action IN ('completed', 'reversed')
+        WHEN 'delivery_pick' THEN action = 'completed'
+        WHEN 'delivery_redo' THEN action IN ('redo', 'not_full_restored')
+        ELSE 0 END";
+
+    public function paginate(array $filters, int $limit = 50, ?int $knownTotal = null): LengthAwarePaginator
+    {
+        if (($filters['q'] ?? '') === '') {
+            $grouped = $this->matchingActivities($filters, true);
+            $single = $this->singleRecords($filters);
+            $total = $knownTotal ?? ((clone $single)->count() + DB::query()->fromSub(clone $grouped, 'groups')->count());
+            $number = Paginator::resolveCurrentPage();
+            $offset = ($number - 1) * $limit;
+            $results = collect();
+            if ($offset < $total) {
+                $first = $single->selectRaw("CONCAT('record:', id) AS activity_key, id AS representative_id,
+                    created_at AS activity_at, 1 AS member_count, 0 AS box_count")
+                    ->orderByDesc('created_at')->orderByDesc('id')->limit($offset + $limit);
+                $union = DB::query()->fromSub($first, 'records')->unionAll($this->representatives($grouped));
+                $results = DB::query()->fromSub($union, 'activities')->orderByDesc('activity_at')
+                    ->orderByDesc('representative_id')->forPage($number, $limit)->get();
+            }
+            $page = new Paginator($results, $total, $limit, $number, ['path' => Paginator::resolveCurrentPath()]);
+        } else {
+            $number = Paginator::resolveCurrentPage();
+            $groups = $this->matchingActivities($filters);
+            $results = DB::query()->fromSub($this->representatives(clone $groups), 'matches')
+                ->select('matches.*')->selectRaw('COUNT(*) OVER () AS filtered_total')
+                ->orderByDesc('activity_at')->orderByDesc('representative_id')->forPage($number, $limit)->get();
+            $total = $results->first()?->filtered_total
+                ?? ($number === 1 ? 0 : DB::query()->fromSub($groups, 'matches')->count());
+            $page = new Paginator($results, (int) $total, $limit, $number, ['path' => Paginator::resolveCurrentPath()]);
+        }
+
+        $boxCount = $this->jsonValue('audit_logs', 'total_box_quantity');
+        $fallback = $this->jsonValue('audit_logs', 'box_count');
+        $logs = AuditLog::with('user:id,name')->whereKey($page->getCollection()->pluck('representative_id')->all())
+            ->select(['id', 'created_at', 'type', 'action', 'model', 'user_id', 'description'])
+            ->selectRaw("COALESCE({$boxCount}, {$fallback}, 0) AS snapshot_box_count")
             ->get()->keyBy('id');
 
         return $page->through(function ($activity) use ($logs) {
@@ -35,6 +82,13 @@ class AuditTrailActivities
         });
     }
 
+    private function representatives(Builder $groups): Builder
+    {
+        return $groups
+            ->selectRaw('COALESCE(MAX(CASE WHEN preferred THEN id END), MAX(id)) AS representative_id')
+            ->selectRaw('MAX(created_at) AS activity_at, COUNT(*) AS member_count, SUM(box_count) AS box_count');
+    }
+
     /** Export all audit records that belong to the activities found by a search. */
     public function searchExport(array $filters): EloquentBuilder
     {
@@ -45,9 +99,25 @@ class AuditTrailActivities
         return AuditLog::query()->whereIn('id', $ids);
     }
 
-    private function matchingActivities(array $filters): Builder
+    public function exportQuery(array $filters): EloquentBuilder
     {
-        $entries = $this->entries();
+        if (($filters['q'] ?? '') !== '') {
+            return $this->searchExport($filters);
+        }
+
+        // Exports without a keyword retain the selection of individual audit records.
+        $query = AuditLog::query();
+        [$conditions, $bindings] = $this->filter($filters);
+        if ($conditions !== '') {
+            $query->whereRaw($conditions, $bindings);
+        }
+
+        return $query;
+    }
+
+    private function matchingActivities(array $filters, bool $groupsOnly = false): Builder
+    {
+        $entries = $this->entries($groupsOnly);
         $term = $filters['q'] ?? '';
         if ($term !== '') {
             $this->search->addMatchColumn($entries, $term);
@@ -66,7 +136,7 @@ class AuditTrailActivities
 
     public function summary(array $dates): array
     {
-        $activities = DB::query()->fromSub($this->entries(), 'entries');
+        $activities = DB::query()->fromSub($this->entries(true), 'entries');
         [$conditions, $bindings] = $this->filter($dates);
         if ($conditions !== '') {
             $activities->whereRaw($conditions, $bindings);
@@ -81,12 +151,19 @@ class AuditTrailActivities
         foreach ($metrics as $metric => $type) {
             $activities->selectRaw("MAX(CASE WHEN type = ? THEN 1 ELSE 0 END) AS {$metric}", [$type]);
         }
+        $singles = $this->singleRecords($dates)->selectRaw('COUNT(*) AS total_actions');
         $summary = DB::query()->fromSub($activities, 'activities')->selectRaw('COUNT(*) AS total_actions');
-        foreach (array_keys($metrics) as $metric) {
+        foreach ($metrics as $metric => $type) {
             $summary->selectRaw("COALESCE(SUM({$metric}), 0) AS {$metric}");
+            $singles->selectRaw("COALESCE(SUM(CASE WHEN type = ? THEN 1 ELSE 0 END), 0) AS {$metric}", [$type]);
         }
 
-        return array_map('intval', (array) $summary->first());
+        $totals = DB::query()->fromSub($summary->unionAll($singles), 'counts');
+        foreach (['total_actions', ...array_keys($metrics)] as $metric) {
+            $totals->selectRaw("SUM({$metric}) AS {$metric}");
+        }
+
+        return array_map('intval', (array) $totals->first());
     }
 
     /** @return Collection<int, AuditLog> */
@@ -94,13 +171,49 @@ class AuditTrailActivities
     {
         $key = $this->entries()->where('audit_logs.id', $log->id)->first()->activity_key;
         $log->activity_key = $key;
-        $ids = DB::query()->fromSub($this->entries(), 'entries')
+        if (str_starts_with($key, 'record:')) {
+            $log->loadMissing('user:id,name');
+            $log->activity_member_count = 1;
+
+            return collect([$log]);
+        }
+
+        $source = $this->entries(true);
+        // An activity prefix can only be emitted by these source types.
+        [$prefix, $reference] = explode(':', $key, 2);
+        $types = match ($prefix) {
+            'delete-local' => ['other'],
+            'delete-export' => ['export_stock_admin'],
+            'receive-export' => ['export_receiving_batch', 'export_stock_receipt'],
+            'place-export' => ['export_stock_placement'],
+            'move-box' => ['box_pallet_moved'],
+            'owner-export' => ['export_customer_stock'],
+            'expired' => [$log->type],
+            'delivery-complete' => ['stock_withdrawal', 'delivery_pick'],
+            'delivery-redo' => ['stock_withdrawal', 'delivery_redo'],
+        };
+        $source->whereIn('audit_logs.type', $types);
+        if (in_array($prefix, ['delivery-complete', 'delivery-redo'], true)) {
+            $source->where('audit_logs.model', 'DeliveryPickSession')->where('audit_logs.model_id', $reference);
+        }
+        $ids = DB::query()->fromSub($source, 'entries')
             ->where('activity_key', $key)->select('id');
 
         $members = AuditLog::with('user')->whereIn('id', $ids)->orderBy('id')->get();
         $log->activity_member_count = $members->count();
 
         return $members;
+    }
+
+    private function singleRecords(array $filters): Builder
+    {
+        $query = DB::table('audit_logs')->whereRaw('('.self::GROUP_CANDIDATE.') = 0');
+        [$conditions, $bindings] = $this->filter($filters);
+        if ($conditions !== '') {
+            $query->whereRaw($conditions, $bindings);
+        }
+
+        return $query;
     }
 
     private function filter(array $filters): array
@@ -124,7 +237,7 @@ class AuditTrailActivities
         return [implode(' AND ', $conditions), $bindings];
     }
 
-    private function entries(): Builder
+    private function entries(bool $groupsOnly = false): Builder
     {
         $log = 'audit_logs';
         $batch = $this->jsonValue($log, 'batch_reference');
@@ -134,6 +247,8 @@ class AuditTrailActivities
 
         // Join through the received stock ID, which is unique over all receiving batch items.
         return DB::table($log)
+            ->when($groupsOnly, fn ($query) => $query->whereIn('audit_logs.type', self::GROUP_TYPES)
+                ->whereRaw('('.self::GROUP_CANDIDATE.') = 1'))
             ->leftJoin('export_receiving_batch_items as receipt', function ($join) {
                 $join->on('receipt.export_stock_box_id', '=', 'audit_logs.model_id')
                     ->where('audit_logs.type', 'export_stock_receipt')

@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\ExportDeliveryPlan;
 use App\Models\ExportMasterLocation;
+use App\Models\ExportPlannedPallet;
 use App\Services\ExportPalletPlanningService;
 use App\Services\ExportStockAllocationNoticeService;
 use App\Models\ExportStockAllocationNotice;
@@ -17,7 +18,9 @@ class ExportPalletPlanController extends Controller
         $search = trim(mb_substr((string) $request->query('q', ''), 0, 100));
         $sort = in_array($request->query('sort'), ['newest', 'oldest'], true) ? $request->query('sort') : 'newest';
         $direction = $sort === 'oldest' ? 'asc' : 'desc';
-        $deliveries = ExportDeliveryPlan::with('palletPlan')->when($search !== '', fn ($query) => $query
+        $deliveries = ExportDeliveryPlan::with(['palletPlan' => fn ($plan) => $plan->withCount([
+            'pallets', 'pallets as confirmed_count' => fn ($pallets) => $pallets->whereNotNull('confirmed_at'),
+        ])])->when($search !== '', fn ($query) => $query
             ->where(fn ($q) => $q->where('customer_name', 'like', '%'.$search.'%')->orWhere('plan_code', 'like', '%'.$search.'%')))
             ->orderBy('created_at', $direction)->orderBy('id', $direction)->paginate(15)->withQueryString();
         return view('export.pallet-plans.index', compact('deliveries', 'search', 'sort'));
@@ -25,9 +28,32 @@ class ExportPalletPlanController extends Controller
 
     private function context(ExportDeliveryPlan $delivery, ExportPalletPlanningService $service): array
     {
-        $delivery->load('items', 'palletPlan.pallets.items', 'palletPlan.reservations', 'palletPlan.finalizedBy');
+        $delivery->load('items', 'pendingRevision', 'palletPlan.pallets.items', 'palletPlan.reservations', 'palletPlan.finalizedBy');
         $planning = $delivery->palletPlan;
+        $printReady = $planning?->isFinalFor($delivery) ?? false;
+        $canPrintPallets = !$delivery->pendingRevision && $delivery->status !== 'cancelled'
+            && request()->user()->canAccess('export_pallet_print');
         $rows = $service->rows($planning);
+        $unconfirmable = $planning && ! $delivery->pendingRevision && request()->user()->canAccess('export_pallet_reopen')
+            ? $service->unconfirmablePallets($planning)->pluck('id')->flip() : collect();
+        $confirmation = [];
+        $palletPrintLinks = [];
+        foreach ($planning?->pallets ?? [] as $index => $pallet) {
+            $confirmed = $pallet->isConfirmedFor($delivery, $planning);
+            if ($confirmed) {
+                $confirmation[$pallet->id] = [
+                    'unconfirm' => $unconfirmable->has($pallet->id) ? route('export.pallet-plans.unconfirm', [$delivery, $pallet]) : null,
+                    'revise' => ! $delivery->pendingRevision && request()->user()->canAccess('export_fulfillment_revise')
+                        ? route('export.fulfillment.revise', [$delivery, $pallet, 'planning' => 1]) : null,
+                ];
+            }
+            if ($canPrintPallets && ($printReady || $confirmed)) {
+                $palletPrintLinks[$pallet->id] = [
+                    'url' => route('export.pallet-plans.print-pallet', [$delivery, $pallet]),
+                    'number' => $index + 1,
+                ];
+            }
+        }
         $catalog = \App\Services\ExportBoxRequirements::catalog($delivery);
         foreach ($planning?->pallets ?? [] as $pallet) {
             foreach ($pallet->items as $item) {
@@ -47,8 +73,8 @@ class ExportPalletPlanController extends Controller
                 || ($loc->reservation && $loc->reservation->export_pallet_plan_id !== $planning?->id),
             'reserved' => (bool) $loc->reservation,
         ])->all();
-        return compact('delivery', 'planning', 'rows', 'summary', 'locations') + ['catalog' => $catalog->values()->all(),
-            'printReady' => $planning?->isFinalFor($delivery) ?? false];
+        return compact('delivery', 'planning', 'rows', 'summary', 'locations', 'confirmation', 'printReady', 'palletPrintLinks')
+            + ['catalog' => $catalog->values()->all()];
     }
 
     public function show(ExportDeliveryPlan $deliveryPlan, ExportPalletPlanningService $service)
@@ -59,7 +85,7 @@ class ExportPalletPlanController extends Controller
         $stockNotice = ExportStockAllocationNotice::where('export_pallet_plan_id', $data['planning']->id)
             ->where('automatic_preparation', false)
             ->orderByDesc('plan_revision')->first();
-        $stockReviewRequired = $stockNotice && $data['printReady']
+        $stockReviewRequired = $stockNotice && ($data['printReady'] || $data['confirmation'])
             && $stockNotice->plan_revision === $data['planning']->revision && !$stockNotice->acknowledged_at;
         $stockReviewOpen = $stockNotice && ($stockReviewRequired || request()->boolean('review_stock') || request()->has('stock_page'));
         // Preload the modal so reviewing allocations requires no request/navigation.
@@ -93,7 +119,9 @@ class ExportPalletPlanController extends Controller
             $request->merge(['pallets' => $rows]);
         }
         $data = $request->validate([
-            'action' => 'required|in:draft,finalize', 'revision' => 'required|integer|min:0',
+            'action' => 'required|in:draft,finalize,confirm,confirm_all', 'revision' => 'required|integer|min:0',
+            'selected' => 'required_if:action,confirm|nullable|integer|min:1|max:500',
+            'keep_positions' => 'sometimes|boolean',
             'delivery_revision' => 'required|integer|min:1', 'pallets' => 'required|array|list|min:1|max:500',
             'pallets.*.id' => 'nullable|integer|min:1', 'pallets.*.master_location_id' => 'nullable|integer|min:1',
             'pallets.*.items' => 'present|array|list|max:500',
@@ -101,9 +129,23 @@ class ExportPalletPlanController extends Controller
             'pallets.*.items.*.pcs_per_box' => 'nullable|integer|min:1|max:4294967295',
             'pallets.*.items.*.box_quantity' => 'required|integer|min:1|max:4294967295',
         ]);
-        $service->save($deliveryPlan->id, $data, $request->user());
+        $plan = $service->save($deliveryPlan->id, $data, $request->user());
+        if ($data['action'] === 'confirm') {
+            $position = $plan->pallets->values()->get((int) $data['selected'] - 1)?->position;
+            return redirect()->route('export.pallet-plans.edit', [$deliveryPlan, 'active' => $position])
+                ->with('success', 'Pallet dikonfirmasi. Persiapan masuk antrean saat stok lengkap.');
+        }
         return redirect()->route('export.pallet-plans.show', $deliveryPlan)->with('success',
-            $data['action'] === 'finalize' ? 'Perencanaan final. Seluruh lokasi pallet sudah direservasi.' : 'Draft perencanaan pallet berhasil disimpan.');
+            $data['action'] === 'draft' ? 'Draft perencanaan pallet berhasil disimpan.' : 'Perencanaan final. Seluruh lokasi pallet sudah direservasi.');
+    }
+
+    public function unconfirm(Request $request, ExportDeliveryPlan $deliveryPlan, ExportPlannedPallet $pallet, ExportPalletPlanningService $service)
+    {
+        $data = $request->validate(['revision' => 'required|integer|min:1']);
+        $service->unconfirm($deliveryPlan->id, $pallet->id, (int) $data['revision'], $request->user());
+
+        return redirect()->route('export.pallet-plans.edit', [$deliveryPlan, 'active' => $pallet->position])
+            ->with('success', 'Konfirmasi pallet dibatalkan. Isi dan lokasi dapat disunting kembali.');
     }
 
     public function transition(Request $request, ExportDeliveryPlan $deliveryPlan, ExportPalletPlanningService $service)

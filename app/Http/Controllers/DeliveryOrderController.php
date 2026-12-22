@@ -39,22 +39,8 @@ class DeliveryOrderController extends Controller
         });
     }
 
-    private function getActivePickLockedBoxIds(): array
-    {
-        return DB::table('delivery_pick_items')
-            ->join('delivery_pick_sessions', 'delivery_pick_sessions.id', '=', 'delivery_pick_items.pick_session_id')
-            ->whereIn('delivery_pick_sessions.status', self::ACTIVE_LOCK_STATUSES)
-            ->pluck('delivery_pick_items.box_id')
-            ->map(fn ($id) => (int) $id)
-            ->unique()
-            ->values()
-            ->all();
-    }
-
     private function getAvailableStockByPart(): array
     {
-        $lockedBoxIds = $this->getActivePickLockedBoxIds();
-
         $boxTotals = $this->applyStoredLocationExistsFilter(DB::table('boxes')
             ->whereNull('boxes.deleted_at')
             ->where('boxes.is_withdrawn', false)
@@ -62,9 +48,9 @@ class DeliveryOrderController extends Controller
                 \App\Models\Box::applyUsableExpiryFilter($q, 'boxes');
             })
             ->whereNull('boxes.assigned_delivery_order_id')
-            ->when(! empty($lockedBoxIds), function ($q) use ($lockedBoxIds) {
-                $q->whereNotIn('boxes.id', $lockedBoxIds);
-            })
+            ->whereNotExists(fn ($query) => $query->selectRaw('1')->from('delivery_pick_items as item')
+                ->join('delivery_pick_sessions as session', 'session.id', '=', 'item.pick_session_id')
+                ->whereColumn('item.box_id', 'boxes.id')->whereIn('session.status', self::ACTIVE_LOCK_STATUSES))
             ->select('boxes.part_number', DB::raw('SUM(boxes.pcs_quantity) as total'))
             ->groupBy('boxes.part_number'))
             ->pluck('total', 'boxes.part_number');

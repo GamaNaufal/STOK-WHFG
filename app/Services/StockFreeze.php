@@ -2,20 +2,25 @@
 
 namespace App\Services;
 
-use App\Models\StockOpnameSession;
+use App\Models\{StockOpnameAnnouncement, StockOpnameSession};
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 final class StockFreeze
 {
-    public static function active(string $scope): ?StockOpnameSession
+    public static function active(string $scope): StockOpnameAnnouncement|StockOpnameSession|null
     {
-        return StockOpnameSession::where('active_scope', $scope)->first();
+        return StockOpnameAnnouncement::where('pending_scope', $scope)->where('locks_at', '<=', now())->first()
+            ?? StockOpnameSession::where('active_scope', $scope)->first();
     }
 
-    public static function message(StockOpnameSession $session): string
+    public static function message(StockOpnameAnnouncement|StockOpnameSession $blocker): string
     {
-        return "Stok {$session->scope_label} terkunci selama Stock Opname {$session->code}. Coba lagi setelah sesi selesai.";
+        if ($blocker instanceof StockOpnameAnnouncement) {
+            return "Stok {$blocker->scope_label} terkunci dan siap untuk Stock Opname. Coba lagi setelah sesi selesai.";
+        }
+
+        return "Stok {$blocker->scope_label} terkunci selama Stock Opname {$blocker->code}. Coba lagi setelah sesi selesai.";
     }
 
     // Start takes the exclusive lock before reading stock. Writers hold at least
@@ -35,7 +40,7 @@ final class StockFreeze
         }
     }
 
-    public static function lockedSession(string $scope, bool $exclusive = false): ?StockOpnameSession
+    public static function lockedSession(string $scope, bool $exclusive = false): StockOpnameAnnouncement|StockOpnameSession|null
     {
         self::lockScope($scope, $exclusive);
 

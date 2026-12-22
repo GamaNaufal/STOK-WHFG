@@ -54,7 +54,10 @@ class ExportPlanPrintTest extends TestCase
             ->assertSee('RD-PRINT-001')->assertDontSee('999')->assertViewHas('addressLines', [])
             ->assertViewHas('delivery',fn ($d) => $d->total_boxes === 14 && $d->items[0]->pcs_per_box === 20);
         $response = $this->get(route('export.pallet-plans.print',$delivery))->assertOk()
-            ->assertSeeInOrder(['Pallet 1','Pallet 2'])->assertSee('Nomor part')->assertSee('Jumlah box')
+            ->assertSeeInOrder(['DELIVERY DATE', '20-Nov-2026', '>Pallet 1<', 'DELIVERY DATE', '20-Nov-2026', '>Pallet 2<'], false)
+            ->assertDontSee('Kode RD')->assertDontSee($delivery->plan_code)
+            ->assertDontSee('Kode pallet fisik')->assertDontSee('Lokasi')->assertDontSee('Revisi')->assertDontSee('Pallet rencana')
+            ->assertSee('Nomor part')->assertSee('Jumlah box')
             ->assertSee('Total PCS')->assertSee('PREPARED')->assertSee('QC OUTGOING')
             ->assertSee('Kawasan Industri Indotaisei')->assertSee('Blok K - 6, Cikampek')
             ->assertSee('Jawa Barat - Indonesia 41373')->assertSee('351216')->assertSee('351137')
@@ -72,7 +75,8 @@ class ExportPlanPrintTest extends TestCase
     {
         $delivery = $this->delivery(); $planning = $this->planning($delivery); $pallet = $planning->pallets()->firstOrFail();
         $this->get(route('export.pallet-plans.print-pallet',['deliveryPlan' => $delivery->id,'pallet' => $pallet->id]))->assertOk()
-            ->assertSee('Pallet 1')->assertDontSee('Pallet 2')->assertViewHas('pallets',fn ($p) => $p->count() === 1 && $p[0]->id === $pallet->id);
+            ->assertSeeInOrder(['DELIVERY DATE', '20-Nov-2026', '>Pallet 1<'], false)
+            ->assertDontSee('Pallet 2')->assertViewHas('pallets',fn ($p) => $p->count() === 1 && $p[0]->id === $pallet->id);
         $second = $planning->pallets()->get()->last();
         $second->update(['position' => 4]);
         $this->get(route('export.pallet-plans.print-pallet', ['deliveryPlan' => $delivery->id, 'pallet' => $second->id]))
@@ -80,6 +84,68 @@ class ExportPlanPrintTest extends TestCase
         $other = $this->delivery(); $otherPlan = $this->planning($other);
         $this->get(route('export.pallet-plans.print-pallet',['deliveryPlan' => $other->id,'pallet' => $pallet->id]))->assertNotFound();
         $this->get(route('export.pallet-plans.print-pallet',['deliveryPlan' => $delivery->id,'pallet' => 'bad']))->assertNotFound();
+    }
+
+    public function test_single_print_numbering_applies_to_both_labels_without_saving_it(): void
+    {
+        $delivery = $this->delivery();
+        $planning = $this->planning($delivery);
+        $pallet = $planning->pallets()->firstOrFail();
+        $url = route('export.pallet-plans.print-pallet', [$delivery, $pallet]);
+
+        $this->get($url.'?print_number=7&print_total=10')->assertOk()
+            ->assertSee('aria-label="7 of 10"', false)
+            ->assertSeeInOrder(['DELIVERY DATE', '20-Nov-2026', '>Pallet 7<'], false)
+            ->assertSee('PRINT-A');
+        $this->get($url.'?print_number=1&print_total=100')->assertOk()->assertSee('aria-label="1 of 100"', false);
+        foreach (['print_number=11&print_total=10', 'print_number=0&print_total=10', 'print_number=7', 'print_number[]=7&print_total=10'] as $query) {
+            $this->get($url.'?'.$query)->assertUnprocessable();
+        }
+        $this->get($url)->assertOk()->assertSee('aria-label="1 of 2"', false);
+        $this->get(route('export.pallet-plans.print', [$delivery, 'print_number' => 7, 'print_total' => 10]))->assertOk()
+            ->assertSee('aria-label="1 of 2"', false)->assertSee('aria-label="2 of 2"', false);
+        $this->assertSame(1, $pallet->fresh()->position);
+    }
+
+    public function test_draft_prints_only_confirmed_pallets_with_totals_from_the_saved_draft(): void
+    {
+        $delivery = $this->delivery();
+        $service = app(ExportPalletPlanningService::class);
+        $rows = array_fill(0, 10, ['items' => []]);
+        $rows[4] = [
+            'master_location_id' => ExportMasterLocation::create(['code' => 'PRINT-5'])->id,
+            'items' => [['part_setting_id' => $this->a->id, 'box_quantity' => 1]],
+        ];
+        $draft = $service->save($delivery->id, [
+            'action' => 'confirm', 'selected' => 5, 'revision' => 0, 'delivery_revision' => $delivery->revision, 'pallets' => $rows,
+        ], $this->operator);
+        $confirmed = $draft->pallets()->where('position', 5)->firstOrFail();
+        $unconfirmed = $draft->pallets()->firstOrFail();
+        $bulk = route('export.pallet-plans.print', $delivery);
+        $single = route('export.pallet-plans.print-pallet', [$delivery, $confirmed]);
+        $blocked = route('export.pallet-plans.print-pallet', [$delivery, $unconfirmed]);
+
+        $this->get($bulk)->assertOk()->assertSee('aria-label="5 of 10"', false)
+            ->assertSeeInOrder(['DELIVERY DATE', '20-Nov-2026', '>Pallet 5<'], false)
+            ->assertViewHas('pallets', fn ($pallets) => $pallets->modelKeys() === [$confirmed->id]);
+        $this->get($single)->assertOk()->assertSee('aria-label="5 of 10"', false);
+        $this->get($blocked.'?print_number=1&print_total=10')->assertConflict();
+        $this->get(route('export.delivery-plans.print', $delivery))->assertConflict();
+        $this->get(route('export.pallet-print.planned.details', [$delivery, $confirmed]))->assertConflict();
+        $this->get(route('export.pallet-plans.show', $delivery))->assertOk()
+            ->assertSee('href="'.$bulk.'"', false)->assertSee('href="'.$single.'"', false)
+            ->assertSee('data-print-number="5"', false)->assertDontSee('href="'.$blocked.'"', false);
+        $this->get(route('export.pallet-plans.edit', [$delivery, 'active' => 5]))->assertOk()
+            ->assertSee('href="'.$bulk.'"', false)->assertSee('data-print-total="10"', false);
+
+        $rows = $service->rows($draft);
+        $rows[] = ['items' => []];
+        $draft = $service->save($delivery->id, ['action' => 'draft', 'revision' => $draft->revision,
+            'delivery_revision' => $delivery->revision, 'keep_positions' => true, 'pallets' => $rows], $this->operator);
+        $this->get($bulk)->assertOk()->assertSee('aria-label="5 of 11"', false);
+        $service->unconfirm($delivery->id, $confirmed->id, $draft->revision, $this->operator);
+        $this->get($bulk)->assertConflict();
+        $this->get($single)->assertConflict();
     }
 
     public function test_pallet_label_uses_current_master_address_and_leaves_incomplete_address_blank(): void

@@ -129,10 +129,15 @@ class WarehouseScopedReportsTest extends TestCase
     public function test_excel_uses_same_filters_and_text_box_identity_including_archived_rows(): void
     {
         $this->fixture();$service=app(WarehouseReportService::class);$filters=$this->filters('shipments',['part_number'=>'RPT-A','q'=>'00000002']);
-        Excel::fake();
-        $this->get(route('reports.withdrawal.export',$filters))->assertOk();
-        Excel::assertDownloaded('laporan_pengiriman_ekspor_20261030_100000.xlsx',fn(\App\Exports\ShipmentReportExport $export)=>count($export->sheets())===3
-            &&$export->sheets()[0]->query()->count()===1&&$export->sheets()[2]->query()->count()===2);
+        $response = $this->get(route('reports.withdrawal.export', $filters))
+            ->assertDownload('laporan_pengiriman_ekspor_20261030_100000.xlsx');
+        $book = $this->readDownload($response);
+        $this->assertSame(['Ringkasan Delivery', 'Rincian Part', 'Rincian Box'], $book->getSheetNames());
+        $this->assertSame(2, $book->getSheet(0)->getHighestRow());
+        $this->assertSame(3, $book->getSheet(2)->getHighestRow());
+        $this->assertSame('00000002', (string) $book->getSheet(2)->getCell('G3')->getValue());
+        $this->assertSame('inlineStr', $book->getSheet(2)->getCell('G3')->getDataType());
+        $book->disconnectWorksheets();
         $export=new WarehouseRecordsExport($service->query($filters),$filters);$mapped=$export->map($service->query($filters)->sole());
         $this->assertContains('00000002',$mapped);$this->assertSame('Ekspor',$mapped[0]);
     }
@@ -219,8 +224,21 @@ class WarehouseScopedReportsTest extends TestCase
         foreach([[$this->operator->id,'DOM-A'],[$other->id,'DOM-A'],[$this->operator->id,'DOM-B']] as [$user,$part]){
             \App\Models\StockWithdrawal::create(['user_id'=>$user,'part_number'=>$part,'pcs_quantity'=>10,'box_quantity'=>1,'warehouse_location'=>'DOM-LOC','status'=>'completed','withdrawn_at'=>now()]);
         }
-        Excel::fake();
-        $this->get(route('reports.withdrawal.export',['part_number'=>'DOM-A','user_id'=>$this->operator->id]))->assertOk();
-        Excel::assertDownloaded('laporan_pengiriman_lokal_20261030_100000.xlsx',fn(\App\Exports\ShipmentReportExport $export)=>$export->sheets()[0]->query()->count()===1);
+        $response = $this->get(route('reports.withdrawal.export', ['part_number'=>'DOM-A', 'user_id'=>$this->operator->id]))
+            ->assertDownload('laporan_pengiriman_lokal_20261030_100000.xlsx');
+        $book = $this->readDownload($response);
+        $this->assertSame(2, $book->getSheet(0)->getHighestRow());
+        $this->assertSame('DOM-A', (string) $book->getSheet(2)->getCell('H2')->getValue());
+        $book->disconnectWorksheets();
+    }
+
+    private function readDownload(\Illuminate\Testing\TestResponse $response): \PhpOffice\PhpSpreadsheet\Spreadsheet
+    {
+        $file = $response->baseResponse->getFile()->getPathname();
+        try {
+            return \PhpOffice\PhpSpreadsheet\IOFactory::load($file);
+        } finally {
+            unlink($file);
+        }
     }
 }

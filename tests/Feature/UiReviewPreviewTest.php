@@ -61,6 +61,7 @@ class UiReviewPreviewTest extends TestCase
             $response->assertOk();
             if (in_array($role, ['supervisi', 'admin'], true)) {
                 $response->assertViewIs('shared.operational-dashboard');
+                $response = $this->get(route('dashboard', ['show_details' => 1]))->assertOk();
                 foreach (['#fulfillment-report', '#current-handling', '#active-pallets', '#scan-issues'] as $target) {
                     $response->assertSee('href="'.$target.'"', false);
                 }
@@ -68,7 +69,7 @@ class UiReviewPreviewTest extends TestCase
                 $response->assertSee('id="processing-time"', false);
                 $this->assertSame(1, substr_count($response->getContent(), 'id="scan-issues"'));
                 $response->assertSee('Permintaan terpenuhi penuh')->assertSee('Lingkup');
-                $this->get(route('dashboard', ['fulfillment_filter' => 'partial']))
+                $this->get(route('dashboard', ['show_details' => 1, 'fulfillment_filter' => 'partial']))
                     ->assertOk()->assertSee('value="partial" selected',false)->assertSee('Belum penuh');
             } else {
                 $response->assertViewIs('shared.dashboard')->assertSee('Akses cepat');
@@ -95,7 +96,7 @@ class UiReviewPreviewTest extends TestCase
             'completed_at' => $startedAt,
         ]);
 
-        $this->actingAs($admin)->get(route('dashboard'))
+        $this->actingAs($admin)->get(route('dashboard', ['show_details' => 1]))
             ->assertOk()
             ->assertSee('Sesi #'.$session->id)
             ->assertSee('Nama customer')
@@ -178,7 +179,7 @@ class UiReviewPreviewTest extends TestCase
             'notes' => 'Box dikeluarkan dari daftar picking dan operator diminta scan ulang.',
         ]);
 
-        $this->actingAs($admin)->get(route('dashboard'))
+        $this->actingAs($admin)->get(route('dashboard', ['show_details' => 1]))
             ->assertOk()
             ->assertSee($longCode)
             ->assertSee('Box tidak sesuai')

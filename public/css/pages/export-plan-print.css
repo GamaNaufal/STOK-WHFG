@@ -31,6 +31,7 @@ th,td { text-align:left; vertical-align:top; overflow-wrap:anywhere; word-wrap:b
 .pallet-label-page:last-child { break-after:auto; page-break-after:auto; margin-bottom:0; }
 .pallet-label-content { position:absolute; top:10mm; left:10mm; width:190mm; min-height:275mm; display:flex; flex-direction:column; }
 .pallet-label-header { border-top:2px solid #111; padding-top:4mm; }
+.pallet-label-header--plan { padding-bottom:4mm; }
 .pallet-label-caption { font-size:9pt; letter-spacing:.08em; }
 .pallet-label-header h1 { font-size:24pt; line-height:1.15; margin:1mm 0 2mm; overflow-wrap:anywhere; }
 .pallet-label-address { min-height:16mm; font-size:12pt; line-height:1.4; overflow-wrap:anywhere; }
@@ -50,11 +51,12 @@ th,td { text-align:left; vertical-align:top; overflow-wrap:anywhere; word-wrap:b
 .pallet-print-mode .letterhead-info { flex:1; text-align:center; font-size:9pt; line-height:1.35; }
 .pallet-print-mode .company-name { font-size:19pt; font-weight:bold; margin-bottom:1mm; }
 .pallet-label-sequence { display:flex; align-items:center; justify-content:center; gap:10mm; padding:10mm 0 12mm; font-variant-numeric:tabular-nums; }
-.pallet-label-sequence strong { display:flex; align-items:center; justify-content:center; min-width:43mm; height:37mm; border:2px solid #111; padding:2mm 4mm; font-size:64pt; font-weight:normal; line-height:1; }
+.pallet-label-sequence strong { display:flex; align-items:center; justify-content:center; min-width:43mm; height:37mm; border:2px solid #111; padding:2mm 4mm; font-size:min(64pt, calc(300pt / var(--pallet-number-length, 1))); font-weight:normal; line-height:1; }
 .pallet-label-sequence span { font-size:27pt; font-family:Georgia,"Times New Roman",serif; font-style:italic; }
 .pallet-label-approval { display:flex; align-items:center; justify-content:space-between; gap:10mm; }
 .pallet-label-date span,.pallet-label-date strong { display:block; }
 .pallet-label-date span { font-size:9pt; margin-bottom:2mm; }.pallet-label-date strong { font-size:16pt; }
+.pallet-label-planned-number { margin:2mm 0 0; font-size:12pt; font-weight:bold; }
 .pallet-label-signatures { width:85mm; table-layout:fixed; }
 .pallet-label-signatures th,.pallet-label-signatures td { border:1px solid #111; padding:1.5mm; font-size:8pt; }
 .pallet-label-signatures th { text-align:center; }.pallet-label-signatures .signature-space { height:22mm; }
@@ -62,7 +64,7 @@ th,td { text-align:left; vertical-align:top; overflow-wrap:anywhere; word-wrap:b
 .pallet-label-compact .pallet-label-items th,.pallet-label-compact .pallet-label-items td { padding:1mm 2mm; font-size:9pt; }
 .pallet-label-compact .pallet-label-footer { padding-top:4mm; }
 .pallet-label-compact .pallet-label-sequence { padding:5mm 0; }
-.pallet-label-compact .pallet-label-sequence strong { font-size:48pt; height:28mm; }
+.pallet-label-compact .pallet-label-sequence strong { font-size:min(48pt, calc(300pt / var(--pallet-number-length, 1))); height:28mm; }
 .location-label { gap:5mm; }
 .location-label-context { font-size:11pt; overflow-wrap:anywhere; }
 .location-label-context strong { display:block; margin-bottom:1mm; }

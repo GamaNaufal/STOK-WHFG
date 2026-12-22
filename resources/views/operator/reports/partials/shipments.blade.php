@@ -6,7 +6,16 @@
 <div class="shipment-report">
     <header class="withdrawal-report-header">
         <div class="withdrawal-report-intro"><span class="withdrawal-report-eyebrow">Laporan {{ $scopeLabel }}</span><h1>Laporan Pengiriman</h1><p>Telusuri setiap pengiriman selesai, rincian part dan box, serta histori pengembalian atau Redo.</p></div>
-        <div class="withdrawal-report-export"><span>Excel memuat seluruh delivery sesuai filter dalam tiga sheet.</span><a data-report-export class="btn btn-outline-primary" href="{{ route('reports.withdrawal.export', $params) }}"><i class="bi bi-download" aria-hidden="true"></i> Export Excel</a></div>
+        <div class="withdrawal-report-export">
+            <span>Excel memuat seluruh delivery sesuai filter dalam tiga sheet.</span>
+            @if(auth()->user()->canAccess('reports_download') && app(\App\Services\ReportExports::class)->available())
+                <form method="POST" action="{{ route('reports.shipment-jobs.start.export', $params) }}">
+                    @csrf
+                    <button type="submit" class="btn btn-outline-primary">Siapkan Excel di latar belakang</button>
+                </form>
+            @endif
+            <a data-report-export class="btn btn-outline-primary" href="{{ route('reports.withdrawal.export', $params) }}"><i class="bi bi-download" aria-hidden="true"></i> Export Excel</a>
+        </div>
     </header>
     @include('operator.reports.scope-nav')
     <section class="shipment-overview" aria-labelledby="shipment-overview-title">

@@ -47,7 +47,7 @@ class ExportFulfillmentService
                 'pallet.id', 'pallet.export_pallet_plan_id', 'pallet.position', 'pallet.master_location_id', 'pallet.location_code']);
     }
 
-    /** Finalized plans enter automatically. Previously finalized drafts remain visible on hold. */
+    /** Confirmed pallets are visible during drafting. Previously finalized plans retain their history. */
     public function overview(bool $includeArchived = false, ?Builder $filteredItems = null): Builder
     {
         $totals = DB::query()->fromSub($filteredItems ?? $this->itemMetrics(), 'items')->select('plan_id')
@@ -65,7 +65,8 @@ class ExportFulfillmentService
                 fn ($query) => $query->leftJoinSub($totals, 'totals', 'totals.plan_id', '=', 'export_pallet_plans.id')
                     ->leftJoinSub($pallets, 'pallets', 'pallets.export_pallet_plan_id', '=', 'export_pallet_plans.id'))
             ->when(!$includeArchived, fn ($q) => $q->whereNull('delivery.deleted_at'))->where('export_pallet_plans.status', '<>', 'cancelled')
-            ->where(fn ($query) => $query->where('export_pallet_plans.status', 'final')->orWhere('export_pallet_plans.entered_fulfillment', true))
+            ->where(fn ($query) => $query->where('export_pallet_plans.status', 'final')->orWhere('export_pallet_plans.entered_fulfillment', true)
+                ->orWhereHas('pallets', fn ($pallets) => $pallets->whereNotNull('confirmed_at')))
             ->select(['export_pallet_plans.id as plan_id', 'delivery.id as delivery_id', 'delivery.plan_code',
                 'delivery.customer_name', 'delivery.delivery_deadline', 'export_pallet_plans.revision',
                 'export_pallet_plans.status as planning_status', 'export_pallet_plans.completed_at', 'export_pallet_plans.completed_by',
@@ -76,9 +77,11 @@ class ExportFulfillmentService
             ->selectRaw('COALESCE(totals.covered_boxes, 0) as covered_boxes')
             ->selectRaw("CASE
                 WHEN EXISTS (SELECT 1 FROM export_delivery_revisions rr WHERE rr.delivery_id = delivery.id AND rr.status = 'pending') THEN 'adjustment'
-                WHEN export_pallet_plans.status <> 'final' OR export_pallet_plans.delivery_revision <> delivery.revision THEN 'paused'
+                WHEN export_pallet_plans.delivery_revision <> delivery.revision OR (export_pallet_plans.status <> 'final'
+                    AND NOT EXISTS (SELECT 1 FROM export_planned_pallets active_pallet WHERE active_pallet.export_pallet_plan_id = export_pallet_plans.id
+                        AND active_pallet.confirmed_at IS NOT NULL)) THEN 'paused'
                 WHEN COALESCE(totals.invalid_boxes, 0) > 0 OR COALESCE(totals.excess_boxes, 0) > 0 THEN 'attention'
-                WHEN totals.required_boxes > 0 AND totals.fulfilled_boxes = totals.required_boxes THEN 'complete'
+                WHEN export_pallet_plans.status = 'final' AND totals.required_boxes > 0 AND totals.fulfilled_boxes = totals.required_boxes THEN 'complete'
                 WHEN COALESCE(totals.fulfilled_boxes, 0) + COALESCE(totals.reserved_boxes, 0) > 0 THEN 'partial'
                 ELSE 'waiting' END as fulfillment_status");
 
@@ -100,16 +103,16 @@ class ExportFulfillmentService
             'percent' => $required ? (int) floor(($row->covered_boxes ?? min($fulfilled, $required)) * 100 / $required) : 0];
     }
 
-    public function assertNoCommittedBoxes(ExportPalletPlan $plan): void
+    public function assertNoCommittedBoxes(ExportPalletPlan $plan, array $except = []): void
     {
-        if (\App\Models\ExportPickingIssue::open()->whereIn('export_planned_pallet_id', $plan->pallets()->select('id'))->exists()) {
+        $pallets = $plan->pallets()->reorder()->whereNotIn('id', $except)->select('id');
+        if (\App\Models\ExportPickingIssue::open()->whereIn('export_planned_pallet_id', $pallets)->exists()) {
             throw ValidationException::withMessages(['picking' => 'Selesaikan approval dan penempatan pengembalian issue picking sebelum merevisi rencana.']);
         }
         $exists = DB::table('export_fulfillment_boxes as box')
             ->join('export_planned_pallet_items as item', 'item.id', '=', 'box.export_planned_pallet_item_id')
-            ->join('export_planned_pallets as pallet', 'pallet.id', '=', 'item.export_planned_pallet_id')
-            ->where('pallet.export_pallet_plan_id', $plan->id)->exists();
-        $physicalStock = \App\Models\ExportStockPallet::whereHas('plannedPallet', fn ($q) => $q->where('export_pallet_plan_id', $plan->id))
+            ->whereIn('item.export_planned_pallet_id', $pallets)->exists();
+        $physicalStock = \App\Models\ExportStockPallet::whereIn('export_planned_pallet_id', $pallets)
             ->whereHas('boxes')->exists();
         if ($exists || $physicalStock) {
             throw ValidationException::withMessages(['fulfillment' =>

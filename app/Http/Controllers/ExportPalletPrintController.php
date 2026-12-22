@@ -21,7 +21,7 @@ class ExportPalletPrintController extends Controller
 
     public function plannedDetails(ExportDeliveryPlan $deliveryPlan, int $pallet, ExportPlanPrintController $plans)
     {
-        return $plans->pallets($deliveryPlan, $pallet, $this->plannedReturnUrl($deliveryPlan));
+        return $plans->pallets($deliveryPlan, $pallet, $this->plannedReturnUrl($deliveryPlan), showOperationalDetails: true);
     }
 
     public function plannedLabel(ExportDeliveryPlan $deliveryPlan, int $pallet)
@@ -34,7 +34,7 @@ class ExportPalletPrintController extends Controller
         $context = $this->printer->physical($physical);
         $returnUrl = route('export.stock.pallet-boxes', ['pallet' => $physical->id, 'mode' => 'pallet']);
         if ($context['planned']) {
-            return $plans->pallets($context['delivery'], $context['planned']->id, $returnUrl);
+            return $plans->pallets($context['delivery'], $context['planned']->id, $returnUrl, showOperationalDetails: true);
         }
         $items = $physical->boxes()->with('fulfillment.plannedItem.pallet.palletPlan.deliveryPlan.items')
             ->orderBy('part_number')->orderBy('id')->get()->map(function ($box) {

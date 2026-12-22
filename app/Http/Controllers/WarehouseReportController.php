@@ -3,12 +3,13 @@
 namespace App\Http\Controllers;
 
 use App\Exports\WarehouseRecordsExport;
+use App\Exports\ReportSnapshot;
+use App\Exports\StreamingWorkbook;
 use App\Models\{AuditLog, User};
 use App\Services\WarehouseReportService;
 use Illuminate\Http\Request;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\DB;
-use Maatwebsite\Excel\Facades\Excel;
 
 class WarehouseReportController extends Controller
 {
@@ -25,8 +26,12 @@ class WarehouseReportController extends Controller
         if ($filters['kind'] === 'shipments') return app(ShipmentReportController::class)->index($request, app(\App\Services\ShipmentReportService::class));
         if($route=$this->domesticRoute($filters))return redirect()->route($route, array_filter($filters,fn($v)=>$v!==''));
         $query=$service->query($filters);
-        $totals=(clone $query)->reorder()->selectRaw('COUNT(*) AS records, COALESCE(SUM(box_quantity),0) AS boxes, COALESCE(SUM(pcs_quantity),0) AS pcs')->first();
-        $rows=$query->paginate(25)->withQueryString();$columns=$service->columns($filters);
+        [$totals, $rows] = ReportSnapshot::read(function () use ($query) {
+            $totals = (clone $query)->reorder()->selectRaw('COUNT(*) AS records, COALESCE(SUM(box_quantity),0) AS boxes, COALESCE(SUM(pcs_quantity),0) AS pcs')->first();
+
+            return [$totals, $query->paginate(25, total: (int) $totals->records)->withQueryString()];
+        });
+        $columns=$service->columns($filters);
         $users=User::where(fn($q)=>$q->whereIn('id', $service->query(array_replace($filters,['user_id'=>'']))->reorder()->select('actor_id')->distinct())
             ->when($filters['user_id']!=='',fn($q)=>$q->orWhere('id',$filters['user_id'])))->orderBy('name')->get(['id','name']);
         $statusOptions=$service->query(array_replace($filters,['status'=>'']))->reorder()->select('status')->distinct()->pluck('status')->mapWithKeys(fn($status)=>[$status=>$service::statusLabel($status)])->all();
@@ -46,8 +51,10 @@ class WarehouseReportController extends Controller
         $filters=$service->filters($request);
         if ($filters['kind'] === 'shipments') return app(ShipmentReportController::class)->export($request, app(\App\Services\ShipmentReportService::class));
         if($route=$this->domesticRoute($filters,true))return redirect()->route($route,array_filter($filters,fn($v)=>$v!==''));
-        return Excel::download(new WarehouseRecordsExport($service->query($filters),$filters),
-            'laporan_'.$filters['scope'].'_'.$filters['kind'].'_'.now()->format('Ymd_His').'.xlsx')->setPrivate();
+        $sheet = (new WarehouseRecordsExport($service->query($filters), $filters))->stream();
+        $name = 'laporan_'.$filters['scope'].'_'.$filters['kind'].'_'.now()->format('Ymd_His').'.xlsx';
+
+        return ReportSnapshot::read(fn () => (new StreamingWorkbook)->download([$sheet], $name));
     }
 
     public function detail(Request $request, int $record, WarehouseReportService $service)

@@ -64,6 +64,113 @@ class ExportDeliveryPlacementQueueTest extends TestCase
         app(ExportStockReceivingService::class)->placeMany($placements, $this->operator);
     }
 
+    public function test_one_of_twenty_two_pallets_can_be_confirmed_placed_and_revised_against_the_same_rd(): void
+    {
+        $part = PartSetting::create(['part_number' => 'P-STAGED', 'qty_box' => 10]);
+        $rd = app(ExportDeliveryPlanService::class)->save(['plan_code' => 'RD-STAGED', 'customer_name' => 'Customer',
+            'delivery_deadline' => '2026-12-31', 'source_type' => 'manual',
+            'items' => [['part_number' => $part->part_number, 'pcs_quantity' => 30]]], $this->operator);
+        $target = ExportMasterLocation::create(['code' => 'STAGED-5']);
+        $rows = array_fill(0, 22, ['items' => []]);
+        $rows[4] = ['master_location_id' => $target->id, 'items' => [['part_setting_id' => $part->id, 'box_quantity' => 2]]];
+        $service = app(ExportPalletPlanningService::class);
+        $update = route('export.pallet-plans.update', $rd);
+        $confirm = ['action' => 'confirm', 'selected' => 5, 'delivery_revision' => 1];
+        $this->putJson($update, $confirm + ['revision' => 0, 'pallets' => $rows])->assertRedirect();
+        $plan = $rd->palletPlan()->firstOrFail();
+        $pallet = $plan->pallets()->where('position', 5)->firstOrFail();
+        $this->assertSame('draft', $plan->status);
+        $this->assertNotNull($pallet->confirmed_at);
+        $this->assertSame($pallet->id, $plan->reservations()->sole()->export_planned_pallet_id);
+        $this->get(route('export.pallet-plans.show', $rd))->assertOk()->assertSee('1 dari 22 pallet dikonfirmasi');
+        $queueUrl = route('export.fulfillment.placement-queue', ['delivery' => $rd->id]);
+        $this->get($queueUrl)->assertOk()->assertSee('Pallet 5')->assertSee('Menunggu stok')->assertDontSee('Pallet 4');
+
+        $first = $this->receive($part);
+        $this->stock('STAGED-SPARE-A', $first);
+        $this->assertNull($first->fresh()->fulfillment);
+        $second = $this->receive($part);
+        $this->stock('STAGED-SPARE-B', $second);
+        $notice = $pallet->fulfillmentBoxes()->firstOrFail()->allocationNotice;
+        $this->get($queueUrl)->assertOk()->assertSee('Mulai Persiapan');
+
+        $undo = route('export.pallet-plans.unconfirm', [$rd, $pallet]);
+        $this->postJson($undo, ['revision' => $plan->revision])->assertRedirect();
+        $this->assertNull($first->fresh()->fulfillment);
+        $this->assertFalse($plan->reservations()->exists());
+        $this->get($queueUrl)->assertOk()->assertDontSee('Pallet 5');
+        $this->putJson($update, $confirm + ['revision' => $plan->fresh()->revision, 'pallets' => $service->rows($plan->fresh())])->assertRedirect();
+        $plan->refresh();
+        $pallet->refresh();
+        $notice = $pallet->fulfillmentBoxes()->firstOrFail()->allocationNotice;
+        $this->get(route('export.fulfillment.placement.show', [$notice, $pallet]))->assertOk();
+        $rows = $service->rows($plan);
+        $rows[4]['items'][0]['box_quantity'] = 1;
+        $this->putJson($update, ['action' => 'draft', 'revision' => $plan->revision, 'delivery_revision' => 1, 'pallets' => $rows])
+            ->assertUnprocessable();
+
+        $picking = app(ExportPickingService::class);
+        $picks = $picking->rows($pallet->id, $notice->id, recommendationsOnly: true);
+        $this->post(route('export.fulfillment.placement.start', [$notice, $pallet]), ['fingerprint' => $picking->startFingerprint($picks)])->assertRedirect();
+        $this->postJson($undo, ['revision' => $plan->revision])->assertUnprocessable();
+        $placements = collect([$first, $second])->map(fn ($box) => ['id' => $box->id, 'revision' => $box->fresh()->revision,
+            'request_token' => (string) Str::uuid()])->all();
+        $this->postJson(route('export.receiving.place-bulk'), ['return_notice' => $notice->id, 'return_pallet' => $pallet->id,
+            'delivery_schedule' => true, 'placements_json' => json_encode($placements)])->assertRedirect();
+        $this->assertSame(2, $pallet->fulfillmentBoxes()->whereNotNull('placed_at')->count());
+        $this->putJson($update, ['action' => 'draft', 'revision' => $plan->revision, 'delivery_revision' => 1,
+            'pallets' => $service->rows($plan->fresh())])->assertRedirect();
+        $plan->refresh();
+        $this->get(route('export.pallet-plans.show', $rd))->assertOk()->assertSee('1 dari 22 pallet dikonfirmasi');
+        $this->get(route('export.fulfillment.show', $rd))->assertOk()->assertSee('Perencanaan masih draft.');
+
+        $item = $pallet->items()->sole();
+        $revision = route('export.fulfillment.revise', [$rd, $pallet]);
+        $apply = route('export.fulfillment.reduce', [$rd, $pallet]);
+        $versions = ['revision' => $plan->revision, 'fulfillment_revision' => $pallet->fulfillment_revision];
+        $payload = $versions + ['quantities' => [$item->id => 1]];
+        $preview = $this->post($revision, $payload)->assertOk()->assertSee($second->box_number)->viewData('preview');
+        $return = ExportMasterLocation::create(['code' => 'STAGED-RETURN']);
+        $payload += ['fingerprint' => $preview['fingerprint'], 'request_token' => (string) Str::uuid(),
+            'destination' => 'location:'.$return->id];
+        $this->postJson($apply, $payload)->assertUnprocessable();
+        $this->postJson($apply, $payload + ['return_confirmed' => 1])->assertRedirect();
+        $this->assertSame($return->id, $second->fresh()->currentPallet->master_location_id);
+        $this->assertSame(30, $rd->fresh()->total_pcs);
+        $this->assertSame(1, $rd->fresh()->revision);
+        $this->assertSame(3, $rd->items()->sole()->box_quantity);
+
+        $plan->refresh();
+        $pallet->refresh();
+        $payload = ['revision' => $plan->revision, 'fulfillment_revision' => $pallet->fulfillment_revision,
+            'quantities' => [$item->id => 2]];
+        $preview = $this->post($revision, $payload)->assertOk()->assertSee($second->box_number)->viewData('preview');
+        $this->postJson($apply, $payload + ['fingerprint' => $preview['fingerprint'], 'request_token' => (string) Str::uuid()])->assertRedirect();
+        $this->assertSame($pallet->id, $second->fresh()->fulfillment->plannedItem->export_planned_pallet_id);
+
+        $plan->refresh();
+        $rows = $service->rows($plan);
+        $all = ['action' => 'confirm_all', 'revision' => $plan->revision, 'delivery_revision' => 1];
+        $this->putJson($update, $all + ['pallets' => $rows])->assertUnprocessable();
+        $remainingLocation = ExportMasterLocation::create(['code' => 'STAGED-22']);
+        $rows[21]['master_location_id'] = $remainingLocation->id;
+        $rows[21]['items'] = [['part_setting_id' => $part->id, 'box_quantity' => 1]];
+        $this->putJson($update, $all + ['pallets' => [$rows[4], $rows[21]]])->assertRedirect();
+        $this->assertSame('final', $plan->fresh()->status);
+        $this->assertSame([5, 22], $plan->pallets()->pluck('position')->all());
+        $this->assertSame(2, $plan->pallets()->whereNotNull('confirmed_at')->count());
+        $this->assertSame(30, $rd->fresh()->total_pcs);
+
+        $payload = ['revision' => $plan->fresh()->revision, 'fulfillment_revision' => $pallet->fresh()->fulfillment_revision,
+            'quantities' => [$item->id => 1]];
+        $preview = $this->post($revision, $payload)->assertOk()->viewData('preview');
+        $this->assertCount(1, $preview['released']);
+        $this->postJson($apply, $payload + ['fingerprint' => $preview['fingerprint'], 'request_token' => (string) Str::uuid()])->assertRedirect();
+        $this->assertSame('draft', $plan->fresh()->status);
+        $this->assertSame(2, $plan->pallets()->whereNotNull('confirmed_at')->count());
+        $this->assertSame(30, $rd->fresh()->total_pcs);
+    }
+
     public function test_receiving_only_lists_stock_and_reserves_a_complete_pallet_after_stock_placement(): void
     {
         $partA = PartSetting::create(['part_number' => 'P-A', 'qty_box' => 10]);

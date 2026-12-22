@@ -2,20 +2,19 @@
 
 namespace App\Http\Controllers;
 
+use App\Exports\ReportSnapshot;
 use App\Exports\ShipmentReportExport;
+use App\Exports\StreamingWorkbook;
 use App\Services\ShipmentReportService;
 use App\Support\ReportPageResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
-use Maatwebsite\Excel\Facades\Excel;
-use PhpOffice\PhpSpreadsheet\Cell\Cell;
 
 class ShipmentReportController extends Controller
 {
     public function index(Request $request, ShipmentReportService $service)
     {
         $filters = $service->filters($request);
-        $rows = $service->query($filters)->paginate(15)->withQueryString();
+        $rows = ReportSnapshot::read(fn () => $service->page($filters))->withQueryString();
         $summary = $service->summary($filters['scope']);
         $users = $service->operators($filters['scope']);
         return ReportPageResponse::make($request, 'operator.reports.shipments', compact('filters', 'rows', 'summary', 'users')
@@ -34,26 +33,27 @@ class ShipmentReportController extends Controller
 
     public function show(Request $request, string $shipment, ShipmentReportService $service)
     {
-        [$filters, $row] = $this->event($request, $shipment, $service);
         $request->validate(['list_page' => 'nullable|integer|min:1']);
-        $parts = $service->parts($filters, $shipment)->paginate(25, ['*'], 'parts_page')->withQueryString();
-        $boxes = $service->selectedLines($filters, $shipment)->orderBy('pallet_number')->orderBy('box_number')->orderBy('id')
-            ->paginate(25, ['*'], 'boxes_page')->withQueryString();
+        [$filters, $row, $parts, $boxes] = ReportSnapshot::read(function () use ($request, $shipment, $service) {
+            [$filters, $row] = $this->event($request, $shipment, $service);
+            $parts = $service->parts($filters, $shipment)->paginate(25, ['*'], 'parts_page')->withQueryString();
+            $boxes = $service->selectedLines($filters, $shipment)->orderBy('pallet_number')->orderBy('box_number')->orderBy('id')
+                ->orderBy('line_pallet_id')->orderBy('line_item_id')->paginate(25, ['*'], 'boxes_page')->withQueryString();
+
+            return [$filters, $row, $parts, $boxes];
+        });
         return ReportPageResponse::make($request, 'operator.reports.shipment-detail', compact('filters', 'row', 'parts', 'boxes', 'shipment')
             + ['listPage' => $request->integer('list_page', 1), 'statuses' => $service::STATUSES]);
     }
 
     public function export(Request $request, ShipmentReportService $service, ?string $shipment = null)
     {
-        $filters = $shipment === null ? $service->filters($request) : $this->event($request, $shipment, $service)[0];
-        // Generate all sheets within one read transaction, without inventory locks.
-        $binder = Cell::getValueBinder();
-        try {
-            return DB::transaction(fn () => Excel::download(new ShipmentReportExport($filters, $shipment),
-                'laporan_pengiriman_'.($filters['scope'] === 'export' ? 'ekspor' : 'lokal').'_'.now()->format('Ymd_His').'.xlsx')->setPrivate());
-        } finally {
-            // PhpSpreadsheet's binder is process-global, including after exceptions.
-            Cell::setValueBinder($binder);
-        }
+        return ReportSnapshot::read(function () use ($request, $service, $shipment) {
+            $filters = $shipment === null ? $service->filters($request) : $this->event($request, $shipment, $service)[0];
+            $name = 'laporan_pengiriman_'.($filters['scope'] === 'export' ? 'ekspor' : 'lokal').'_'.now()->format('Ymd_His').'.xlsx';
+            $export = new ShipmentReportExport($filters, $shipment);
+
+            return (new StreamingWorkbook)->download($export->stream(), $name);
+        });
     }
 }

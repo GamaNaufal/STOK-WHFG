@@ -16,7 +16,7 @@ export function analyzePallets(rows,catalog,locations) {
         const errors=[],finalErrors=[];let boxes=0;
         const location=row.master_location_id ? places.get(String(row.master_location_id)):null;
         if(row.master_location_id){
-            if(!location || location.blocked)errors.push('Lokasi tidak tersedia. Pilih lokasi ekspor lain.');
+            if(!location || (location.blocked && !row.confirmed))errors.push('Lokasi tidak tersedia. Pilih lokasi ekspor lain.');
             if(used.has(String(row.master_location_id)))errors.push('Lokasi sudah dipilih pallet lain.');
             used.add(String(row.master_location_id));
         }else finalErrors.push('Lokasi belum ditentukan.');
@@ -35,11 +35,17 @@ export function analyzePallets(rows,catalog,locations) {
         }
         if(!row.items.length)finalErrors.push('Pallet belum diisi.');
         totalBoxes+=boxes;
-        return {errors:[...new Set(errors)],finalErrors:[...new Set(finalErrors)],boxes};
+        return {errors:[...new Set(errors)],finalErrors:[...new Set(finalErrors)],boxes,parts:seen};
     });
     const summary=catalog.map(part=>({...part,allocated:allocated.get(String(part.key ?? part.part_setting_id))??0,
         remaining:part.required-(allocated.get(String(part.key ?? part.part_setting_id))??0)}));
     const draftValid=rows.length>0 && rows.length<=500 && itemCount<=5000 && rows.every(r=>r.items.length<=500) && pallets.every(p=>!p.errors.length);
     const finalValid=draftValid && pallets.every(p=>!p.finalErrors.length) && summary.every(p=>p.remaining===0);
+    const excess=new Set(summary.filter(part=>part.remaining<0).map(part=>String(part.key ?? part.part_setting_id)));
+    pallets.forEach((pallet,i)=>{
+        pallet.canConfirm=draftValid && !rows[i].confirmed && !pallet.finalErrors.length
+            && ![...pallet.parts].some(key=>excess.has(key));
+        delete pallet.parts;
+    });
     return {pallets,summary,totalBoxes,draftValid,finalValid};
 }

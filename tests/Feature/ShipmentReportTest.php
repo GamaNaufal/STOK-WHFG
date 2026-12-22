@@ -110,6 +110,29 @@ class ShipmentReportTest extends TestCase
         $this->get(route('reports.shipments.show', ['shipment' => $row->event_key]))->assertOk()->assertSee('belum memiliki hubungan delivery');
     }
 
+    public function test_legacy_date_uses_earliest_line_and_each_filter_can_match_a_different_box(): void
+    {
+        $batch = (string) Str::uuid();
+        foreach ([
+            ['A', 'START', '2026-11-12 23:59:59', 10, 'completed'],
+            ['B', 'END', '2026-11-13 00:00:00', 20, 'reversed'],
+        ] as [$part, $location, $date, $pcs, $status]) {
+            StockWithdrawal::create(['withdrawal_batch_id' => $batch, 'user_id' => $this->operator->id,
+                'part_number' => $part, 'pcs_quantity' => $pcs, 'box_quantity' => 1,
+                'warehouse_location' => $location, 'status' => $status, 'withdrawn_at' => $date]);
+        }
+        $service = app(ShipmentReportService::class);
+        $filters = $this->filters(['status' => 'mixed', 'part_number' => 'A', 'warehouse_location' => 'END',
+            'q' => 'END', 'start_date' => '2026-11-12', 'end_date' => '2026-11-12']);
+        $page = $service->page($filters);
+        $this->assertSame(1, $page->total());
+        $this->assertSame(30, (int) $page->first()->pcs_quantity);
+        $this->assertSame(10, (int) $page->first()->shipped_pcs);
+        $this->assertSame(2, $service->selectedLines($filters)->count());
+        $this->assertSame(1, $service->query($filters)->count());
+        $this->assertSame(0, $service->page($this->filters(['status' => 'mixed', 'start_date' => '2026-11-13']))->total());
+    }
+
     public function test_completed_session_without_withdrawals_remains_visible_and_purge_keeps_history(): void
     {
         $session = $this->local(withdrawals: false);
@@ -201,7 +224,20 @@ class ShipmentReportTest extends TestCase
             $this->assertSame(1, (int) $boxes->getCell('X2')->getValue());
             $this->assertSame(DataType::TYPE_NUMERIC, $boxes->getCell('X2')->getDataType());
         } finally { unlink($file); }
-        $this->get(route('reports.shipments.export', ['shipment' => 'local-s'.$session->id]))->assertOk();
+        $download = $this->get(route('reports.shipments.export', ['shipment' => 'local-s'.$session->id]))->assertOk();
+        $file = $download->baseResponse->getFile()->getPathname();
+        try {
+            $streamed = IOFactory::load($file);
+            $this->assertSame(['Ringkasan Delivery', 'Rincian Part', 'Rincian Box'], $streamed->getSheetNames());
+            $this->assertSame(DataType::TYPE_NUMERIC, $streamed->getSheet(0)->getCell('E2')->getDataType());
+            $this->assertSame('dd/mm/yyyy hh:mm', $streamed->getSheet(0)->getStyle('E2')->getNumberFormat()->getFormatCode());
+            $this->assertSame('A1:X3', $streamed->getSheet(2)->getAutoFilter()->getRange());
+            $this->assertSame('00000001', (string) $streamed->getSheet(2)->getCell('G2')->getValue());
+            $this->assertSame(30, (int) $streamed->getSheet(0)->getCell('M2')->getValue());
+            $streamed->disconnectWorksheets();
+        } finally {
+            unlink($file);
+        }
         $nextWorkbook = new \PhpOffice\PhpSpreadsheet\Spreadsheet();
         $nextWorkbook->getActiveSheet()->setCellValue('B1', 100);
         $this->assertSame(DataType::TYPE_NUMERIC, $nextWorkbook->getActiveSheet()->getCell('B1')->getDataType());

@@ -15,7 +15,8 @@ class ExportDeliveryPlacementQueue
     {
         return ExportDeliveryPlan::whereHas('palletPlan', fn ($query) => $query
             ->whereNull('completed_at')->where('status', '<>', 'cancelled')
-            ->where(fn ($plan) => $plan->where('status', 'final')->orWhere('entered_fulfillment', true)))
+            ->where(fn ($plan) => $plan->where('status', 'final')
+                ->orWhereHas('pallets', fn ($pallet) => $pallet->whereNotNull('confirmed_at'))))
             ->when($deliveryId, fn ($query) => $query->whereKey($deliveryId))
             ->with(['palletPlan.pallets.items' => fn ($query) => $query->withCount('fulfillmentBoxes')])
             ->orderBy('delivery_deadline')->orderBy('id')->paginate(12)->withQueryString();
@@ -44,8 +45,9 @@ class ExportDeliveryPlacementQueue
                 ExportDeliveryPlan::STOCK_SOURCE_CUSTOMER_THEN_GENERAL => [$owner, 0],
                 default => [$owner],
             };
-            $pallets = $plan->pallets->map(function ($pallet) use ($delivery, $plan, $pending, $held, $stock, $owners) {
-                $paused = ! $plan->isFinalFor($delivery) || $held->has($pallet->id);
+            $pallets = $plan->pallets->filter(fn ($pallet) => $pallet->isConfirmedFor($delivery, $plan))
+                ->map(function ($pallet) use ($pending, $held, $stock, $owners) {
+                $paused = $held->has($pallet->id);
                 $required = $pallet->items->sum('box_quantity');
                 $reserved = $pallet->items->sum(fn ($item) => min($item->box_quantity, $item->fulfillment_boxes_count));
                 $available = $reserved;

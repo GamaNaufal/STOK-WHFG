@@ -17,6 +17,27 @@ class WarehouseRecordsExport extends DefaultValueBinder implements FromQuery, Wi
         $this->columns=app(WarehouseReportService::class)->columns($filters);
     }
     public function query(){return $this->records;}
+    public function stream(): array
+    {
+        $headings = $this->headings();
+        $dates = [];
+        foreach (array_keys($this->columns) as $index => $key) {
+            if (in_array($key, ['occurred_at', 'completed_at'], true)) {
+                $dates[$index + 1] = true;
+            }
+        }
+
+        return ['title' => 'Laporan', 'headings' => $headings, 'widths' => array_fill(0, count($headings), 23),
+            'rows' => $this->streamRows(), 'dates' => $dates, 'autofilter' => true];
+    }
+
+    private function streamRows(): \Generator
+    {
+        foreach (ReportCursor::rows($this->records) as $row) {
+            yield $this->map($row);
+        }
+    }
+
     public function headings(): array{return array_merge(['Lingkup'],array_values($this->columns));}
     public function map($row): array
     {

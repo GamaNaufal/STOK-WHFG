@@ -25,7 +25,9 @@ class ExportStockBox extends Model
 
     public function getCustomerOwnerLabelAttribute(): string
     {
-        if (! app(\App\Services\ExportCustomerStockPolicy::class)->ready()) return 'Umum';
+        if (! $this->relationLoaded('customerReservation') && ! app(\App\Services\ExportCustomerStockPolicy::class)->ready()) {
+            return 'Umum';
+        }
         $this->loadMissing('customerReservation.customer');
         return $this->customerReservation?->customer?->name ?? 'Umum';
     }

@@ -125,10 +125,10 @@ class ExportStockFilterExportTest extends TestCase
 
         $sheet = $this->workbook($filters + ['stock_page' => 2])->getActiveSheet();
         $this->assertSame(22, $sheet->getHighestRow());
-        $this->assertSame('00000001', $sheet->getCell('A2')->getValue());
-        $this->assertSame('00000021', $sheet->getCell('A22')->getValue());
-        $this->assertSame('EX-A1', $sheet->getCell('F22')->getValue());
-        $this->assertSame('Stok cadangan', $sheet->getCell('G2')->getValue());
+        $this->assertSame('00000001', (string) $sheet->getCell('A2')->getValue());
+        $this->assertSame('00000021', (string) $sheet->getCell('A22')->getValue());
+        $this->assertSame('EX-A1', (string) $sheet->getCell('F22')->getValue());
+        $this->assertSame('Stok cadangan', (string) $sheet->getCell('G2')->getValue());
     }
 
     public function test_reservation_does_not_move_box_into_destination_filter_or_hide_source(): void
@@ -155,12 +155,12 @@ class ExportStockFilterExportTest extends TestCase
         $this->get(route('export.stock.index', ['location_id' => $target->id]))->assertOk()
             ->assertViewHas('boxes', fn ($boxes) => $boxes->total() === 0);
         $sheet = $this->workbook(['location_id' => $source->master_location_id, 'status' => 'reserved'])->getActiveSheet();
-        $this->assertSame('Pallet cadangan', $sheet->getCell('E2')->getValue());
-        $this->assertSame('SOURCE', $sheet->getCell('F2')->getValue());
-        $this->assertSame('RD-FILTER', $sheet->getCell('H2')->getValue());
-        $this->assertSame('Pallet 1', $sheet->getCell('I2')->getValue());
-        $this->assertSame('TARGET', $sheet->getCell('J2')->getValue());
-        $this->assertSame('Stok cadangan', $sheet->getCell('G2')->getValue());
+        $this->assertSame('Pallet cadangan', (string) $sheet->getCell('E2')->getValue());
+        $this->assertSame('SOURCE', (string) $sheet->getCell('F2')->getValue());
+        $this->assertSame('RD-FILTER', (string) $sheet->getCell('H2')->getValue());
+        $this->assertSame('Pallet 1', (string) $sheet->getCell('I2')->getValue());
+        $this->assertSame('TARGET', (string) $sheet->getCell('J2')->getValue());
+        $this->assertSame('Stok cadangan', (string) $sheet->getCell('G2')->getValue());
         $this->assertSame($source->id, $box->fresh()->current_pallet_id);
         $this->assertNull($box->fresh()->fulfillment->placed_at);
     }
@@ -169,18 +169,18 @@ class ExportStockFilterExportTest extends TestCase
     {
         $this->box('00000123', extra: ['part_number' => '=1+1']);
         $sheet = $this->workbook(['status' => 'pending', 'q' => '00000123'])->getActiveSheet();
-        $this->assertSame('00000123', $sheet->getCell('A2')->getValue());
-        $this->assertSame(DataType::TYPE_STRING, $sheet->getCell('A2')->getDataType());
-        $this->assertSame('=1+1', $sheet->getCell('B2')->getValue());
-        $this->assertSame(DataType::TYPE_STRING, $sheet->getCell('B2')->getDataType());
+        $this->assertSame('00000123', (string) $sheet->getCell('A2')->getValue());
+        $this->assertSame(DataType::TYPE_INLINE, $sheet->getCell('A2')->getDataType());
+        $this->assertSame('=1+1', (string) $sheet->getCell('B2')->getValue());
+        $this->assertSame(DataType::TYPE_INLINE, $sheet->getCell('B2')->getDataType());
         $this->assertSame(100, $sheet->getCell('C2')->getValue());
         $this->assertSame(DataType::TYPE_NUMERIC, $sheet->getCell('D2')->getDataType());
-        $this->assertSame('Menunggu penempatan', $sheet->getCell('E2')->getValue());
-        $this->assertSame('Stok cadangan', $sheet->getCell('G2')->getValue());
+        $this->assertSame('Menunggu penempatan', (string) $sheet->getCell('E2')->getValue());
+        $this->assertSame('Stok cadangan', (string) $sheet->getCell('G2')->getValue());
         $this->assertSame('A2', $sheet->getFreezePane());
         $this->assertSame('A1:K2', $sheet->getAutoFilter()->getRange());
-        $this->assertSame('Customer pemilik', $sheet->getCell('K1')->getValue());
-        $this->assertSame('Umum', $sheet->getCell('K2')->getValue());
+        $this->assertSame('Customer pemilik', (string) $sheet->getCell('K1')->getValue());
+        $this->assertSame('Umum', (string) $sheet->getCell('K2')->getValue());
     }
 
     public function test_empty_stock_and_empty_export_keep_filters_and_readable_headers(): void
@@ -191,8 +191,8 @@ class ExportStockFilterExportTest extends TestCase
         $this->get(route('export.stock.index'))->assertViewHas('filterLocations', fn ($locations) => $locations->isEmpty());
         $sheet = $this->workbook(['location_id' => $empty->master_location_id])->getActiveSheet();
         $this->assertSame(1, $sheet->getHighestRow());
-        $this->assertSame('ID Box', $sheet->getCell('A1')->getValue());
-        $this->assertSame('Lokasi tujuan', $sheet->getCell('J1')->getValue());
+        $this->assertSame('ID Box', (string) $sheet->getCell('A1')->getValue());
+        $this->assertSame('Lokasi tujuan', (string) $sheet->getCell('J1')->getValue());
     }
 
     public function test_filters_reject_domestic_locations_and_invalid_values_on_both_endpoints(): void
@@ -261,8 +261,8 @@ class ExportStockFilterExportTest extends TestCase
         $this->assertStringNotContainsString('RD-A10', $html);
         $sheet = $this->workbook(['q' => 'Pallet 1', 'mode' => 'pallet'])->getActiveSheet();
         $this->assertSame(3, $sheet->getHighestRow());
-        $this->assertSame('Pallet 1', $sheet->getCell('E2')->getValue());
-        $this->assertSame('00000002', $sheet->getCell('A3')->getValue());
+        $this->assertSame('Pallet 1', (string) $sheet->getCell('E2')->getValue());
+        $this->assertSame('00000002', (string) $sheet->getCell('A3')->getValue());
     }
 
     public function test_group_contents_keep_filters_and_never_include_another_pallets_boxes(): void
@@ -281,7 +281,7 @@ class ExportStockFilterExportTest extends TestCase
             ->assertViewHas('filters', fn ($values) => $values['part_number'] === '00123-001');
         $sheet = $this->workbook($filters)->getActiveSheet();
         $this->assertSame(2, $sheet->getHighestRow());
-        $this->assertSame('00000001', $sheet->getCell('A2')->getValue());
+        $this->assertSame('00000001', (string) $sheet->getCell('A2')->getValue());
         $this->getJson(route('export.stock.index', ['mode' => 'pallet', 'q' => 'none']))->assertOk()->assertJsonPath('count', 0);
         foreach (['box', 'pallet'] as $mode) {
             $this->getJson(route('export.stock.index', ['mode' => $mode, 'q' => '00123']))->assertOk()->assertJsonPath('count', 2);
@@ -334,8 +334,8 @@ class ExportStockFilterExportTest extends TestCase
         $this->assertStringContainsString('RD-READY-CATEGORY', $html);
         $sheet = $this->workbook(['status' => 'stored'])->getActiveSheet();
         $this->assertSame(2, $sheet->getHighestRow());
-        $this->assertSame('Tersimpan', $sheet->getCell('G2')->getValue());
-        $this->assertSame('RD-READY-CATEGORY', $sheet->getCell('H2')->getValue());
+        $this->assertSame('Tersimpan', (string) $sheet->getCell('G2')->getValue());
+        $this->assertSame('RD-READY-CATEGORY', (string) $sheet->getCell('H2')->getValue());
         $completion->reopen($delivery->id, $pallet->id, ['revision' => $plan->revision,
             'fulfillment_revision' => $pallet->fresh()->fulfillment_revision, 'request_token' => (string) Str::uuid()], $this->operator);
         $this->get($customerUrl)->assertOk()->assertViewHas('deliveries',
@@ -445,9 +445,9 @@ class ExportStockFilterExportTest extends TestCase
         $this->getJson(route('export.stock.index', $filters + ['delivery_status' => 'without_delivery']))->assertOk()->assertJsonPath('count', 1);
         $sheet = $this->workbook($filters + ['delivery_status' => 'with_delivery', 'mode' => 'pallet'])->getActiveSheet();
         $this->assertSame(3, $sheet->getHighestRow());
-        $this->assertSame('00000002', $sheet->getCell('A2')->getValue());
-        $this->assertSame('00000003', $sheet->getCell('A3')->getValue());
-        $this->assertSame('Umum', $sheet->getCell('K3')->getValue());
+        $this->assertSame('00000002', (string) $sheet->getCell('A2')->getValue());
+        $this->assertSame('00000003', (string) $sheet->getCell('A3')->getValue());
+        $this->assertSame('Umum', (string) $sheet->getCell('K3')->getValue());
         $this->getJson(route('export.stock.index'))->assertOk()->assertJsonPath('count', 5);
         $this->assertEquals($snapshot, ExportStockBox::withTrashed()->get()->toArray());
     }

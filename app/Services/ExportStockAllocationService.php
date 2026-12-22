@@ -81,8 +81,8 @@ class ExportStockAllocationService
 
     private function allocateCompletePallets(User $actor, ?array $partIds): int
     {
-        $plans = ExportPalletPlan::where('status', 'final')->whereNull('completed_at')
-            ->whereHas('deliveryPlan', fn ($query) => $query->whereColumn('export_delivery_plans.revision', 'export_pallet_plans.delivery_revision'))
+        $plans = ExportPalletPlan::currentForPlacement()
+            ->where(fn ($plan) => $plan->where('status', 'final')->orWhereHas('pallets', fn ($pallets) => $pallets->whereNotNull('confirmed_at')))
             ->when($partIds !== null, fn ($query) => $query->whereHas('pallets.items', fn ($items) => $items->whereIn('part_setting_id', $partIds)))
             ->with(['deliveryPlan', 'reservations', 'pallets.location',
                 'pallets.items' => fn ($query) => $query->withCount(['fulfillmentBoxes', 'pendingReplacements'])])
@@ -96,7 +96,7 @@ class ExportStockAllocationService
             $delivery = $plan->deliveryPlan;
             foreach ($plan->pallets as $pallet) {
                 $claim = $plan->reservations->firstWhere('export_planned_pallet_id', $pallet->id);
-                if ($pallet->ready_at || $held->has($pallet->id) || ! $pallet->location
+                if (! $pallet->isConfirmedFor($delivery, $plan) || $pallet->ready_at || $held->has($pallet->id) || ! $pallet->location
                     || ! $claim || (int) $claim->master_location_id !== (int) $pallet->master_location_id) {
                     continue;
                 }
@@ -168,9 +168,7 @@ class ExportStockAllocationService
         $held = \App\Models\ExportDeliveryRevision::heldPalletIds();
         $items = ExportPlannedPalletItem::where('part_setting_id', $partId)->where('pcs_per_box', $pcs)
             ->whereNotIn('export_planned_pallet_id', $held)
-            ->whereHas('pallet', fn ($pallet) => $pallet->whereNull('ready_at'))
-            ->whereHas('pallet.palletPlan', fn ($plan) => $plan->where('status', 'final')->whereNull('completed_at')
-                ->whereHas('deliveryPlan', fn ($delivery) => $delivery->whereColumn('export_delivery_plans.revision', 'export_pallet_plans.delivery_revision')))
+            ->whereHas('pallet', fn ($pallet) => $pallet->whereNull('ready_at')->confirmedForPlacement())
             ->with('pallet.palletPlan.deliveryPlan')->withCount(['fulfillmentBoxes', 'pendingReplacements'])->get()
             ->sortBy(fn ($item) => [$item->pallet->palletPlan->deliveryPlan->delivery_deadline->toDateString(),
                 $item->pallet->palletPlan->export_delivery_plan_id, $item->pallet->position]);
@@ -211,9 +209,9 @@ class ExportStockAllocationService
         $deadline = $delivery->delivery_deadline->format('Y-m-d');
         $prior = ExportPlannedPalletItem::where('part_setting_id', $partId)->where('pcs_per_box', $pcs)
             ->whereHas('pallet', function ($row) use ($pallet, $plan, $delivery, $deadline) {
-                $row->whereNull('ready_at')->whereNotIn('id', ExportDeliveryRevision::heldPalletIds())->where(function ($priority) use ($pallet, $plan, $delivery, $deadline) {
+                $row->confirmedForPlacement()->whereNull('ready_at')->whereNotIn('id', ExportDeliveryRevision::heldPalletIds())->where(function ($priority) use ($pallet, $plan, $delivery, $deadline) {
                     $priority->where(fn ($same) => $same->where('export_pallet_plan_id', $plan->id)->where('position', '<', $pallet->position))
-                        ->orWhereHas('palletPlan', fn ($other) => $other->where('status', 'final')->whereHas('deliveryPlan',
+                        ->orWhereHas('palletPlan', fn ($other) => $other->whereHas('deliveryPlan',
                             fn ($d) => $d->whereColumn('export_delivery_plans.revision', 'export_pallet_plans.delivery_revision')
                                 ->where(fn ($order) => $order->where('delivery_deadline', '<', $deadline)
                                     ->orWhere(fn ($tie) => $tie->where('delivery_deadline', $deadline)->where('id', '<', $delivery->id)))));

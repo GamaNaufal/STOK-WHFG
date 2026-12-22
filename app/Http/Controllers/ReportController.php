@@ -3,7 +3,10 @@
 namespace App\Http\Controllers;
 
 use App\Exports\OperationalReportsExport;
+use App\Exports\ReportCursor;
+use App\Exports\ReportSnapshot;
 use App\Exports\StockInputExport;
+use App\Exports\StreamingWorkbook;
 use App\Models\StockInput;
 use App\Models\User;
 use App\Services\OperationalReportService;
@@ -155,11 +158,12 @@ class ReportController extends Controller
 
         // Date range filter
         if ($request->filled('start_date')) {
-            $query->whereDate('stored_at', '>=', $request->input('start_date'));
+            $query->where('stored_at', '>=', $request->input('start_date').' 00:00:00');
         }
 
         if ($request->filled('end_date')) {
-            $query->whereDate('stored_at', '<=', $request->input('end_date'));
+            $nextDay = \Carbon\CarbonImmutable::parse($request->input('end_date'))->addDay()->toDateString();
+            $query->where('stored_at', '<', $nextDay.' 00:00:00');
         }
 
         // Part number filter
@@ -177,7 +181,7 @@ class ReportController extends Controller
             $query->where('warehouse_location', 'like', '%' . request()->input('warehouse_location') . '%');
         }
 
-        $stockInputs = $query->orderBy('stored_at', 'desc')->paginate(15);
+        $stockInputs = $query->orderByDesc('stored_at')->orderByDesc('id')->paginate(15);
 
         $stockInputs->getCollection()->transform(function (StockInput $input) {
             $boxAuditItems = $this->buildBoxAuditItems($input);
@@ -203,9 +207,11 @@ class ReportController extends Controller
         });
 
         // Get statistics from stock_inputs table
-        $totalRecords = StockInput::count();
-        $totalPcs = StockInput::sum('pcs_quantity');
-        $totalBoxesRaw = StockInput::sum('box_quantity');
+        $totals = StockInput::query()->selectRaw('COUNT(*) AS records, COALESCE(SUM(pcs_quantity), 0) AS pcs,
+            COALESCE(SUM(box_quantity), 0) AS boxes')->first();
+        $totalRecords = (int) $totals->records;
+        $totalPcs = $totals->pcs + 0;
+        $totalBoxesRaw = $totals->boxes + 0;
         
         // Calculate actual boxes based on PCS average
         if ($totalBoxesRaw > 0 && $totalPcs > 0) {
@@ -270,11 +276,12 @@ class ReportController extends Controller
             ]);
 
         if ($request->filled('start_date')) {
-            $query->whereDate('stored_at', '>=', $request->input('start_date'));
+            $query->where('stored_at', '>=', $request->input('start_date').' 00:00:00');
         }
 
         if ($request->filled('end_date')) {
-            $query->whereDate('stored_at', '<=', $request->input('end_date'));
+            $nextDay = \Carbon\CarbonImmutable::parse($request->input('end_date'))->addDay()->toDateString();
+            $query->where('stored_at', '<', $nextDay.' 00:00:00');
         }
 
         if ($request->filled('part_number')) {
@@ -289,18 +296,20 @@ class ReportController extends Controller
             $query->where('warehouse_location', 'like', '%' . request()->input('warehouse_location') . '%');
         }
 
-        $stockInputs = $query->orderBy('stored_at', 'desc')->get();
+        $inputs = function () use ($query) {
+            foreach (ReportCursor::newestBatches($query, 'stored_at') as $batch) {
+                foreach ($batch as $input) {
+                    $boxAuditItems = $this->buildBoxAuditItems($input);
+                    $input->setAttribute('box_ids', array_column($boxAuditItems, 'id'));
+                    $input->setAttribute('box_id_labels', array_column($boxAuditItems, 'label'));
+                    yield $input;
+                }
+            }
+        };
+        $sheet = (new StockInputExport)->stream($inputs());
+        $name = 'stock_input_report_'.now()->format('Ymd_His').'.xlsx';
 
-        $stockInputs->transform(function (StockInput $input) {
-            $boxAuditItems = $this->buildBoxAuditItems($input);
-            $input->setAttribute('box_ids', collect($boxAuditItems)->pluck('id')->values()->all());
-            $input->setAttribute('box_id_labels', collect($boxAuditItems)->pluck('label')->values()->all());
-            return $input;
-        });
-
-        return (new StockInputExport($stockInputs))->download(
-            'stock_input_report_' . now()->format('Ymd_His') . '.xlsx'
-        );
+        return ReportSnapshot::read(fn () => (new StreamingWorkbook)->download([$sheet], $name));
     }
 
     private function exportScope(Request $request): bool

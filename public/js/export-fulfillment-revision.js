@@ -63,6 +63,7 @@
             input.id = 'addition-' + part.id;
             input.name = 'additions[' + part.id + ']';
             input.value = quantity;
+            if (part.limit) input.max = part.limit;
             input.setAttribute('aria-label', 'Jumlah box untuk ' + part.part_number);
             label.htmlFor = input.id;
             label.textContent = part.part_number;

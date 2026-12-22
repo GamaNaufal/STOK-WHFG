@@ -2,9 +2,11 @@
 
 namespace App\Http\Controllers;
 
+use App\Exports\ReportSnapshot;
 use App\Exports\StockViewByBoxIdExport;
 use App\Exports\StockViewByPalletExport;
 use App\Exports\StockViewByPartExport;
+use App\Exports\StreamingWorkbook;
 use App\Models\AuditLog;
 use App\Models\Box;
 use App\Models\MasterLocation;
@@ -371,24 +373,8 @@ class StockViewController extends Controller
     {
         return collect($items)
             ->groupBy('part_number')
-            ->map(function ($itemGroup) {
-                $sortedByCreated = $itemGroup->sortBy(fn ($item) => $this->toTimestamp($item['created_at'] ?? null));
-                $sortedByUpdated = $itemGroup->sortByDesc(fn ($item) => $this->toTimestamp($item['updated_at'] ?? null));
-
-                $totalPcs = $itemGroup->sum('pcs_quantity');
-                $totalBox = $itemGroup->sum('box_quantity');
-
-                return [
-                    'part_number' => $itemGroup->first()['part_number'],
-                    'total_box' => (int) $totalBox,
-                    'total_pcs' => $totalPcs,
-                    'expired_box' => (int) $itemGroup->where('is_expired', true)->sum('box_quantity'),
-                    'expired_pcs' => (int) $itemGroup->where('is_expired', true)->sum('pcs_quantity'),
-                    'items' => $itemGroup->sortBy('created_at'),
-                    'sort_created_at' => $sortedByCreated->first()['created_at'] ?? null,
-                    'sort_updated_at' => $sortedByUpdated->first()['updated_at'] ?? ($sortedByUpdated->first()['created_at'] ?? null),
-                ];
-            });
+            ->map(fn ($itemGroup) => ['part_number' => $itemGroup->first()['part_number'], 'items' => $itemGroup]
+                + $this->summarizeStockGroup($itemGroup));
     }
 
     private function buildPalletGroups($items, array $mergedPalletIds = [])
@@ -397,28 +383,44 @@ class StockViewController extends Controller
             ->groupBy('pallet_id')
             ->map(function ($itemGroup) use ($mergedPalletIds) {
                 $firstItem = $itemGroup->first();
-                $sortedByCreated = $itemGroup->sortBy(fn ($item) => $this->toTimestamp($item['created_at'] ?? null));
-                $sortedByUpdated = $itemGroup->sortByDesc(fn ($item) => $this->toTimestamp($item['updated_at'] ?? null));
-                $totalPcs = $itemGroup->sum('pcs_quantity');
-                $totalBox = $itemGroup->sum('box_quantity');
-                $isMerged = in_array($firstItem['pallet_id'], $mergedPalletIds, true);
-
                 return [
                     'pallet_id' => $firstItem['pallet_id'],
                     'pallet_number' => $firstItem['pallet_number'],
                     'location' => $firstItem['location'] ?? 'Unknown',
-                    'total_box' => (int) $totalBox,
-                    'total_pcs' => $totalPcs,
-                    'expired_box' => (int) $itemGroup->where('is_expired', true)->sum('box_quantity'),
-                    'expired_pcs' => (int) $itemGroup->where('is_expired', true)->sum('pcs_quantity'),
                     'items' => $itemGroup,
-                    'is_merged' => $isMerged,
-                    'sort_created_at' => $sortedByCreated->first()['created_at'] ?? null,
-                    'sort_updated_at' => $sortedByUpdated->first()['updated_at'] ?? ($sortedByUpdated->first()['created_at'] ?? null),
-                ];
+                    'is_merged' => in_array($firstItem['pallet_id'], $mergedPalletIds, true),
+                ] + $this->summarizeStockGroup($itemGroup);
             });
     }
 
+    private function summarizeStockGroup($items): array
+    {
+        $box = $pcs = $expiredBox = $expiredPcs = 0;
+        $first = $latest = null;
+        $firstTimestamp = $latestTimestamp = null;
+        foreach ($items as $item) {
+            $box += $item['box_quantity'];
+            $pcs += $item['pcs_quantity'];
+            if ($item['is_expired'] ?? false) {
+                $expiredBox += $item['box_quantity'];
+                $expiredPcs += $item['pcs_quantity'];
+            }
+            $created = $this->toTimestamp($item['created_at'] ?? null);
+            if ($first === null || $created < $firstTimestamp) {
+                $first = $item;
+                $firstTimestamp = $created;
+            }
+            $updated = $this->toTimestamp($item['updated_at'] ?? null);
+            if ($latest === null || $updated > $latestTimestamp) {
+                $latest = $item;
+                $latestTimestamp = $updated;
+            }
+        }
+
+        return ['total_box' => (int) $box, 'total_pcs' => $pcs, 'expired_box' => (int) $expiredBox,
+            'expired_pcs' => (int) $expiredPcs, 'sort_created_at' => $first['created_at'] ?? null,
+            'sort_updated_at' => $latest['updated_at'] ?? ($latest['created_at'] ?? null)];
+    }
     private function buildNotFullRows($items)
     {
         return collect($items)
@@ -666,27 +668,38 @@ class StockViewController extends Controller
             }
         });
 
-        $indexedBoxIds = collect($items)->pluck('box_id')->filter()->unique()->all();
-
         // Include visible orphan boxes, including expired stock without a current pallet.
         $orphanBoxQuery = Box::query()
             ->whereNull('deleted_at')
             ->where('is_withdrawn', false)
             ->where(function ($q) {
                 $q->whereNull('expired_status')->orWhere('expired_status', '!=', 'handled');
-            })
-            ->whereNotIn('id', $indexedBoxIds);
+            });
 
+        $indexedBoxIds = [];
         if ($search) {
+            // Preserve the legacy search fallback for boxes that match SQL's collation
+            // but did not match the canonical pallet row in PHP.
+            foreach ($items as $item) {
+                if ($item['box_id'] !== null) {
+                    $indexedBoxIds[$item['box_id']] = true;
+                }
+            }
             $orphanBoxQuery->where(function ($q) use ($search) {
                 $q->where('box_number', 'like', "%{$search}%")
                     ->orWhere('part_number', 'like', "%{$search}%")
                     ->orWhere('id', $search);
             });
+        } else {
+            // Every visible box linked to a live pallet is already in the canonical list.
+            $orphanBoxQuery->whereDoesntHave('pallets');
         }
 
-        $orphanBoxes = $orphanBoxQuery->get();
-        foreach ($orphanBoxes as $box) {
+        foreach ($orphanBoxQuery->lazyById(500) as $box) {
+            if (isset($indexedBoxIds[$box->id])) {
+                continue;
+            }
+            $expired = $box->isExpiryUnavailable();
             $items[] = [
                 'box_id' => $box->id,
                 'pallet_id' => null,
@@ -698,12 +711,11 @@ class StockViewController extends Controller
                 'pcs_quantity' => (int) $box->pcs_quantity,
                 'created_at' => $box->created_at,
                 'updated_at' => $box->updated_at,
-                'is_expired' => $box->isExpiryUnavailable(),
-                'status_label' => $box->isExpiryUnavailable() ? 'Expired' : ($box->expired_status === 'warning' ? 'Warning' : 'Aktif'),
+                'is_expired' => $expired,
+                'status_label' => $expired ? 'Expired' : ($box->expired_status === 'warning' ? 'Warning' : 'Aktif'),
                 'is_not_full' => (bool) $box->is_not_full,
                 'not_full_reason' => $box->not_full_reason ?? 'Orphan Box',
             ];
-            $indexedBoxIds[] = $box->id;
         }
 
         return collect($items)->sortBy('created_at');
@@ -768,8 +780,9 @@ class StockViewController extends Controller
 
         // Calculate totals for summary cards regardless of view mode
         // We use the raw items collection to calculate these compatible with both views
-        $summaryExpiredBox = $items->where('is_expired', true)->sum('box_quantity');
-        $summaryExpiredPcs = $items->where('is_expired', true)->sum('pcs_quantity');
+        $expiredItems = $items->where('is_expired', true);
+        $summaryExpiredBox = $expiredItems->sum('box_quantity');
+        $summaryExpiredPcs = $expiredItems->sum('pcs_quantity');
         $summaryTotalBox = $items->sum('box_quantity');
         $summaryTotalPcs = $items->sum('pcs_quantity');
         $summaryTotalParts = $items->pluck('part_number')->unique()->count();
@@ -786,13 +799,11 @@ class StockViewController extends Controller
                 return strcasecmp((string) $left, (string) $right);
             })
             ->values();
-        $masterPartNumbers = PartSetting::query()
-            ->orderBy('part_number')
-            ->pluck('part_number')
-            ->values();
         $masterPartCapacities = PartSetting::query()
-            ->pluck('qty_box', 'part_number')
-            ->all();
+            ->orderBy('part_number')->pluck('qty_box', 'part_number');
+        // pluck(part_number) returns strings even for all-numeric part labels.
+        $masterPartNumbers = $masterPartCapacities->keys()->map(fn ($part) => (string) $part);
+        $masterPartCapacities = $masterPartCapacities->all();
 
         return view('shared.stock-view.index', compact(
             'groupedByPart',
@@ -1767,12 +1778,14 @@ class StockViewController extends Controller
     public function exportByPart(Request $request)
     {
         $search = $request->query('search');
-        $stocks = $this->buildStockItems($search);
         $sortMode = $this->normalizeSortMode('part', $request->query('sort'));
 
-        return (new StockViewByPartExport($this->buildPartGroups($stocks), $sortMode))->download(
-            'stock_by_part_'.now()->format('Ymd_His').'.xlsx'
-        );
+        return ReportSnapshot::read(function () use ($search, $sortMode) {
+            $stocks = $this->buildPartGroups($this->buildStockItems($search));
+            $sheet = (new StockViewByPartExport($stocks, $sortMode))->stream();
+
+            return (new StreamingWorkbook)->download([$sheet], 'stock_by_part_'.now()->format('Ymd_His').'.xlsx');
+        });
     }
 
     /**
@@ -1782,11 +1795,11 @@ class StockViewController extends Controller
     {
         $search = $request->query('search');
         $sortMode = $this->normalizeSortMode('box_id', $request->query('sort'));
-        $stocks = $this->buildStockItems($search);
+        return ReportSnapshot::read(function () use ($search, $sortMode) {
+            $sheet = (new StockViewByBoxIdExport($this->buildStockItems($search), $sortMode))->stream();
 
-        return (new StockViewByBoxIdExport($stocks, $sortMode))->download(
-            'stock_by_box_id_'.now()->format('Ymd_His').'.xlsx'
-        );
+            return (new StreamingWorkbook)->download([$sheet], 'stock_by_box_id_'.now()->format('Ymd_His').'.xlsx');
+        });
     }
 
     /**
@@ -1795,18 +1808,14 @@ class StockViewController extends Controller
     public function exportByPallet(Request $request)
     {
         $search = $request->query('search');
-        $stocks = $this->buildStockItems($search);
         $sortMode = $this->normalizeSortMode('pallet', $request->query('sort'));
 
-        $mergedPalletIds = AuditLog::where('model', 'Pallet')
-            ->where('type', 'pallet_merged')
-            ->whereIn('model_id', $stocks->pluck('pallet_id')->unique()->values())
-            ->pluck('model_id')
-            ->unique()
-            ->toArray();
+        return ReportSnapshot::read(function () use ($search, $sortMode) {
+            // The pallet workbook has no merged marker, so it needs no merge history lookup.
+            $stocks = $this->buildPalletGroups($this->buildStockItems($search));
+            $sheet = (new StockViewByPalletExport($stocks, $sortMode))->stream();
 
-        return (new StockViewByPalletExport($this->buildPalletGroups($stocks, $mergedPalletIds), $sortMode))->download(
-            'stock_by_pallet_'.now()->format('Ymd_His').'.xlsx'
-        );
+            return (new StreamingWorkbook)->download([$sheet], 'stock_by_pallet_'.now()->format('Ymd_His').'.xlsx');
+        });
     }
 }

@@ -1,11 +1,31 @@
 <?php
 
 use App\Services\StockFreeze;
+use App\Services\ReportExports;
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Schedule;
 use Illuminate\Support\Facades\Schema;
+
+Artisan::command('reports:export-work {--once}', function (ReportExports $exports) {
+    if (! config('queue.report_exports_enabled')) {
+        $this->error('REPORT_EXPORT_QUEUE_ENABLED must be enabled for this worker.');
+        return 1;
+    }
+    $exports->pulse();
+    Queue::looping(fn () => $exports->pulse());
+
+    return $this->call('queue:work', ['connection' => ReportExports::QUEUE, '--queue' => ReportExports::QUEUE,
+        '--tries' => 1, '--timeout' => ReportExports::TIMEOUT, '--sleep' => 3, '--once' => $this->option('once')]);
+})->purpose('Process private queued Excel reports');
+
+Artisan::command('reports:export-prune', function (ReportExports $exports) {
+    $exports->prune();
+})->purpose('Delete expired Excel report downloads and stale temporary files');
+
+Schedule::command('reports:export-prune')->hourly()->withoutOverlapping();
 
 Artisan::command('delivery:expire-verifications', function () {
     $count = app(\App\Services\PickingVerificationActivityService::class)->expireDue();

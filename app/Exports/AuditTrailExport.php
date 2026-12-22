@@ -4,6 +4,8 @@ namespace App\Exports;
 
 use App\Models\StockInput;
 use App\Support\AuditLogPresenter;
+use Generator;
+use Illuminate\Database\Eloquent\Builder;
 use Maatwebsite\Excel\Concerns\FromCollection;
 use Maatwebsite\Excel\Concerns\WithHeadings;
 use Maatwebsite\Excel\Concerns\WithStyles;
@@ -16,17 +18,69 @@ use PhpOffice\PhpSpreadsheet\Style\Border;
 class AuditTrailExport extends TextSafeExport implements FromCollection, WithHeadings, WithStyles, ShouldAutoSize
 {
     protected $auditLogs;    protected $groupEndRows = []; // Track the last row of each audit log group
-    public function __construct($auditLogs)
+    public function __construct($auditLogs = null)
     {
         $this->auditLogs = $auditLogs;
     }
 
     public function collection()
     {
-        $data = collect();
-        $currentRow = 2; // Start from row 2 (after header)
+        $this->groupEndRows = [];
 
-        $stockInputIds = collect($this->auditLogs)
+        return collect($this->rows($this->auditLogs, true));
+    }
+
+    public function stream(Builder $query, bool $search = false): array
+    {
+        return [
+            'title' => 'Audit Trail', 'headings' => $this->headings(),
+            'widths' => [12, 10, 25, 25, 24, 12, 12, 20, 48, 24],
+            'rows' => $this->streamRows($query, $search),
+        ];
+    }
+
+    private function streamRows(Builder $query, bool $search): Generator
+    {
+        $query = (clone $query)->select(['id', 'type', 'action', 'model_id', 'user_id', 'description', 'created_at', 'new_values'])
+            ->with('user:id,name');
+        $batches = $search ? $this->searchBatches($query) : ReportCursor::newestBatches($query, 'created_at');
+        foreach ($batches as $logs) {
+            yield from $this->rows($logs);
+        }
+    }
+
+    private function searchBatches(Builder $query): Generator
+    {
+        $spool = new \SplTempFileObject(262144);
+        $ordered = (clone $query)->withoutEagerLoads()->select('id')->reorder('created_at', 'desc')->orderByDesc('id');
+        $remaining = 0;
+        foreach (ReportCursor::rows($ordered->toBase()) as $row) {
+            $line = $row->id."\n";
+            if ($spool->fwrite($line) !== strlen($line)) {
+                throw new \RuntimeException('Could not stage filtered audit records.');
+            }
+            $remaining++;
+        }
+
+        $spool->rewind();
+        while ($remaining > 0) {
+            $ids = [];
+            $size = min(500, $remaining);
+            for ($index = 0; $index < $size; $index++) {
+                $ids[] = trim($spool->fgets());
+            }
+            $logs = $query->getModel()->newQuery()->select($query->getQuery()->columns)
+                ->with('user:id,name')->whereKey($ids)->get()->keyBy('id');
+            yield collect($ids)->map(fn ($id) => $logs[$id]);
+            $remaining -= $size;
+        }
+    }
+
+    private function rows(iterable $logs, bool $trackGroupRows = false): Generator
+    {
+        $currentRow = 2;
+
+        $stockInputIds = collect($logs)
             ->where('type', 'stock_input')
             ->pluck('model_id')
             ->filter()
@@ -41,20 +95,17 @@ class AuditTrailExport extends TextSafeExport implements FromCollection, WithHea
                 ->get()
                 ->keyBy('id');
         
-        foreach ($this->auditLogs as $log) {
+        foreach ($logs as $log) {
             // Parse new values
             $newValues = !empty($log->new_values) ? json_decode($log->new_values, true) : [];
             
             // Check if ini batch withdrawal dengan multiple boxes
             if ($log->type === 'stock_withdrawal' && !empty($newValues['boxes']) && is_array($newValues['boxes'])) {
                 // Create multiple rows - satu per box
-                $totalPcs = $newValues['total_pcs_quantity'] ?? 0;
-                $totalBox = $newValues['total_box_quantity'] ?? 0;
-                
                 foreach ($newValues['boxes'] as $index => $box) {
-                    $data->push([
-                        'Tanggal' => $log->created_at->format('d/m/Y'),
-                        'Waktu' => $index === 0 ? $log->created_at->format('H:i:s') : '',
+                    yield [
+                        'Tanggal' => $log->created_at?->format('d/m/Y') ?? '',
+                        'Waktu' => $index === 0 ? ($log->created_at?->format('H:i:s') ?? '') : '',
                         'Tipe Aksi' => $index === 0 ? $this->getTypeLabel($log->type) : '',
                         'Status' => $index === 0 ? AuditLogPresenter::actionLabel($log->action) : '',
                         'Operator' => $index === 0 ? ($log->user?->name ?? 'System') : '',
@@ -63,11 +114,9 @@ class AuditTrailExport extends TextSafeExport implements FromCollection, WithHea
                         'Part Number' => $box['part_number'] ?? '-',
                         'Keterangan' => $index === 0 ? ($log->description ?? '-') : '',
                         'Lokasi Simpan' => $box['warehouse_location'] ?? '-',
-                    ]);
+                    ];
                     $currentRow++;
                 }
-                // Track the last row of this group
-                $this->groupEndRows[] = $currentRow - 1;
             } elseif ($log->type === 'stock_input' && !empty($newValues['part_numbers']) && is_array($newValues['part_numbers'])) {
                 // Stock input dengan multiple part numbers - expand ke multiple rows
                 $partNumbers = $newValues['part_numbers'] ?? [];
@@ -92,9 +141,9 @@ class AuditTrailExport extends TextSafeExport implements FromCollection, WithHea
                     $currentPcs = $partQtys[$partNumber]['pcs'] ?? 0;
                     $currentBox = $partQtys[$partNumber]['box'] ?? 0;
                     
-                    $data->push([
-                        'Tanggal' => $log->created_at->format('d/m/Y'),
-                        'Waktu' => $index === 0 ? $log->created_at->format('H:i:s') : '',
+                    yield [
+                        'Tanggal' => $log->created_at?->format('d/m/Y') ?? '',
+                        'Waktu' => $index === 0 ? ($log->created_at?->format('H:i:s') ?? '') : '',
                         'Tipe Aksi' => $index === 0 ? $this->getTypeLabel($log->type) : '',
                         'Status' => $index === 0 ? AuditLogPresenter::actionLabel($log->action) : '',
                         'Operator' => $index === 0 ? ($log->user?->name ?? 'System') : '',
@@ -103,18 +152,16 @@ class AuditTrailExport extends TextSafeExport implements FromCollection, WithHea
                         'Part Number' => $partNumber ?? '-',
                         'Keterangan' => $index === 0 ? ($log->description ?? '-') : '',
                         'Lokasi Simpan' => $index === 0 ? ($newValues['warehouse_location'] ?? '-') : '',
-                    ]);
+                    ];
                     $currentRow++;
                 }
-                // Track the last row of this group
-                $this->groupEndRows[] = $currentRow - 1;
             } else {
                 // Single row untuk non-batch atau single item
                 $detail = $this->extractDetail($log->type, $newValues, $log);
                 
-                $data->push([
-                    'Tanggal' => $log->created_at->format('d/m/Y'),
-                    'Waktu' => $log->created_at->format('H:i:s'),
+                yield [
+                    'Tanggal' => $log->created_at?->format('d/m/Y') ?? '',
+                    'Waktu' => $log->created_at?->format('H:i:s') ?? '',
                     'Tipe Aksi' => $this->getTypeLabel($log->type),
                     'Status' => AuditLogPresenter::actionLabel($log->action),
                     'Operator' => $log->user?->name ?? 'System',
@@ -123,14 +170,13 @@ class AuditTrailExport extends TextSafeExport implements FromCollection, WithHea
                     'Part Number' => $detail['part_number'] ?? '-',
                     'Keterangan' => $log->description ?? '-',
                     'Lokasi Simpan' => $detail['location'] ?? '-',
-                ]);
+                ];
                 $currentRow++;
-                // Track the last row of this group
+            }
+            if ($trackGroupRows) {
                 $this->groupEndRows[] = $currentRow - 1;
             }
         }
-
-        return $data;
     }
 
     public function headings(): array

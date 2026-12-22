@@ -25,9 +25,8 @@ class ExportPickingService
     public function pending(): Builder
     {
         return ExportFulfillmentBox::whereNull('placed_at')->whereHas('stockBox', fn ($b) => $b->whereNotNull('current_pallet_id')->queueReady())
-            ->whereHas('plannedItem', fn ($item) => $item->whereNotIn('export_planned_pallet_id', \App\Models\ExportDeliveryRevision::heldPalletIds()))
-            ->whereHas('plannedItem.pallet.palletPlan', fn ($p) => $p->where('status', 'final')
-                ->whereHas('deliveryPlan', fn ($d) => $d->whereColumn('export_delivery_plans.revision', 'export_pallet_plans.delivery_revision')));
+            ->whereHas('plannedItem', fn ($item) => $item->whereNotIn('export_planned_pallet_id', \App\Models\ExportDeliveryRevision::heldPalletIds())
+                ->whereHas('pallet', fn ($pallet) => $pallet->confirmedForPlacement()));
     }
 
     public function required(): Builder
@@ -197,8 +196,8 @@ class ExportPickingService
         \App\Models\ExportDeliveryRevision::assertPalletAvailable($pallet->id);
         $plan = $pallet->palletPlan;
         $delivery = $plan?->deliveryPlan;
-        if (! $delivery || ! $plan->isFinalFor($delivery)) {
-            $this->fail('Rencana pallet berubah atau belum final. Muat ulang rekomendasi.');
+        if (! $delivery || ! $pallet->isConfirmedFor($delivery, $plan)) {
+            $this->fail('Rencana pallet berubah atau belum dikonfirmasi. Muat ulang rekomendasi.');
         }
     }
 

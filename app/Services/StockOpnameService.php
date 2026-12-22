@@ -2,7 +2,7 @@
 
 namespace App\Services;
 
-use App\Models\{StockOpnameItem, StockOpnameScan, StockOpnameSession, User};
+use App\Models\{StockOpnameAnnouncement, StockOpnameItem, StockOpnameScan, StockOpnameSession, User};
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -16,7 +16,37 @@ class StockOpnameService
         throw ValidationException::withMessages(['opname' => $message]);
     }
 
-    public function start(string $scope, string $token, User $actor): StockOpnameSession
+    public function announce(string $scope, int $minutes, string $token, User $actor): StockOpnameAnnouncement
+    {
+        return DB::transaction(function () use ($scope, $minutes, $token, $actor) {
+            StockFreeze::lockScope($scope);
+            if ($previous = StockOpnameAnnouncement::where('request_token', $token)->first()) {
+                if ($previous->scope !== $scope || $previous->announced_by !== $actor->id) {
+                    $this->fail('Token pengumuman sudah digunakan.');
+                }
+
+                return $previous;
+            }
+            if (StockOpnameSession::where('active_scope', $scope)->exists()) {
+                $this->fail('Selesaikan sesi Stock Opname aktif terlebih dahulu.');
+            }
+            if (StockOpnameAnnouncement::where('pending_scope', $scope)->exists()) {
+                $this->fail('Pengumuman Stock Opname sudah dikirim untuk lingkup ini.');
+            }
+            $announcement = StockOpnameAnnouncement::create([
+                'scope' => $scope, 'pending_scope' => $scope, 'request_token' => $token,
+                'announced_by' => $actor->id, 'locks_at' => now()->addMinutes($minutes),
+            ]);
+            AuditService::record($scope === 'export' ? 'export_stock_opname' : 'stock_opname', 'announced',
+                'StockOpnameAnnouncement', $announcement->id, $actor->id, [],
+                ['scope' => $scope, 'locks_at' => $announcement->locks_at->toIso8601String()],
+                'Pengumuman Stock Opname '.$announcement->scope_label.' dikirim.');
+
+            return $announcement;
+        }, 3);
+    }
+
+    public function start(string $scope, string $token, User $actor, ?int $announcementId = null): StockOpnameSession
     {
         if ($previous = StockOpnameSession::where('start_token', $token)->first()) {
             if ($previous->scope !== $scope || $previous->started_by !== $actor->id) $this->fail('Token sesi sudah digunakan.');
@@ -24,9 +54,16 @@ class StockOpnameService
         }
         if ($active = StockOpnameSession::where('active_scope', $scope)->first()) return $active;
         try {
-            return DB::transaction(function () use ($scope, $token, $actor) {
+            return DB::transaction(function () use ($scope, $token, $actor, $announcementId) {
                 StockFreeze::lockScope($scope);
-                if ($active = StockFreeze::active($scope)) return $active;
+                if ($active = StockOpnameSession::where('active_scope', $scope)->first()) return $active;
+                $announcement = StockOpnameAnnouncement::where('pending_scope', $scope)->first();
+                if ($announcementId !== $announcement?->id) {
+                    $this->fail('Pengumuman Stock Opname telah berubah. Muat ulang halaman.');
+                }
+                if ($announcement && $announcement->locks_at->isFuture() && $announcement->announced_by !== $actor->id) {
+                    $this->fail('Tunggu hitung mundur selesai untuk memulai Stock Opname.');
+                }
 
                 $session = StockOpnameSession::create(['scope' => $scope, 'active_scope' => $scope, 'start_token' => $token,
                     'started_by' => $actor->id, 'started_at' => now()]);
@@ -43,8 +80,10 @@ class StockOpnameService
                     DB::table('stock_opname_items')->insert($rows);
                 });
                 $session->update(['summary' => $this->summary($session)]);
+                $announcement?->update(['pending_scope' => null, 'stock_opname_session_id' => $session->id]);
                 AuditService::record($this->auditType($session), 'started', 'StockOpnameSession', $session->id, $actor->id,
-                    [], ['scope' => $scope, 'reference' => $session->code, 'total_boxes' => $session->items()->count()], 'Stock opname '.$session->code.' dimulai untuk lingkup '.$session->scope_label.'.');
+                    [], ['scope' => $scope, 'reference' => $session->code, 'total_boxes' => $session->items()->count(),
+                        'announcement_id' => $announcement?->id], 'Stock opname '.$session->code.' dimulai untuk lingkup '.$session->scope_label.'.');
                 return $session;
             }, 3);
         } catch (UniqueConstraintViolationException $error) {

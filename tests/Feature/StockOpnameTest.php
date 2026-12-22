@@ -4,9 +4,11 @@ namespace Tests\Feature;
 
 use App\Models\{AuditLog, Box, ExpiredBoxHandling, ExportStockBox, PartSetting, StockOpnameSession, User};
 use App\Models\{ExportMasterLocation, MasterLocation, Pallet, StockLocation};
+use App\Models\StockOpnameAnnouncement;
 use App\Services\ExportStockReceivingService;
 use App\Services\PalletNumberService;
 use App\Services\StockOpnameService;
+use App\Services\StockFreeze;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -45,7 +47,13 @@ class StockOpnameTest extends TestCase
     private function start(string $scope = 'domestic'): StockOpnameSession
     {
         $base = $scope === 'export' ? 'export.stock-opname' : 'stock-opname';
-        $this->post(route($base.'.start'), ['request_token' => (string) Str::uuid()])->assertRedirect()->assertSessionHasNoErrors();
+        if (!StockOpnameSession::where('active_scope', $scope)->exists()) {
+            $this->post(route($base.'.announce'), ['delay_minutes' => 1, 'request_token' => (string) Str::uuid()])
+                ->assertRedirect()->assertSessionHasNoErrors();
+        }
+        $announcement = StockOpnameAnnouncement::where('scope', $scope)->latest('id')->firstOrFail();
+        $this->post(route($base.'.start'), ['request_token' => (string) Str::uuid(), 'announcement_id' => $announcement->id])
+            ->assertRedirect()->assertSessionHasNoErrors();
         return StockOpnameSession::where('active_scope', $scope)->sole();
     }
 
@@ -427,10 +435,10 @@ class StockOpnameTest extends TestCase
         $location = StockLocation::create(['pallet_id' => $pallet->id, 'master_location_id' => $source->id,
             'warehouse_location' => $source->code, 'stored_at' => now()]);
         $move = ['pallet_id' => $pallet->id, 'location_id' => $target->id];
-        $this->get(route('stock-opname.index'))->assertOk()->assertSee('mengunci stok Lokal');
+        $this->get(route('stock-opname.index'))->assertOk()->assertSee('Jadwalkan Stock Opname')->assertSee('stok Lokal dikunci');
         $session = $this->start();
         $this->scan($session, $box->box_number)->assertOk()->assertJsonPath('outcome', 'ok');
-        $this->get(route('stock-view.index'))->assertOk()->assertSee('Stok Lokal terkunci');
+        $this->get(route('stock-view.index'))->assertOk()->assertDontSee('Tunda penerimaan, pemindahan fisik');
         $this->get(route('reports.stock-input'))->assertOk();
         $this->get(route('users.index'))->assertOk();
         $this->post(route('stock-opname.refresh', $session))->assertRedirect();
@@ -469,7 +477,8 @@ class StockOpnameTest extends TestCase
         $receipt = ['box_number' => '10000002', 'part_number' => 'OP-A', 'receive_token' => (string) Str::uuid()];
         $this->assertSame('received', $service->receive($receipt, $this->admin)->state);
         $export = $this->start('export');
-        $this->get(route('export.stock-opname.show', $export))->assertOk()->assertSee('Stok Lokal dan Ekspor terkunci');
+        $this->getJson(route('stock-opname-notices'))->assertOk()->assertJsonPath('activeSessions.0.scope', 'domestic')
+            ->assertJsonPath('activeSessions.1.scope', 'export');
         $this->scan($export, $box->box_number)->assertJsonPath('outcome', 'ok');
         $this->post(route('stock-opname.finish', $local), ['confirmed' => 1])->assertRedirect();
         $this->postJson(route('stock-input.scan-barcode'), ['barcode' => '20000001'])->assertOk();
@@ -600,9 +609,78 @@ class StockOpnameTest extends TestCase
         foreach (['stock-opname' => $local, 'export.stock-opname' => $export] as $base => $session) {
             $this->get(route($base.'.show', $session))->assertOk()->assertDontSee('data-opname-scan', false);
             $this->post(route($base.'.start'), ['request_token' => (string) Str::uuid()])->assertForbidden();
+            $this->post(route($base.'.announce'), ['delay_minutes' => 1, 'request_token' => (string) Str::uuid()])->assertForbidden();
             $this->post(route($base.'.finish', $session), ['confirmed' => 1])->assertForbidden();
             $this->scan($session, '123')->assertForbidden();
         }
+    }
+
+    public function test_announced_deadline_locks_only_its_scope_without_creating_an_opname_session(): void
+    {
+        $this->freezeSecond(function () {
+            $this->postJson(route('stock-opname.start'), ['request_token' => (string) Str::uuid()])
+                ->assertJsonValidationErrors('announcement_id');
+            $token = (string) Str::uuid();
+            $data = ['delay_minutes' => 2, 'request_token' => $token];
+            $this->post(route('stock-opname.announce'), $data)->assertRedirect(route('stock-opname.index'));
+            $this->post(route('stock-opname.announce'), $data)->assertSessionHasNoErrors();
+            $this->postJson(route('stock-opname.announce'), ['delay_minutes' => 1, 'request_token' => (string) Str::uuid()])
+                ->assertJsonValidationErrors('opname');
+            $announcement = StockOpnameAnnouncement::sole();
+            $this->assertSame(now()->addMinutes(2)->getTimestampMs(), $announcement->locks_at->getTimestampMs());
+            $this->getJson(route('stock-opname-notices'))->assertOk()->assertHeader('Cache-Control', 'no-store, private')
+                ->assertJsonPath('announcements.0.announcedByCurrentUser', true);
+
+            $other = User::factory()->create(['role' => 'warehouse_operator']);
+            $this->actingAs($other)->getJson(route('stock-opname-notices'))->assertOk()
+                ->assertJsonPath('announcements.0.scope', 'domestic')->assertJsonPath('announcements.0.announcedByCurrentUser', false)
+                ->assertJsonPath('announcements.0.locksAt', $announcement->locks_at->getTimestampMs());
+            $start = ['announcement_id' => $announcement->id, 'request_token' => (string) Str::uuid()];
+            $this->postJson(route('stock-opname.start'), $start)->assertJsonValidationErrors('opname');
+            $this->travel(119)->seconds();
+            $this->assertSame('writable', StockFreeze::localTransaction(fn () => 'writable'));
+            $this->travel(1)->seconds();
+            $this->assertDatabaseCount('stock_opname_sessions', 0);
+            $this->postJson(route('stock-input.scan-barcode'), ['barcode' => '00000003'])->assertJsonValidationErrors('stock_opname');
+            $this->assertNull(StockFreeze::active('export'));
+            try {
+                StockFreeze::localTransaction(fn () => $this->fail('Scheduled lock admitted a stock mutation.'));
+            } catch (ValidationException $error) {
+                $this->assertArrayHasKey('stock_opname', $error->errors());
+            }
+            $this->get(route('stock-opname.index'))->assertOk()->assertSee('Stok terkunci')->assertSee('Mulai sesi opname');
+            $this->post(route('stock-opname.start'), $start)->assertSessionHasNoErrors();
+            $session = StockOpnameSession::sole();
+            $this->assertSame($other->id, $session->started_by);
+            $this->assertNull($announcement->fresh()->pending_scope);
+            $this->assertInstanceOf(StockOpnameSession::class, StockFreeze::active('domestic'));
+            $this->actingAs($this->admin)->post(route('stock-opname.finish', $session), ['confirmed' => 1])->assertSessionHasNoErrors();
+            $this->assertNull(StockFreeze::active('domestic'));
+        });
+    }
+
+    public function test_announcement_owner_can_start_early_and_other_authenticated_roles_receive_the_notice(): void
+    {
+        $this->freezeSecond(function () {
+            $this->local('00000001');
+            $this->post(route('stock-opname.announce'), ['delay_minutes' => 5, 'request_token' => (string) Str::uuid()])
+                ->assertRedirect(route('stock-opname.index'));
+            $notice = StockOpnameAnnouncement::sole();
+            $start = ['announcement_id' => $notice->id, 'request_token' => (string) Str::uuid()];
+
+            $this->actingAs(User::factory()->create(['role' => 'export_operator']));
+            $this->getJson(route('stock-opname-notices'))->assertOk()->assertJsonPath('announcements.0.scope', 'domestic');
+            $this->postJson(route('stock-opname.start'), $start)->assertForbidden();
+            $this->postJson(route('export.stock-opname.start'), $start)->assertJsonValidationErrors('opname');
+            $this->actingAs($this->admin)->get(route('stock-opname.index'))->assertOk()->assertSee('Mulai sekarang');
+            $this->assertTrue($notice->locks_at->isFuture());
+            $this->post(route('stock-opname.start'), $start)->assertSessionHasNoErrors();
+            $session = StockOpnameSession::sole();
+            $this->assertSame(['00000001'], $session->items()->pluck('box_number')->all());
+            $this->post(route('stock-opname.start'), $start)->assertRedirect(route('stock-opname.show', $session));
+            $this->getJson(route('stock-opname-notices'))->assertOk()->assertJsonPath('announcements', [])
+                ->assertJsonPath('activeSessions.0.scope', 'domestic')->assertJsonPath('activeSessions.0.id', $notice->id);
+        });
     }
 
     public function test_shared_session_tracks_each_operator_and_rejects_invalid_filters_before_recording(): void

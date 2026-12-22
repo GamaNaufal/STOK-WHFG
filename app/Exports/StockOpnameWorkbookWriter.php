@@ -150,6 +150,14 @@ class StockOpnameWorkbookWriter
         if (is_string($value)) {
             // A shared string preserves leading zeros and never turns a scan into a formula.
             $key = ':'.DataType::checkString($value);
+            // Retain a small shared dictionary. Unique barcode strings are written inline
+            // once that dictionary fills, so memory does not grow with the scan count.
+            if (! isset($strings[$key]) && count($strings) >= 8192) {
+                XlsxTextCell::writeInline($xml, $value);
+                $xml->endElement();
+
+                return;
+            }
             $strings[$key] ??= count($strings);
             $value = $strings[$key];
             $xml->writeAttribute('t', 's');

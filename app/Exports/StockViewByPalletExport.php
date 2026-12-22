@@ -24,6 +24,19 @@ class StockViewByPalletExport extends TextSafeExport implements FromCollection, 
 
     public function collection()
     {
+        $this->groupEndRows = [];
+
+        return collect($this->rows(true));
+    }
+
+    public function stream(): array
+    {
+        return ['title' => 'Stok per Pallet', 'headings' => $this->headings(), 'widths' => [23, 24, 15, 15, 16, 16],
+            'rows' => $this->rows()];
+    }
+
+    private function rows(bool $trackGroupRows = false): \Generator
+    {
         $rows = collect($this->stocks)->sort(function ($left, $right) {
             return match ($this->sortMode) {
                 'pallet_desc' => $this->compareNullableString($right['pallet_number'] ?? null, $left['pallet_number'] ?? null),
@@ -41,23 +54,21 @@ class StockViewByPalletExport extends TextSafeExport implements FromCollection, 
             };
         })->values();
 
-        $data = collect();
         $currentRow = 2;
         
         foreach ($rows as $stock) {
-            $data->push([
+            yield [
                 'No Pallet' => $stock['pallet_number'] ?? '-',
                 'Lokasi' => $stock['location'] ?? '-',
                 'Total Box' => (int) ($stock['total_box'] ?? $stock['box_quantity'] ?? 0),
                 'Total PCS' => (int) ($stock['total_pcs'] ?? $stock['pcs_quantity'] ?? 0),
                 'Box Expired' => (int) ($stock['expired_box'] ?? 0),
                 'PCS Expired' => (int) ($stock['expired_pcs'] ?? 0),
-            ]);
-            $currentRow++;
-            $this->groupEndRows[] = $currentRow - 1;
+            ];
+            if ($trackGroupRows) {
+                $this->groupEndRows[] = $currentRow++;
+            }
         }
-
-        return $data;
     }
 
     public function headings(): array

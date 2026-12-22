@@ -168,7 +168,7 @@ class ExportStockReceivingService
                 $plan = ExportPalletPlan::findOrFail($planned->export_pallet_plan_id);
                 $delivery = ExportDeliveryPlan::whereKey($plan->export_delivery_plan_id)->lockForUpdate()->first();
                 $plan = ExportPalletPlan::whereKey($plan->id)->lockForUpdate()->firstOrFail();
-                if (! $delivery || $plan->status !== 'final' || $plan->delivery_revision !== $delivery->revision) {
+                if (! $delivery || ! $planned->isConfirmedFor($delivery, $plan)) {
                     $this->fail('allocation', 'Perencanaan tujuan sedang berubah. Periksa pemenuhan sebelum menempatkan box.');
                 }
             }

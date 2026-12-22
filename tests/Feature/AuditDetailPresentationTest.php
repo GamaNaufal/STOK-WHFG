@@ -92,17 +92,18 @@ class AuditDetailPresentationTest extends TestCase
             'new_values' => json_encode(['boxes' => [['box_number' => '00000012', 'part_number' => 'P-1', 'pcs_quantity' => 100, 'warehouse_location' => 'A-01']]]),
         ]);
         $this->actingAs($user)->get(route('audit.index'))
-            ->assertOk()->assertSee('Lihat rincian')->assertSee('Alasan perubahan')
-            ->assertSee('Data yang berubah')->assertSee('Jumlah PCS')
-            ->assertSee('data-bs-target="#detailModal'.$edit->id.'"', false)
-            ->assertSee('aria-describedby="detailContext'.$edit->id.'"', false)
+            ->assertOk()->assertSee('Lihat rincian')->assertSee(route('audit.show', $edit))
+            ->assertSee(route('audit.show', $redo))->assertSee(route('audit.show', $assignment))
+            ->assertDontSee('Data yang berubah')->assertDontSee('00000012');
+        $this->get(route('audit.show', $edit))
+            ->assertOk()->assertSee('Alasan perubahan')->assertSee('Data yang berubah')->assertSee('Jumlah PCS')
             ->assertSee('1 perubahan')->assertSee('Sebelum: ')->assertSee('Sesudah: ')
-            ->assertSee('id="detailModal'.$redo->id.'"', false)
-            ->assertSee('id="auditTableLabel'.$assignment->id.'-0"', false)
-            ->assertSee('Geser tabel untuk melihat semua kolom.')
-            ->assertSee('Rincian barang atau perubahan tidak tercatat.')
             ->assertSee('Koreksi &lt;script&gt;alert(1)&lt;/script&gt;', false)
             ->assertDontSee('<script>alert(1)</script>', false)
             ->assertDontSee('pick_session_id')->assertDontSee('192.0.2.123');
+        $this->get(route('audit.show', $assignment))->assertOk()
+            ->assertSee('id="auditTableLabel'.$assignment->id.'-0"', false)
+            ->assertSee('Geser tabel untuk melihat semua kolom.')->assertSee('00000012');
+        $this->get(route('audit.show', $redo))->assertOk()->assertSee('Rincian barang atau perubahan tidak tercatat.');
     }
 }

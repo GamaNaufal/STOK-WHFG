@@ -23,6 +23,12 @@
         <p>Telusuri aktivitas stok, pallet, dan delivery beserta rincian yang tercatat saat aksi terjadi.</p>
     </div>
     <div class="audit-page-export">
+        @if(auth()->user()->canAccess('audit_download') && app(\App\Services\ReportExports::class)->available())
+            <form method="POST" action="{{ route('audit.jobs.start.export', array_filter($filters, fn ($value) => filled($value))) }}">
+                @csrf
+                <button type="submit" class="btn btn-outline-primary">Siapkan Excel di latar belakang</button>
+            </form>
+        @endif
         <span>Ekspor mengikuti filter yang sedang diterapkan.</span>
         <a data-excel-download href="{{ route('audit.export', array_filter($filters, fn ($value) => filled($value))) }}" class="btn btn-outline-primary">
             <i class="bi bi-download" aria-hidden="true"></i> Export Excel
@@ -250,7 +256,7 @@
                                 </td>
                                 <td class="audit-description-cell">
                                     @if($activityLabel)
-                                        @php($boxCount = $log->activity_box_count ?: ($log->getNewValuesArray()['total_box_quantity'] ?? $log->getNewValuesArray()['box_count'] ?? 0))
+                                        @php($boxCount = $log->activity_box_count ?: $log->snapshot_box_count)
                                         @if($boxCount)
                                             <div class="audit-description">{{ number_format($boxCount) }} box terkait</div>
                                         @endif
@@ -261,11 +267,11 @@
                                         </a>
                                     @else
                                         <div class="audit-description">{{ $log->description ?: '-' }}</div>
-                                        <button type="button" class="btn btn-outline-primary mt-2 audit-detail-trigger"
-                                            data-bs-toggle="modal" data-bs-target="#detailModal{{ $log->id }}"
+                                        <a class="btn btn-outline-primary mt-2 audit-detail-trigger"
+                                            href="{{ route('audit.show', ['log' => $log] + request()->query()) }}"
                                             aria-label="Lihat rincian aktivitas audit nomor {{ $auditLogs->firstItem() + $key }}">
                                             <i class="bi bi-list-ul" aria-hidden="true"></i> Lihat rincian
-                                        </button>
+                                        </a>
                                     @endif
                                 </td>
                             </tr>
@@ -289,12 +295,5 @@
         @endif
     </div>
 </section>
-
-<!-- Detail Modals -->
-@foreach($auditLogs as $log)
-    @unless(\App\Support\AuditLogPresenter::activityLabel($log))
-        @include('supervisor.audit.partials.detail', ['log' => $log])
-    @endunless
-@endforeach
 
 @endsection

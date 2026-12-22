@@ -1,0 +1,65 @@
+.opname-countdown-list {
+    display: grid;
+    gap: .75rem;
+}
+.opname-countdown-card {
+    display: grid;
+    justify-items: center;
+    gap: .375rem;
+    padding: clamp(.875rem, 3vw, 1.5rem);
+    border: 1px solid #e8ce8a;
+    border-radius: .75rem;
+    background: #fff8e7;
+    color: #633e08;
+    font-weight: 600;
+}
+.opname-countdown-clock {
+    display: inline-block;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    line-height: 1.08;
+}
+.opname-countdown-card .opname-countdown-clock {
+    font-size: clamp(2.5rem, 10vw, 3.625rem);
+    letter-spacing: -.045em;
+}
+.opname-countdown-dock {
+    position: fixed;
+    z-index: 1031;
+    top: calc(var(--top-navbar-height, 4rem) + .375rem);
+    left: 50%;
+    max-width: calc(100vw - 1rem);
+    transform: translateX(-50%);
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: .375rem;
+    pointer-events: none;
+}
+.opname-countdown-dock[hidden], [data-opname-stage] [hidden] { display: none; }
+.opname-countdown-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: .5rem;
+    min-height: 44px;
+    padding: .375rem .75rem;
+    border: 1px solid #c9923e;
+    border-radius: 1.5rem;
+    background: #fff8e7;
+    color: #633e08;
+    font-size: .875rem;
+    font-weight: 600;
+    pointer-events: auto;
+    box-shadow: 0 .125rem .375rem #3926001a;
+}
+.opname-countdown-chip .opname-countdown-clock { font-size: 1rem; }
+.opname-countdown-flight {
+    position: fixed;
+    z-index: 1060;
+    pointer-events: none;
+    color: #633e08;
+    transform-origin: top left;
+}
+@media print {
+    .opname-countdown-dock, .opname-countdown-flight, .opname-notice-modal { display: none !important; }
+}

@@ -17,6 +17,11 @@ class ShipmentReportExport implements WithMultipleSheets, WithEvents, WithDefaul
         return array_map(fn ($kind) => new ShipmentReportSheet($this->filters, $kind, $this->shipment), ['summary', 'parts', 'boxes']);
     }
 
+    public function stream(): array
+    {
+        return array_map(fn (ShipmentReportSheet $sheet) => $sheet->stream(), $this->sheets());
+    }
+
     public function defaultStyles(Style $defaultStyle): array
     {
         return ['alignment' => ['vertical' => 'top', 'wrapText' => true]];

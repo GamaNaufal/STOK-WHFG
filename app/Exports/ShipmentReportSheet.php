@@ -11,7 +11,13 @@ use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
 
 class ShipmentReportSheet extends DefaultValueBinder implements FromGenerator, WithMapping, WithHeadings, WithTitle, WithColumnFormatting, WithCustomValueBinder, WithStyles
 {
+    private const DATES = ['occurred_at' => true, 'delivery_deadline' => true, 'started_at' => true,
+        'changed_at' => true, 'received_at' => true, 'scanned_at' => true, 'placed_at' => true];
+    private const QUANTITIES = ['part_count' => true, 'pallet_count' => true, 'box_quantity' => true, 'pcs_quantity' => true,
+        'shipped_boxes' => true, 'shipped_pcs' => true, 'identity_cycle' => true];
+
     private array $columns;
+    private array $keys;
 
     public function __construct(private array $filters, private string $kind, private ?string $shipment)
     {
@@ -31,6 +37,7 @@ class ShipmentReportSheet extends DefaultValueBinder implements FromGenerator, W
                 'notes' => 'Catatan transaksi', 'delivery_notes' => 'Catatan delivery / sumber dokumen', 'approval_notes' => 'Catatan approval',
                 'identity_cycle' => 'Penggunaan ID Box'],
         };
+        $this->keys = array_keys($this->columns);
     }
 
     public function title(): string
@@ -44,7 +51,8 @@ class ShipmentReportSheet extends DefaultValueBinder implements FromGenerator, W
         return match ($this->kind) {
             'summary' => $service->query($this->filters, $this->shipment)->orderBy('event_key'),
             'parts' => $service->parts($this->filters, $this->shipment),
-            default => $service->selectedLines($this->filters, $this->shipment)->orderBy('event_key')->orderBy('pallet_number')->orderBy('box_number')->orderBy('id'),
+            default => $service->selectedLines($this->filters, $this->shipment)->orderBy('event_key')
+                ->orderBy('pallet_number')->orderBy('box_number')->orderBy('id')->orderBy('line_pallet_id')->orderBy('line_item_id'),
         };
     }
 
@@ -52,6 +60,33 @@ class ShipmentReportSheet extends DefaultValueBinder implements FromGenerator, W
     {
         // A single ordered query avoids rerunning the report's aggregates for every page.
         yield from $this->query()->cursor();
+    }
+
+    public function stream(): array
+    {
+        return [
+            'title' => $this->title(),
+            'headings' => $this->headings(),
+            'rows' => $this->streamRows(),
+            'widths' => array_map(fn ($key) => str_contains($key, 'notes') ? 48 : 24, $this->keys),
+            'dates' => array_filter($this->keys, fn ($key) => isset(self::DATES[$key])),
+            'autofilter' => true,
+        ];
+    }
+
+    private function streamRows(): Generator
+    {
+        foreach (ReportCursor::rows($this->query()) as $row) {
+            $values = $this->map($row);
+            foreach ($this->keys as $index => $key) {
+                if (isset(self::QUANTITIES[$key]) && is_numeric($values[$index])) {
+                    $values[$index] = $values[$index] + 0;
+                } elseif ($values[$index] !== null && ! isset(self::DATES[$key])) {
+                    $values[$index] = (string) $values[$index];
+                }
+            }
+            yield $values;
+        }
     }
 
     public function headings(): array { return array_values($this->columns); }
@@ -65,19 +100,16 @@ class ShipmentReportSheet extends DefaultValueBinder implements FromGenerator, W
                 $key === 'status' => ShipmentReportService::STATUSES[$value] ?? $value,
                 $key === 'legacy' => $value ? 'Tidak, catatan lama' : 'Ya',
                 $key === 'reference' => ShipmentReportService::reference($row),
-                in_array($key, $this->dates(), true) && (bool) $value => Date::dateTimeToExcel(\Carbon\Carbon::parse($value)),
+                isset(self::DATES[$key]) && (bool) $value => Date::dateTimeToExcel(\Carbon\Carbon::parse($value)),
                 default => $value,
             };
-        }, array_keys($this->columns));
+        }, $this->keys);
     }
-
-    private function dates(): array { return ['occurred_at', 'delivery_deadline', 'started_at', 'changed_at', 'received_at', 'scanned_at', 'placed_at']; }
 
     public function bindValue(Cell $cell, $value): bool
     {
-        $key = array_keys($this->columns)[Coordinate::columnIndexFromString($cell->getColumn()) - 1] ?? '';
-        if ((in_array($key, ['part_count', 'pallet_count', 'box_quantity', 'pcs_quantity', 'shipped_boxes', 'shipped_pcs', 'identity_cycle'], true)
-            || in_array($key, $this->dates(), true)) && is_numeric($value)) {
+        $key = $this->keys[Coordinate::columnIndexFromString($cell->getColumn()) - 1] ?? '';
+        if ((isset(self::QUANTITIES[$key]) || isset(self::DATES[$key])) && is_numeric($value)) {
             $cell->setValueExplicit((float) $value, DataType::TYPE_NUMERIC);
         } elseif ($value === null) {
             $cell->setValueExplicit(null, DataType::TYPE_NULL);
@@ -90,8 +122,8 @@ class ShipmentReportSheet extends DefaultValueBinder implements FromGenerator, W
     public function columnFormats(): array
     {
         $formats = [];
-        foreach (array_keys($this->columns) as $index => $key) {
-            if (in_array($key, $this->dates(), true)) $formats[Coordinate::stringFromColumnIndex($index + 1)] = 'dd/mm/yyyy hh:mm';
+        foreach ($this->keys as $index => $key) {
+            if (isset(self::DATES[$key])) $formats[Coordinate::stringFromColumnIndex($index + 1)] = 'dd/mm/yyyy hh:mm';
         }
         return $formats;
     }
@@ -100,7 +132,7 @@ class ShipmentReportSheet extends DefaultValueBinder implements FromGenerator, W
     {
         $sheet->freezePane('A2');
         $sheet->setAutoFilter($sheet->calculateWorksheetDimension());
-        foreach (array_keys($this->columns) as $index => $key) {
+        foreach ($this->keys as $index => $key) {
             $sheet->getColumnDimension(Coordinate::stringFromColumnIndex($index + 1))->setWidth(str_contains($key, 'notes') ? 48 : 24);
         }
         return [1 => ['font' => ['bold' => true, 'color' => ['rgb' => 'FFFFFF']], 'fill' => ['fillType' => 'solid', 'startColor' => ['rgb' => '0C7779']]]];

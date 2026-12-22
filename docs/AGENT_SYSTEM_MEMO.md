@@ -2,6 +2,46 @@
 
 Terakhir diverifikasi dari source code: 22 Desember 2026 (pembaruan inkremental).
 
+**Konfirmasi bertahap Perencanaan Pallet Ekspor, 22 Desember 2026**
+
+- Operator dapat mengonfirmasi satu pallet saat rencana masih draft. Pallet
+  harus berisi alokasi part dan PCS/box sesuai RD serta memiliki lokasi
+  tersedia. Konfirmasi menyimpan draft, mencatat aktor dan waktu pada pallet,
+  mereservasi lokasi, dan menampilkan jumlah pallet terkonfirmasi.
+- Cetak dari perencanaan tersedia pada draft untuk pallet terkonfirmasi.
+  Cetak semua mengambil urutan dan total dari seluruh draft tersimpan, lalu
+  hanya mencetak pallet terkonfirmasi. Cetak satuan menyediakan dialog nomor
+  dan total. Nomor yang dimasukkan juga tampil di bawah tanggal delivery.
+  Angka kustom berlaku untuk pratinjau terkait. Cetak rencana delivery dan
+  cetak operasional tetap menggunakan syarat final.
+- Antrean Penempatan hanya menawarkan persiapan untuk pallet terkonfirmasi.
+  Alokasi FIFO otomatis menunggu seluruh kekurangan pallet tersedia, lalu
+  membuat tugas persiapan. Penempatan, picking, dan konfirmasi siap fisik
+  berjalan per pallet. Pengeluaran seluruh RD tetap memerlukan rencana final
+  dan konfirmasi siap fisik seluruh pallet.
+- Konfirmasi Semua aktif saat seluruh kebutuhan per part dan PCS/box tepat
+  serta setiap pallet memiliki lokasi valid. Draft berikutnya mempertahankan
+  ID, nomor pallet, klaim lokasi, dan komitmen pallet terkonfirmasi.
+- Batalkan konfirmasi memakai izin buka revisi dan melepas lokasi serta
+  reservasi box yang masih di sumber. Setelah pengambilan dimulai, Revisi isi
+  pallet memakai izin revisi pemenuhan dan tinjauan pengembalian fisik.
+- Revisi pembagian memakai total RD yang sama. Pengurangan tersedia kembali
+  sebagai sisa alokasi, dengan panduan box dan tujuan untuk pengembalian
+  fisik. Penambahan dibatasi sisa per part dan PCS/box, serta memakai FIFO.
+  Revisi pembagian pada rencana final mengembalikannya ke draft sambil
+  mempertahankan konfirmasi pallet lain. Jalur lama final tetap terbaca dan
+  dapat diproses, termasuk komitmen serta tinjauan FIFO yang sudah ada.
+- Migrasi `2026_12_22_000001_add_confirmation_to_export_planned_pallets`
+  menambah `confirmed_at` dan `confirmed_by`. Status final lama tetap
+  menjadi dasar kelayakan pallet lama. Mutasi berjalan dengan kunci inventory
+  Ekspor dan pemeriksaan revisi. Database operasional belum dimigrasikan.
+- Uji SQLite mencakup Pallet 5 dari 22, stok menyusul, batal konfirmasi,
+  picking dan penempatan, pembagian ulang dengan pengembalian fisik dan FIFO,
+  simpan draft, serta Konfirmasi Semua. Chrome headless memeriksa tombol dan
+  progres pada lebar 1.366 dan 390 piksel. Build Vite dan 192 tes frontend lulus.
+  Regresi mencakup 455 tes Laravel. Sebanyak 21 tes unduhan lulus pada uji ulang
+  di luar sandbox Windows karena pembacaan berkas unduhan dibatasi di sandbox.
+
 **Kesiapan picking dan pemilihan FIFO Delivery Lokal (BL-006), 22 Desember 2026**
 
 - Jadwal Delivery, Picking Verification, dan Start Picking memakai
@@ -30,13 +70,23 @@ Terakhir diverifikasi dari source code: 22 Desember 2026 (pembaruan inkremental)
 - Jika DO induk belum diproses dan DO anak memenuhi syarat yang sudah ada,
   Restore mengembalikan jumlah ke DO induk dan mengarsipkan DO anak.
 
-**Penguncian stok selama Stock Opname, 21 Desember 2026**
+**Pengumuman dan penguncian stok selama Stock Opname, 22 Desember 2026**
 
-- Sejak sesi dimulai hingga transaksi penyelesaian dan audit berhasil,
-  `stock_opname_sessions.active_scope` mengunci mutasi pada lingkup terkait
-  untuk semua peran. Lokal (`domestic`) dan Ekspor (`export`) independen.
-  Menutup halaman atau memperbarui perbandingan tidak melepas kunci. Sesi
-  yang masih aktif saat pembaruan aplikasi juga berlaku sebagai pengunci.
+- Operator dengan izin mulai sesi mengumumkan Stock Opname dan mengisi jeda
+  sebelum penguncian. Pengguna aplikasi melihat pop-up hitung mundur. Saat
+  dikecilkan, hitung mundur tetap terlihat di tengah atas selama jeda.
+- Begitu `stock_opname_announcements.locks_at` tercapai, pengumuman tertunda
+  menjadi pengunci mutasi untuk lingkup terpilih, tanpa scheduler dan tanpa
+  membuat sesi. Lokal (`domestic`) dan Ekspor (`export`) independen. Setelah
+  penguncian, operator berizin dapat memulai sesi. Pembuat pengumuman dengan
+  izin mulai dapat mengambil snapshot dan mengunci lingkup lebih awal lewat
+  Mulai sekarang.
+- Awal sesi mengambil kunci lingkup, menyimpan snapshot dan audit, lalu
+  mengalihkan penguncian ke `stock_opname_sessions.active_scope` dalam satu
+  transaksi. Kunci dilepas setelah penyelesaian dan audit berhasil. Sesi lama
+  yang aktif juga berlaku sebagai pengunci. Migrasi
+  `2026_12_22_000003_create_stock_opname_announcements` menambah penyimpanan
+  pengumuman dan tenggat penguncian.
 - Input, penerimaan, penempatan, pindah dan gabung pallet, pindah box,
   koreksi, penghapusan, penanganan expired, Box Not Full, assignment,
   picking, pengiriman dan Redo tertahan. Termasuk penghapusan DO yang
@@ -49,15 +99,19 @@ Terakhir diverifikasi dari source code: 22 Desember 2026 (pembaruan inkremental)
   Untuk transaksi manual Lokal, gunakan `StockFreeze::assertWritable('domestic')`
   sebelum pembacaan pertama. Awal opname mengambil kunci eksklusif pada
   `operation_locks.global_delivery_pick` atau `export_inventory_locks.id = 1`
-  sebelum membuat snapshot. Tidak ada migrasi baru.
+  sebelum membuat snapshot. Pengumuman baru memakai kunci yang sama.
 - Sinkronisasi status expired melewati lingkup yang terkunci, termasuk
   saat dashboard dibuka. Sinkronisasi lokasi dan pembatalan otomatis
   verifikasi Lokal tertahan saat opname Lokal. Batas waktu asli tetap
   berlaku setelah sesi selesai. Verifikasi yang telah melewati 10 menit
   dapat dibatalkan saat pemeriksaan berikutnya.
-- Peringatan di aplikasi meminta operator menunda perpindahan fisik.
-  Sistem tidak mengawasi perpindahan di luar aplikasi. Hasil dan rekonsiliasi
-  sesi lama tetap tersedia.
+- Saat countdown selesai, notifikasi singkat menggantikan hitung mundur.
+  Penolakan mutasi menjelaskan lingkup yang terkunci. Sistem tidak mengawasi
+  perpindahan di luar aplikasi. Hasil dan rekonsiliasi sesi lama tetap tersedia.
+- Perubahan pengumuman diverifikasi dengan 94 tes Laravel dan 192 tes
+  frontend. Chrome memeriksa pengumuman lintas akun, animasi ke posisi tetap,
+  scroll, fokus keyboard, reduced motion, tenggat, dan Mulai sekarang pada
+  lebar 1.366 dan 390 piksel. Migrasi diuji di SQLite terisolasi.
 - Regresi SQLite lulus 367 tes dengan 3.675 assertions. MySQL 8.4.3
   terisolasi lulus 7 tes dengan 108 assertions. Dua koneksi memverifikasi
   bahwa awal opname menunggu penulis stok di lingkup yang sama dan dapat
@@ -341,8 +395,9 @@ Terakhir diverifikasi dari source code: 22 Desember 2026 (pembaruan inkremental)
 
 - Cetak semua pallet dan cetak satuan memakai satu lembar A4 portrait untuk
   setiap pallet. Label memuat nama customer, alamat lengkap dari Master Customer
-  saat cetak, kode RD, posisi pallet rencana, lokasi, revisi, part, PCS per box,
-  jumlah box, total PCS, catatan khusus, tanggal delivery, dan waktu cetak.
+  saat cetak, posisi pallet rencana, part, PCS per box, jumlah box, total PCS,
+  catatan khusus, tanggal delivery, dan waktu cetak. Rincian operasional juga
+  memuat kode RD, kode pallet fisik, lokasi, dan revisi.
   Customer Umum dan alamat master yang belum lengkap memiliki area alamat kosong.
 - Nomor besar berupa urutan 1 OF N dari seluruh pallet aktif RD, terpisah dari
   posisi internal pallet. Cetak satuan mempertahankan nomor dan total seluruh RD,
@@ -3731,6 +3786,14 @@ File utama:
 - `tests/Feature/ExpiredBoxBulkHandlingTest.php`
 
 ### 18. Laporan dan audit
+
+Verifikasi performa 22 Desember 2026. Daftar Audit Trail menampilkan ringkasan
+aktivitas dan membuka snapshot di halaman detail berizin. Laporan Pengiriman
+memilih peristiwa satu halaman sebelum memuat rincian agregat box. Ekspor kedua
+laporan memakai snapshot baca dan XLSX bertahap. Jalur antrean opsional muncul
+setelah worker `reports:export-work` tersedia. Berkas antrean diunduh secara
+privat oleh pemilik dan berlaku 24 jam. Hasil pengukuran serta syarat staging
+tercatat di [audit performa](performance/audit.md).
 
 Laporan yang tersedia:
 

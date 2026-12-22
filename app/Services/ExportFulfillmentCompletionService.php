@@ -33,13 +33,13 @@ class ExportFulfillmentCompletionService
     {
         $delivery = ExportDeliveryPlan::with('items')->lockForUpdate()->findOrFail($deliveryId);
         $plan = $delivery->palletPlan()->lockForUpdate()->firstOrFail();
-        if (! $plan->isFinalFor($delivery) || $plan->completed_at) {
+        $pallet = $palletId ? $plan->pallets()->whereKey($palletId)->lockForUpdate()->firstOrFail() : null;
+        if (($pallet ? ! $pallet->isConfirmedFor($delivery, $plan) : ! $plan->isFinalFor($delivery)) || $plan->completed_at) {
             $this->fail('Permintaan sudah selesai atau perencanaan belum final.');
         }
         if ($plan->revision !== (int) $data['revision']) {
             $this->fail('Permintaan berubah. Muat ulang sebelum melanjutkan.');
         }
-        $pallet = $palletId ? $plan->pallets()->whereKey($palletId)->lockForUpdate()->firstOrFail() : null;
         if ($pallet && $pallet->fulfillment_revision !== (int) $data['fulfillment_revision']) {
             $this->fail('Pallet berubah. Muat ulang rincian pallet.');
         }
@@ -184,17 +184,17 @@ class ExportFulfillmentCompletionService
         });
     }
 
-    public function reduction(ExportPlannedPallet $pallet, array $quantities, array $additions = []): array
+    public function reduction(ExportPlannedPallet $pallet, array $quantities, array $additions = [], bool $planning = false): array
     {
-        return app(ExportFulfillmentRevisionService::class)->preview($pallet, $quantities, $additions);
+        return app(ExportFulfillmentRevisionService::class)->preview($pallet, $quantities, $additions, $planning);
     }
 
     public function reduce(int $deliveryId, int $palletId, array $data, User $actor): void
     {
         abort_unless($actor->canAccess('export_fulfillment_revise'), 403);
         $this->run('reduced', $deliveryId, $palletId, $data, $actor, function ($delivery, $plan, $pallet) use ($data, $actor) {
-            $preview = $this->reduction($pallet, $data['quantities'], $data['additions'] ?? []);
-            if ($preview['total'] === 0 && $plan->pallets()->count() === 1) {
+            $preview = $this->reduction($pallet, $data['quantities'], $data['additions'] ?? [], (bool) ($data['planning'] ?? false));
+            if (! $preview['planning'] && $preview['total'] === 0 && $plan->pallets()->count() === 1) {
                 abort_unless($actor->canDeleteExportDeliveryPlan(), 403, 'Hanya Admin Utama, Admin Warehouse, dan Supervisi yang dapat membatalkan seluruh rencana delivery.');
                 abort_unless($actor->canAccess('export_fulfillment_cancel'), 403, 'Menghapus pallet terakhir memerlukan izin Batalkan seluruh permintaan ekspor.');
             }
@@ -206,18 +206,28 @@ class ExportFulfillmentCompletionService
             $before = app(ExportDeliveryPlanService::class)->snapshot($delivery);
             $this->confirmReturns($preview['returns'], $data);
             $reusable = [];
+            if ($preview['planning'] && $plan->status === 'final') {
+                app(ExportPalletPlanningService::class)->retainFinalConfirmations($plan, $actor);
+            }
             $result = app(ExportFulfillmentRevisionService::class)->apply($delivery, $pallet, $preview, $data['destination'] ?? null, $actor, $reusable);
-            $delivery->update(['revision' => $delivery->revision + 1]);
-            $plan->update(['revision' => $plan->revision + 1, 'delivery_revision' => $delivery->revision, 'updated_by' => $actor->id]);
-
-            if ($preview['recommended']) {
-                // The save button confirms these exact FIFO candidates and creates a new queue transaction.
-                $notices = app(ExportStockAllocationNoticeService::class);
-                $notice = $notices->create($plan, $actor);
-                app(ExportStockAllocationService::class)->reserveRevision($delivery, $pallet, $preview['changes'], $actor, $notice);
-                $notices->acknowledge($delivery->id, $notice->id, $plan->revision, $actor);
-            } elseif ($pending?->boxes()->whereNull('placed_at')->exists()) {
-                $pending->update(['plan_revision' => $plan->revision]);
+            if ($preview['planning']) {
+                app(ExportPalletPlanningService::class)->returnToDraft($plan, $actor);
+                if ($preview['canPrepare']) {
+                    $notice = app(ExportStockAllocationNoticeService::class)->preparation($plan, $actor);
+                    app(ExportStockAllocationService::class)->reserveRevision($delivery, $pallet, $preview['changes'], $actor, $notice);
+                    app(ExportPickingService::class)->applyPreparationScanRules($pallet, $notice->id);
+                }
+            } else {
+                $delivery->update(['revision' => $delivery->revision + 1]);
+                $plan->update(['revision' => $plan->revision + 1, 'delivery_revision' => $delivery->revision, 'updated_by' => $actor->id]);
+                if ($preview['recommended']) {
+                    $notices = app(ExportStockAllocationNoticeService::class);
+                    $notice = $notices->create($plan, $actor);
+                    app(ExportStockAllocationService::class)->reserveRevision($delivery, $pallet, $preview['changes'], $actor, $notice);
+                    $notices->acknowledge($delivery->id, $notice->id, $plan->revision, $actor);
+                } elseif ($pending?->boxes()->whereNull('placed_at')->exists()) {
+                    $pending->update(['plan_revision' => $plan->revision]);
+                }
             }
             app(ExportNotFullService::class)->sync($delivery, $actor);
 
@@ -226,11 +236,13 @@ class ExportFulfillmentCompletionService
                 app(ExportDeliveryPlanService::class)->snapshot($delivery) + ['pallet_number' => $pallet->position,
                     'added_box_quantity' => $preview['added'], 'reduced_box_quantity' => $preview['difference'],
                     'recommended_box_quantity' => $preview['recommended']] + $result,
-                'Kebutuhan pallet dan rencana delivery diperbarui. Reservasi tambahan mengikuti FIFO dan box terbaru dipilih untuk pengurangan.');
-            if (! $plan->pallets()->exists()) {
+                $preview['planning'] ? 'Pembagian pallet direvisi dengan acuan jumlah rencana delivery.'
+                    : 'Kebutuhan pallet dan rencana delivery diperbarui. Reservasi tambahan mengikuti FIFO dan box terbaru dipilih untuk pengurangan.');
+            if (! $preview['planning'] && ! $plan->pallets()->exists()) {
                 $this->archiveCancelled($delivery, $plan, $actor, $before, 'Seluruh pallet dihapus melalui revisi.');
             } else {
                 app(DeliveryAnnouncementService::class)->sync($delivery);
+                if ($preview['planning']) app(ExportStockAllocationService::class)->allocate($actor);
             }
         });
     }

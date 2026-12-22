@@ -15,6 +15,26 @@ class StockOpnameSheet
         private readonly array $dateRanges = [],
     ) {}
 
+    public function stream(): array
+    {
+        $widths = $dates = $dateCells = [];
+        foreach ($this->headings as $index => $heading) {
+            $column = Coordinate::stringFromColumnIndex($index + 1);
+            $widths[] = $this->widths[$column] ?? max(15, mb_strlen($heading) + 4);
+            if (in_array($column, $this->dateRanges, true)) {
+                $dates[$index] = true;
+            }
+        }
+        foreach ($this->dateRanges as $range) {
+            if (str_contains($range, ':')) {
+                $dateCells += array_fill_keys(Coordinate::extractAllCellReferencesInRange($range), true);
+            }
+        }
+
+        return ['title' => $this->title, 'headings' => $this->headings, 'rows' => $this->rows, 'widths' => $widths,
+            'dates' => $dates, 'date_cells' => $dateCells, 'seconds' => true, 'autofilter' => count($this->headings) > 2];
+    }
+
     public function layout(Worksheet $sheet): array
     {
         $sheet->setTitle($this->title);

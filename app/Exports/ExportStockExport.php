@@ -15,6 +15,18 @@ class ExportStockExport extends DefaultValueBinder implements FromQuery, WithMap
 
     public function query(): Builder { return $this->boxes; }
 
+    public function stream(): array
+    {
+        $rows = function () {
+            foreach ($this->boxes->lazy(500) as $box) {
+                yield $this->map($box);
+            }
+        };
+
+        return ['title' => 'Stok Ekspor', 'headings' => $this->headings(), 'widths' => $this->columnWidths(),
+            'rows' => $rows(), 'dates' => [3 => true], 'autofilter' => true];
+    }
+
     public function headings(): array
     {
         return ['ID Box', 'Nomor part', 'Qty (PCS)', 'Pertama diterima', 'Pallet fisik', 'Lokasi fisik',

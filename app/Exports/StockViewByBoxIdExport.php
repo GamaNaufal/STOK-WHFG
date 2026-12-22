@@ -24,6 +24,19 @@ class StockViewByBoxIdExport extends TextSafeExport implements FromCollection, W
 
     public function collection()
     {
+        $this->groupEndRows = [];
+
+        return collect($this->rows(true));
+    }
+
+    public function stream(): array
+    {
+        return ['title' => 'Stok per Box', 'headings' => $this->headings(), 'widths' => [14, 20, 20, 20, 12, 22, 18, 18],
+            'rows' => $this->rows()];
+    }
+
+    private function rows(bool $trackGroupRows = false): \Generator
+    {
         $rows = collect($this->stocks)->sort(function ($left, $right) {
             return match ($this->sortMode) {
                 'box_id_desc' => $this->compareNullableNumber($right['box_id'] ?? null, $left['box_id'] ?? null),
@@ -45,11 +58,10 @@ class StockViewByBoxIdExport extends TextSafeExport implements FromCollection, W
             };
         })->values();
 
-        $data = collect();
         $currentRow = 2;
 
         foreach ($rows as $stock) {
-            $data->push([
+            yield [
                 'ID stok' => $stock['box_id'] ?? 'Legacy',
                 'ID Box' => $stock['box_number'] ?? '-',
                 'No Part' => $stock['part_number'] ?? '-',
@@ -58,12 +70,11 @@ class StockViewByBoxIdExport extends TextSafeExport implements FromCollection, W
                 'Lokasi' => $stock['location'] ?? '-',
                 'Tanggal' => $this->formatDate($stock['created_at'] ?? null),
                 'Status' => $stock['status_label'] ?? 'Aktif',
-            ]);
-            $currentRow++;
-            $this->groupEndRows[] = $currentRow - 1;
+            ];
+            if ($trackGroupRows) {
+                $this->groupEndRows[] = $currentRow++;
+            }
         }
-
-        return $data;
     }
 
     public function headings(): array

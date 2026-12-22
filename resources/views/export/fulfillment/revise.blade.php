@@ -28,10 +28,11 @@
             @csrf
             <input type="hidden" name="revision" value="{{ $delivery->palletPlan->revision }}">
             <input type="hidden" name="fulfillment_revision" value="{{ $pallet->fulfillment_revision }}">
+            @if($planning)<input type="hidden" name="planning" value="1">@endif
             <div class="plan-panel-heading revision-heading">
                 <div>
                     <h2>Jumlah box setelah revisi</h2>
-                    <p>Isi target baru per part. Perubahan ini juga memperbarui kebutuhan rencana delivery.</p>
+                    <p>{{ $planning ? 'Isi target baru per part berdasarkan sisa kebutuhan RD. Box yang dikurangi dapat dialokasikan ke pallet lain.' : 'Isi target baru per part. Perubahan ini juga memperbarui kebutuhan rencana delivery.' }}</p>
                 </div>
                 <x-export-pallet-load :boxes="$items->sum('box_quantity')" aria-live="polite" />
             </div>
@@ -45,7 +46,8 @@
                                 <span class="revision-part-meta">{{ $reserved->get($item->id, 0) }} direservasi · {{ $placed->get($item->id, 0) }} sudah ditempatkan</span>
                             </div>
                             <div class="revision-quantity">
-                                <input id="quantity-{{ $item->id }}" aria-label="Jumlah baru untuk {{ $item->part_number }}, {{ $item->pcs_per_box }} PCS per box" class="form-control" type="number" inputmode="numeric" min="0" max="4294967295" required name="quantities[{{ $item->id }}]" value="{{ old('quantities.'.$item->id, $quantities[$item->id]) }}" data-revision-quantity>
+                                <input id="quantity-{{ $item->id }}" aria-label="Jumlah baru untuk {{ $item->part_number }}, {{ $item->pcs_per_box }} PCS per box" class="form-control" type="number" inputmode="numeric" min="0" max="{{ $limits[$item->id] ?? 4294967295 }}" required name="quantities[{{ $item->id }}]" value="{{ old('quantities.'.$item->id, $quantities[$item->id]) }}" data-revision-quantity>
+                                @if($planning)<small class="plan-help">Maks. {{ number_format($limits[$item->id], 0, ',', '.') }} box di pallet ini</small>@endif
                             </div>
                         </div>
                     @endforeach
@@ -55,7 +57,7 @@
                     <details class="revision-part-picker" id="revision-part-picker">
                         <summary>Tambah nomor part</summary>
                         <div class="mt-3">
-                            <label class="form-label" for="revision-part-search">Cari part dari master</label>
+                            <label class="form-label" for="revision-part-search">{{ $planning ? 'Cari part dengan sisa alokasi RD' : 'Cari part dari master' }}</label>
                             <input id="revision-part-search" class="form-control" type="search" placeholder="Ketik nomor part" autocomplete="off" aria-controls="revision-part-results">
                             <p class="plan-help mb-2 mt-2" id="revision-part-status" role="status"></p>
                             <div class="revision-part-results" id="revision-part-results" role="group" aria-label="Hasil pencarian part"></div>
@@ -76,7 +78,7 @@
                         </div>
                     </template>
                 @endif
-                <p class="plan-help mt-3">Target 0 menghapus baris dari pallet. Jika seluruh target 0, pallet dihapus. Permintaan dibatalkan jika pallet terakhir dihapus.</p>
+                <p class="plan-help mt-3">Target 0 menghapus baris dari pallet. Jika seluruh target 0, pallet dihapus. {{ $planning ? 'Susun sisa kebutuhan di Perencanaan Pallet.' : 'Permintaan dibatalkan jika pallet terakhir dihapus.' }}</p>
                 @if($pallet->ready_at)
                     <p class="alert alert-warning py-2">Status siap pallet ini akan dibuka agar isi dan lokasinya dapat dikonfirmasi ulang.</p>
                 @endif
@@ -143,6 +145,9 @@
             @if($preview['added'] > $preview['recommended'])
                 <div class="plan-panel-body"><p class="alert alert-warning mb-0">{{ $preview['added'] - $preview['recommended'] }} box tambahan masih menunggu stok yang sesuai. Revisi tetap dapat disimpan.</p></div>
             @endif
+            @if($planning && $preview['recommended'] && !$preview['canPrepare'])
+                <div class="plan-panel-body"><p class="plan-help mb-0">Daftar pengambilan diperbarui di Antrean Penempatan saat kebutuhan pallet sudah lengkap.</p></div>
+            @endif
             @if($preview['difference'])
                 <div class="plan-panel-body">
                     <h3 class="fs-6">Pengurangan box</h3>
@@ -154,6 +159,7 @@
                 @csrf
                 <input type="hidden" name="revision" value="{{ $delivery->palletPlan->revision }}">
                 <input type="hidden" name="fulfillment_revision" value="{{ $pallet->fulfillment_revision }}">
+                @if($planning)<input type="hidden" name="planning" value="1">@endif
                 <input type="hidden" name="fingerprint" value="{{ $preview['fingerprint'] }}">
                 <input type="hidden" name="request_token" value="{{ (string) \Illuminate\Support\Str::uuid() }}">
                 @foreach($quantities as $id => $quantity)<input type="hidden" name="quantities[{{ $id }}]" value="{{ $quantity }}">@endforeach
@@ -162,13 +168,13 @@
                     @include('export.fulfillment.return-fields', ['returns' => $preview['returns']])
                 @endif
                 @if($preview['total'] === 0)
-                    <p class="alert alert-warning">Pallet ini akan dihapus. Jika ini pallet terakhir, permintaan dibatalkan.</p>
+                    <p class="alert alert-warning">Pallet ini akan dihapus. {{ $planning ? 'Sisa kebutuhan tetap tercatat di RD.' : 'Jika ini pallet terakhir, permintaan dibatalkan.' }}</p>
                 @endif
-                @php($deleteRestricted = $preview['total'] === 0 && $delivery->palletPlan->pallets()->count() === 1 && (!auth()->user()->canDeleteExportDeliveryPlan() || !auth()->user()->canAccess('export_fulfillment_cancel')))
+                @php($deleteRestricted = !$planning && $preview['total'] === 0 && $delivery->palletPlan->pallets()->count() === 1 && (!auth()->user()->canDeleteExportDeliveryPlan() || !auth()->user()->canAccess('export_fulfillment_cancel')))
                 @if($deleteRestricted)<p class="alert alert-danger">Menghapus pallet terakhir memerlukan izin Hapus rencana delivery dan Batalkan seluruh permintaan ekspor, hanya tersedia untuk Admin Utama, Admin Warehouse, dan Supervisi.</p>@endif
                 <div class="d-flex flex-wrap gap-2">
                     <button class="btn btn-outline-secondary" type="submit" name="edit" value="1" formaction="{{ route('export.fulfillment.revise', [$delivery, $pallet]) }}" formnovalidate>Ubah jumlah</button>
-                    <button class="btn btn-primary" type="submit" @disabled($deleteRestricted)>{{ $preview['recommended'] ? 'Simpan dan masukkan stok FIFO ke antrean' : 'Simpan revisi' }}</button>
+                    <button class="btn btn-primary" type="submit" @disabled($deleteRestricted)>{{ $preview['canPrepare'] ? 'Simpan dan masukkan stok FIFO ke antrean' : 'Simpan revisi' }}</button>
                 </div>
             </form>
         </section>

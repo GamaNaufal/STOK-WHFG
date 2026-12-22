@@ -5,7 +5,6 @@ namespace App\Providers;
 use App\Models\DeliveryIssue;
 use App\Models\DeliveryOrder;
 use App\Models\StockLocation;
-use App\Models\StockOpnameSession;
 use App\Observers\StockLocationObserver;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Auth;
@@ -64,9 +63,6 @@ class AppServiceProvider extends ServiceProvider
             $globalSearchFeatures = [];
 
             if (Auth::check()) {
-                $view->with('frozenScopes', StockOpnameSession::whereNotNull('active_scope')
-                    ->orderBy('active_scope')->pluck('active_scope')
-                    ->map(fn ($scope) => $scope === 'export' ? 'Ekspor' : 'Lokal')->implode(' dan '));
                 $displayName = Auth::user()?->name ?? 'User';
                 $nameParts = preg_split('/\s+/', trim($displayName));
                 $firstInitial = isset($nameParts[0]) ? strtoupper(substr($nameParts[0], 0, 1)) : 'U';

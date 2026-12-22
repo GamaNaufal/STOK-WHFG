@@ -64,3 +64,17 @@ test('empty pallets and removed delivery parts can remain drafts until corrected
     assert.equal(result.draftValid,true);assert.equal(result.finalValid,false);
     assert.equal(result.summary[2].remaining,-2);
 });
+
+test('a single valid pallet can be confirmed before the rest of the plan is ready', () => {
+    const partial = analyzePallets([row(null, []), row(2, [[1, 3]])], catalog, locations);
+    assert.deepEqual(partial.pallets.map(pallet => pallet.canConfirm), [false, true]);
+    assert.equal(partial.finalValid, false);
+
+    const confirmed = {...row(3, [[1, 3]]), confirmed: true};
+    const excess = analyzePallets([confirmed, row(2, [[1, 8]])], catalog, locations);
+    assert.equal(excess.draftValid, true);
+    assert.deepEqual(excess.pallets.map(pallet => pallet.canConfirm), [false, false]);
+
+    const complete = analyzePallets([confirmed, row(2, [[1, 7], [2, 4]])], catalog, locations);
+    assert.equal(complete.finalValid, true);
+});

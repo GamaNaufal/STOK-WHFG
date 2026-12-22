@@ -3,6 +3,8 @@
 namespace App\Http\Controllers;
 
 use App\Exports\AuditTrailExport;
+use App\Exports\ReportSnapshot;
+use App\Exports\StreamingWorkbook;
 use App\Models\AuditLog;
 use App\Models\User;
 use App\Services\AuditTrailActivities;
@@ -21,11 +23,15 @@ class AuditController extends Controller
 
         $filters = $this->filters($request);
 
-        $auditLogs = $activities->paginate($filters);
-        $summary = $activities->summary($request->only('start_date', 'end_date'));
+        $dateOnly = $filters['q'] === '' && ! $filters['type'] && ! $filters['action'] && ! $filters['user_id'];
+        [$auditLogs, $summary] = ReportSnapshot::read(function () use ($activities, $filters, $dateOnly) {
+            $summary = $activities->summary(array_intersect_key($filters, array_flip(['start_date', 'end_date'])));
+
+            return [$activities->paginate($filters, knownTotal: $dateOnly ? $summary['total_actions'] : null), $summary];
+        });
 
         // Get all users untuk dropdown
-        $users = User::orderBy('name')->get();
+        $users = User::orderBy('name')->get(['id', 'name']);
 
         return view('supervisor.audit.index', compact('auditLogs', 'filters', 'summary', 'users'));
     }
@@ -51,33 +57,13 @@ class AuditController extends Controller
 
         $filters = $this->filters($request);
 
-        if ($filters['q'] !== '') {
-            $query = $activities->searchExport($filters);
-        } else {
-            // Exports without a keyword retain the selection of individual audit records.
-            $query = AuditLog::query();
-            foreach (['type', 'action', 'user_id'] as $column) {
-                if (! empty($filters[$column])) {
-                    $query->where($column, $filters[$column]);
-                }
-            }
-            if (! empty($filters['start_date'])) {
-                $query->where('created_at', '>=', $filters['start_date'].' 00:00:00');
-            }
-            if (! empty($filters['end_date'])) {
-                $query->where('created_at', '<=', $filters['end_date'].' 23:59:59');
-            }
-        }
-
-        $auditLogs = $query->with('user')->orderBy('created_at', 'desc')->get();
-
-        // Export ke Excel
         $fileName = 'audit-trail-'.now()->format('Y-m-d-H-i-s').'.xlsx';
+        $sheet = (new AuditTrailExport)->stream($activities->exportQuery($filters), $filters['q'] !== '');
 
-        return (new AuditTrailExport($auditLogs))->download($fileName);
+        return ReportSnapshot::read(fn () => (new StreamingWorkbook)->download([$sheet], $fileName));
     }
 
-    private function filters(Request $request): array
+    public function filters(Request $request): array
     {
         $keys = ['q', 'start_date', 'end_date', 'type', 'action', 'user_id', 'quick_filter'];
         $filters = array_fill_keys($keys, null);

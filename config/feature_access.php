@@ -100,7 +100,8 @@ foreach (['domestic' => ['expired_box', 'expired-box', 'Lokal'], 'export' => ['e
 }
 foreach (['stock_opname_local' => ['stock-opname', 'Lokal'], 'stock_opname_export' => ['export.stock-opname', 'Ekspor']] as $parent => [$prefix, $scopeLabel]) {
     foreach (['start' => ['Mulai sesi', 'start'], 'scan' => ['Scan box', 'scan'], 'refresh' => ['Perbarui acuan sesi', 'refresh'], 'finish' => ['Selesaikan sesi', 'finish']] as $action => [$label, $route]) {
-        $actions[$parent.'_'.$action] = [$parent.'_manage', $label.' Stock Opname '.$scopeLabel, [$prefix.'.'.$route], 'Menjalankan tindakan '.$label.' pada sesi opname '.$scopeLabel.'.'];
+        $routes = $action === 'start' ? [$prefix.'.announce', $prefix.'.start'] : [$prefix.'.'.$route];
+        $actions[$parent.'_'.$action] = [$parent.'_manage', $label.' Stock Opname '.$scopeLabel, $routes, 'Menjalankan tindakan '.$label.' pada sesi opname '.$scopeLabel.'.'];
     }
     $actions[$parent.'_download'] = [$parent, 'Unduh hasil Stock Opname '.$scopeLabel, [$prefix.'.export'], 'Mengunduh snapshot hasil sesi yang selesai.'];
 }
@@ -132,10 +133,12 @@ foreach (['stock-view', 'export.stock'] as $stockRoute) {
         $config['lookups'][$stockRoute.'.box-move-batch-'.$step] = ['stock_box_move_batch'];
     }
 }
-$config['lookups']['export.pallet-plans.edit'] = ['export_pallet_edit', 'export_pallet_finalize'];
+$config['lookups']['export.pallet-plans.edit'] = ['export_pallet_edit', 'export_pallet_finalize', 'export_pallet_reopen'];
+$config['lookups']['export.pallet-plans.unconfirm'] = ['export_pallet_reopen'];
 $config['action_dispatch'] = [
     'delivery.status' => ['field' => 'status', 'choices' => ['approved' => 'delivery_approve', 'rejected' => 'delivery_reject', 'correction' => 'delivery_correction']],
-    'export.pallet-plans.update' => ['field' => 'action', 'choices' => ['draft' => 'export_pallet_edit', 'finalize' => 'export_pallet_finalize']],
+    'export.pallet-plans.update' => ['field' => 'action', 'choices' => ['draft' => 'export_pallet_edit', 'finalize' => 'export_pallet_finalize',
+        'confirm' => 'export_pallet_finalize', 'confirm_all' => 'export_pallet_finalize']],
     'export.pallet-plans.transition' => ['field' => 'action', 'choices' => ['reopen' => 'export_pallet_reopen', 'cancel' => 'export_pallet_cancel']],
 ];
 foreach (['expired-box' => 'expired_box', 'export.expired-box' => 'export_expired_box'] as $prefix => $parent) {

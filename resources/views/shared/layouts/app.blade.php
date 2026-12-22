@@ -17,6 +17,9 @@
     <link rel="stylesheet" href="{{ asset('css/application-ui.css') }}?v={{ filemtime(public_path('css/application-ui.css')) }}">
     <link rel="stylesheet" href="{{ asset('css/apple-design.css') }}?v={{ filemtime(public_path('css/apple-design.css')) }}">
     <link rel="stylesheet" href="{{ asset('css/navigation.css') }}?v={{ filemtime(public_path('css/navigation.css')) }}">
+    @auth
+        <link rel="stylesheet" href="{{ asset('css/stock-opname-notices.css') }}?v={{ filemtime(public_path('css/stock-opname-notices.css')) }}">
+    @endauth
 </head>
 <body class="warehouse-app">
     <a href="#main-content" class="skip-to-content">Lewati navigasi</a>
@@ -47,17 +50,12 @@
                     </script>
                 @endif
 
-                @if (!empty($frozenScopes))
-                    <div class="alert alert-warning" role="status">
-                        <strong>Stok {{ $frozenScopes }} terkunci selama stock opname.</strong>
-                        Tunda penerimaan, pemindahan fisik, dan pengiriman di lingkup tersebut sampai sesi selesai.
-                    </div>
-                @endif
                 @yield('content')
             </main>
         </div>
     </div>
 
+    @auth @include('stock-opname.notices') @endauth
     <div id="toast-container" class="toast-container position-fixed bottom-0 start-50 translate-middle-x p-3" style="z-index: 1300;"></div>
 
     <!-- Bootstrap 5 JS -->
@@ -76,6 +74,7 @@
 <style>[data-access-denied="true"] { display: none !important; }</style>
 <script type="application/json" id="action-permissions">@json(app(\App\Services\FeatureAccessService::class)->clientRules(auth()->user()))</script>
         <script type="module" src="{{ asset('js/action-permissions.mjs') }}?v={{ filemtime(public_path('js/action-permissions.mjs')) }}"></script>
+        <script src="{{ asset('js/pages/stock-opname-notices.js') }}?v={{ filemtime(public_path('js/pages/stock-opname-notices.js')) }}" defer></script>
     @endif
     @stack('scripts')
 </body>

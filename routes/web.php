@@ -16,6 +16,8 @@ use Illuminate\Support\Facades\Route;
 Route::get('/login', [AuthController::class, 'showLogin'])->name('login');
 Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:10,1');
 Route::post('/logout', [AuthController::class, 'logout'])->name('logout');
+Route::get('/stock-opname-notices', [\App\Http\Controllers\StockOpnameController::class, 'notices'])
+    ->middleware(['auth', 'active'])->name('stock-opname-notices');
 
 // Protected Routes
 Route::middleware(['auth', 'active', 'features', \App\Http\Middleware\CheckStockFreeze::class])->group(function () {
@@ -26,6 +28,7 @@ Route::middleware(['auth', 'active', 'features', \App\Http\Middleware\CheckStock
         Route::prefix($prefix)->name($name)->group(function () use ($scope) {
             $controller = \App\Http\Controllers\StockOpnameController::class;
             Route::get('/', [$controller, 'index'])->defaults('scope', $scope)->name('index');
+            Route::post('announce', [$controller, 'announce'])->defaults('scope', $scope)->name('announce');
             Route::post('/', [$controller, 'start'])->defaults('scope', $scope)->name('start');
             Route::get('{opname}', [$controller, 'show'])->whereNumber('opname')->defaults('scope', $scope)->name('show');
             Route::get('{opname}/excel', [$controller, 'export'])->whereNumber('opname')->defaults('scope', $scope)->name('export');
@@ -91,6 +94,7 @@ Route::middleware(['auth', 'active', 'features', \App\Http\Middleware\CheckStock
         Route::get('pallet-plans/{deliveryPlan}/pallets/{pallet}/print', [\App\Http\Controllers\ExportPlanPrintController::class, 'pallets'])->whereNumber('deliveryPlan')->whereNumber('pallet')->name('pallet-plans.print-pallet');
         Route::put('pallet-plans/{deliveryPlan}', [\App\Http\Controllers\ExportPalletPlanController::class, 'update'])->name('pallet-plans.update');
         Route::post('pallet-plans/{deliveryPlan}/transition', [\App\Http\Controllers\ExportPalletPlanController::class, 'transition'])->name('pallet-plans.transition');
+        Route::post('pallet-plans/{deliveryPlan}/pallets/{pallet}/unconfirm', [\App\Http\Controllers\ExportPalletPlanController::class, 'unconfirm'])->whereNumber('pallet')->name('pallet-plans.unconfirm');
         Route::post('pallet-plans/{deliveryPlan}/stock-allocation/{notice}/acknowledge', [\App\Http\Controllers\ExportPalletPlanController::class, 'acknowledgeStock'])->whereNumber('notice')->name('pallet-plans.acknowledge-stock');
         Route::get('fulfillment', [\App\Http\Controllers\ExportFulfillmentController::class, 'index'])->name('fulfillment.index');
         Route::get('fulfillment/placement-queue', [\App\Http\Controllers\ExportFulfillmentController::class, 'placementQueue'])->name('fulfillment.placement-queue');
@@ -300,6 +304,16 @@ Route::middleware(['auth', 'active', 'features', \App\Http\Middleware\CheckStock
 
     // Reports - Supervisi + Admin IT
     Route::group([], function () {
+        foreach ([
+            'audit' => ['/audit-trail/export-jobs', 'audit.jobs.'],
+            'shipment' => ['/reports/shipment-export-jobs', 'reports.shipment-jobs.'],
+        ] as $kind => [$path, $prefix]) {
+            $controller = \App\Http\Controllers\ReportExportController::class;
+            Route::post($path, [$controller, 'start'])->defaults('kind', $kind)->name($prefix.'start.export');
+            Route::get($path.'/{report}', [$controller, 'status'])->whereUuid('report')->defaults('kind', $kind)->name($prefix.'status.export');
+            Route::get($path.'/{report}/file', [$controller, 'file'])->whereUuid('report')->defaults('kind', $kind)->name($prefix.'file.export');
+            Route::post($path.'/{report}/retry', [$controller, 'retry'])->whereUuid('report')->defaults('kind', $kind)->name($prefix.'retry.export');
+        }
         Route::get('/reports/shipments/{shipment}/export', [\App\Http\Controllers\ShipmentReportController::class, 'export'])->name('reports.shipments.export');
         Route::get('/reports/shipments/{shipment}', [\App\Http\Controllers\ShipmentReportController::class, 'show'])->name('reports.shipments.show');
         Route::get('/reports/withdrawal', [ReportController::class, 'withdrawalReport'])->name('reports.withdrawal');

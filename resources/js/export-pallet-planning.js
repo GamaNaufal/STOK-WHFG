@@ -11,18 +11,22 @@ if (page) {
     const byId = id => document.getElementById(id);
     const initial = JSON.parse(byId('pallet-bootstrap').textContent);
     const form = byId('pallet-planning-form'), container = byId('planned-pallets');
-    const draft = byId('pallet-save-draft'), finalize = byId('pallet-finalize');
+    const draft = byId('pallet-save-draft'), finalize = byId('pallet-finalize'), confirm = byId('pallet-confirm');
+    const unconfirm = byId('pallet-unconfirm'), revise = byId('pallet-revise');
+    const print = byId('pallet-print-active');
     const navigation = byId('pallet-active'), status = byId('pallet-editor-status');
     const search = byId('pallet-part-search'), incomplete = byId('pallet-incomplete-only');
     const parts = new Map(initial.catalog.map(part => [String(part.key ?? part.part_setting_id), part]));
     const places = new Map(initial.locations.map(place => [String(place.id), place]));
     const summaryRows = new Map([...byId('allocation-summary').children].map(row => [row.dataset.partId, row]));
     const format = value => Number(value).toLocaleString('id-ID');
+    const maxPosition = Math.max(0, ...Object.values(initial.positions));
     let dirty = false, submitting = false, activeIndex = 0, latestAnalysis;
 
     const itemRows = card => [...card.querySelector('.pallet-items').children];
     const collect = () => [...container.children].map(card => ({
         id: card.dataset.id ? Number(card.dataset.id) : null,
+        confirmed: Object.hasOwn(initial.confirmation, card.dataset.id),
         master_location_id: card.querySelector('.pallet-location').value ? Number(card.querySelector('.pallet-location').value) : null,
         items: itemRows(card).map(row => ({
             part_setting_id: parts.get(row.querySelector('.pallet-part').value)?.part_setting_id ?? '',
@@ -67,6 +71,12 @@ if (page) {
             onSelect: option => { select.value = option.value; },
             onEdit: value => { select.value = options().find(option => option.label === value && !option.disabled)?.value ?? ''; },
         });
+        if (Object.hasOwn(initial.confirmation, row.id)) {
+            card.querySelectorAll('input, select, button').forEach(control => { control.disabled = true; });
+            card.querySelector('.pallet-remove').hidden = true;
+            card.querySelector('.pallet-card-footer').hidden = true;
+            card.querySelectorAll('.pallet-remove-part, .pallet-fill-remaining').forEach(button => { button.hidden = true; });
+        }
     };
     const filterParts = () => {
         const query = search.value.trim().toLocaleLowerCase('id-ID');
@@ -89,16 +99,20 @@ if (page) {
         const progress = new Map(analysis.summary.map(part => [String(part.key ?? part.part_setting_id), part]));
         while (navigation.options.length > rows.length) navigation.remove(navigation.options.length - 1);
         while (navigation.options.length < rows.length) navigation.add(new Option('', navigation.options.length));
+        let nextPosition = maxPosition;
         [...container.children].forEach((card, i) => {
+            const locked = rows[i].confirmed;
+            const position = initial.positions[rows[i].id] ?? ++nextPosition;
+            card.dataset.position = position;
             card.hidden = i !== activeIndex;
-            card.querySelector('.pallet-title').textContent = 'Pallet ' + (i + 1);
-            card.querySelector('.pallet-remove').setAttribute('aria-label', 'Hapus pallet ' + (i + 1));
+            card.querySelector('.pallet-title').textContent = 'Pallet ' + position;
+            card.querySelector('.pallet-remove').setAttribute('aria-label', 'Hapus pallet ' + position);
             const location = card.querySelector('.pallet-location');
             const locationSearch = card.querySelector('.pallet-location-search');
             location.id = 'pallet-location-value-' + i;
             locationSearch.id = 'pallet-location-' + i;
             card.querySelector('.pallet-location-label').htmlFor = locationSearch.id;
-            card.querySelector('.pallet-location-label').textContent = 'Lokasi pallet ' + (i + 1);
+            card.querySelector('.pallet-location-label').textContent = 'Lokasi pallet ' + position;
             const selectedPlace = places.get(String(location.value));
             card.querySelector('.pallet-location-field').classList.toggle('has-location', Boolean(selectedPlace));
             card.querySelector('.pallet-location-choice').textContent = selectedPlace ? 'Tujuan dipilih: ' + selectedPlace.code : 'Pilih tujuan dengan mengetik atau memilih rekomendasi di bawah.';
@@ -110,8 +124,8 @@ if (page) {
                 quantity.id = 'pallet-quantity-' + i + '-' + j;
                 entry.querySelector('.pallet-part-label').htmlFor = part.id;
                 entry.querySelector('.pallet-quantity-label').htmlFor = quantity.id;
-                part.setAttribute('aria-label', 'Nomor part pallet ' + (i + 1) + ' baris ' + (j + 1));
-                quantity.setAttribute('aria-label', 'Jumlah box pallet ' + (i + 1) + ' baris ' + (j + 1));
+                part.setAttribute('aria-label', 'Nomor part pallet ' + position + ' baris ' + (j + 1));
+                quantity.setAttribute('aria-label', 'Jumlah box pallet ' + position + ' baris ' + (j + 1));
                 entry.querySelector('.pallet-capacity').textContent = info ? format(info.pcs_per_box) + ' PCS / box' : 'Pilih dari daftar kebutuhan part.';
                 const indicator = entry.querySelector('.pallet-item-progress');
                 indicator.id = 'pallet-progress-' + i + '-' + j;
@@ -123,7 +137,7 @@ if (page) {
                 const available = availableForRow(analysis.summary, part.value, quantity.value);
                 const duplicate = entries.some(other => other !== entry && other.querySelector('.pallet-part').value === part.value);
                 const fill = entry.querySelector('.pallet-fill-remaining');
-                fill.disabled = submitting || !available || available === parseCount(quantity.value) || duplicate;
+                fill.disabled = locked || submitting || !available || available === parseCount(quantity.value) || duplicate;
                 fill.title = available ? 'Jadikan ' + format(available) + ' box tanpa mengubah alokasi di pallet lain' : 'Tidak ada sisa kebutuhan untuk baris ini';
             });
             const result = analysis.pallets[i];
@@ -131,16 +145,20 @@ if (page) {
             const errors = card.querySelector('.pallet-errors');
             errors.textContent = [...result.errors, ...result.finalErrors].join(' ');
             errors.classList.toggle('text-danger', result.errors.length > 0);
-            card.querySelector('.pallet-add-part').disabled = submitting || entries.length >= 500;
+            card.querySelector('.pallet-add-part').disabled = locked || submitting || entries.length >= 500;
             const locationLabel = places.get(String(rows[i].master_location_id))?.code ?? 'Belum ada lokasi';
             const suffix = (loadLevel === 'danger' ? ' · Perlu perhatian' : loadLevel === 'warning' ? ' · Peringatan' : '')
                 + (result.errors.length ? ' · Periksa isian' : result.finalErrors.length ? ' · Belum lengkap' : '');
-            navigation.options[i].textContent = 'Pallet ' + (i + 1) + ' · ' + locationLabel + ' · ' + format(result.boxes) + ' box' + suffix;
+            navigation.options[i].textContent = 'Pallet ' + position + ' · ' + locationLabel + ' · ' + format(result.boxes) + ' box'
+                + (locked ? ' · Dikonfirmasi' : suffix);
         });
         navigation.value = String(activeIndex);
         byId('pallet-previous').disabled = activeIndex === 0;
         byId('pallet-next').disabled = activeIndex === rows.length - 1;
-        const activeParts = new Set(itemRows(container.children[activeIndex]).map(row => row.querySelector('.pallet-part').value));
+        const activeCard = container.children[activeIndex];
+        const activeRow = rows[activeIndex];
+        const activeConfirmation = initial.confirmation[activeRow.id];
+        const activeParts = new Set(itemRows(activeCard).map(row => row.querySelector('.pallet-part').value));
         analysis.summary.forEach(part => {
             const row = summaryRows.get(String(part.key ?? part.part_setting_id));
             if (!row) return;
@@ -152,17 +170,37 @@ if (page) {
             const inActive = activeParts.has(String(part.key ?? part.part_setting_id));
             row.classList.toggle('is-active-part', inActive);
             const pick = row.querySelector('.allocation-pick');
-            pick.disabled = submitting || part.required === 0 || (!inActive && part.remaining <= 0);
-            pick.title = inActive ? 'Fokus ke jumlah box pada pallet aktif' : 'Tambahkan ke pallet ' + (activeIndex + 1);
+            pick.disabled = activeRow.confirmed || submitting || part.required === 0 || (!inActive && part.remaining <= 0);
+            pick.title = inActive ? 'Fokus ke jumlah box pada pallet aktif' : 'Tambahkan ke pallet ' + activeCard.dataset.position;
         });
         filterParts();
         byId('pallets-json').value = JSON.stringify(rows);
+        byId('pallet-selected').value = activeIndex + 1;
+        byId('pallet-confirmed-count').textContent = format(rows.filter(row => row.confirmed).length);
         byId('pallet-total-count').textContent = format(rows.length);
         byId('pallet-total-boxes').textContent = format(analysis.totalBoxes);
         draft.disabled = submitting || !analysis.draftValid;
         finalize.disabled = submitting || !analysis.finalValid;
+        confirm.hidden = activeRow.confirmed || confirm.dataset.accessDenied === 'true';
+        confirm.disabled = confirm.hidden || submitting || !analysis.pallets[activeIndex].canConfirm;
+        confirm.setAttribute('aria-label', 'Konfirmasi Pallet ' + activeCard.dataset.position + ' siap');
+        unconfirm.hidden = !activeConfirmation?.unconfirm;
+        revise.hidden = !activeConfirmation?.revise;
+        if (activeConfirmation?.revise) revise.href = activeConfirmation.revise;
+        if (print) {
+            const printLink = initial.printLinks[activeRow.id];
+            print.hidden = !printLink;
+            if (printLink) {
+                print.href = printLink.url;
+                print.dataset.printNumber = printLink.number;
+                print.setAttribute('aria-label', 'Cetak pallet ' + activeCard.dataset.position);
+            }
+        }
+        byId('pallet-confirmation-status').textContent = activeRow.confirmed
+            ? 'Pallet ' + activeCard.dataset.position + ' dikonfirmasi'
+            : (analysis.pallets[activeIndex].canConfirm ? 'Pallet ' + activeCard.dataset.position + ' siap dikonfirmasi' : '');
         byId('pallet-add').disabled = rows.length >= 500 || submitting;
-        byId('pallet-save-help').textContent = analysis.finalValid ? 'Seluruh alokasi sesuai. Perencanaan siap difinalisasi.' : !analysis.draftValid ? 'Periksa isian part, jumlah box, atau lokasi sebelum menyimpan draft.' : 'Draft boleh belum lengkap. Lengkapi lokasi dan seluruh alokasi untuk finalisasi.';
+        byId('pallet-save-help').textContent = analysis.finalValid ? 'Seluruh alokasi sesuai.' : !analysis.draftValid ? 'Periksa isian part, jumlah box, atau lokasi sebelum menyimpan draft.' : 'Lengkapi lokasi dan alokasi RD untuk mengonfirmasi semua pallet.';
         return analysis;
     };
     const activate = index => {
@@ -251,12 +289,13 @@ if (page) {
         for (let i = 0; i < count; i++) addPallet();
         dirty = true;
         activate(firstNew);
-        status.textContent = format(count) + ' pallet ditambahkan. Pallet ' + (firstNew + 1) + ' sedang aktif.';
+        status.textContent = format(count) + ' pallet ditambahkan. Pallet ' + container.children[activeIndex].dataset.position + ' sedang aktif.';
         navigation.focus({preventScroll: true});
     });
     form.addEventListener('submit', event => {
-        const analysis = refresh(), isFinal = event.submitter?.value === 'finalize';
-        if (!analysis.draftValid || (isFinal && !analysis.finalValid)) {
+        const analysis = refresh(), isFinal = event.submitter?.value === 'confirm_all';
+        const isSingle = event.submitter?.value === 'confirm';
+        if (!analysis.draftValid || (isFinal && !analysis.finalValid) || (isSingle && !analysis.pallets[activeIndex].canConfirm)) {
             event.preventDefault();
             const invalid = analysis.pallets.findIndex(pallet => pallet.errors.length || (isFinal && pallet.finalErrors.length));
             if (invalid >= 0) activate(invalid);
@@ -274,11 +313,29 @@ if (page) {
         submitting = true;
         // Keep submitter enabled so native submission includes the action.
     });
+    unconfirm.addEventListener('click', () => {
+        const card = container.children[activeIndex];
+        const action = initial.confirmation[card.dataset.id]?.unconfirm;
+        if (!action || submitting) return;
+        WarehouseAlert.confirm({
+            title: 'Batalkan konfirmasi Pallet ' + card.dataset.position + '?',
+            message: 'Reservasi lokasi dan box yang belum diambil akan dilepas.'
+                + (dirty ? ' Perubahan yang belum disimpan di editor akan dibuang.' : ''),
+            confirmText: 'Batalkan konfirmasi',
+            onConfirm: () => {
+                const undo = byId('pallet-unconfirm-form');
+                undo.action = action;
+                submitting = true;
+                undo.requestSubmit();
+            },
+        });
+    });
     window.addEventListener('beforeunload', event => {
         if (dirty && !submitting) { event.preventDefault(); event.returnValue = ''; }
     });
     const rows = Array.isArray(initial.rows) && initial.rows.length ? initial.rows : [{items: []}];
     rows.forEach(row => addPallet(row));
+    activeIndex = initial.selected ? initial.selected - 1 : rows.findIndex(row => initial.positions[row.id] === initial.active);
     refresh();
 
     const fitWorkspace = () => {

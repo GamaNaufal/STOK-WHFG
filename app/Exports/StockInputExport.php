@@ -2,6 +2,7 @@
 
 namespace App\Exports;
 
+use Generator;
 use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
 use PhpOffice\PhpSpreadsheet\Style\Border;
 use PhpOffice\PhpSpreadsheet\Style\Fill;
@@ -15,18 +16,29 @@ class StockInputExport extends TextSafeExport implements FromCollection, WithHea
     protected $stockInputs;
     protected $groupEndRows = [];
 
-    public function __construct($stockInputs)
+    public function __construct($stockInputs = null)
     {
         $this->stockInputs = $stockInputs;
     }
 
     public function collection()
     {
-        $data = collect();
         $this->groupEndRows = [];
+
+        return collect($this->rows($this->stockInputs, true));
+    }
+
+    public function stream(iterable $inputs): array
+    {
+        return ['title' => 'Input Stok', 'headings' => $this->headings(),
+            'widths' => [12, 10, 18, 16, 24, 12, 12, 22, 48, 22, 24], 'rows' => $this->rows($inputs)];
+    }
+
+    private function rows(iterable $inputs, bool $trackGroupRows = false): Generator
+    {
         $currentRow = 2;
         
-        foreach ($this->stockInputs as $input) {
+        foreach ($inputs as $input) {
             $resolvedBoxLabels = collect((array) ($input->box_id_labels ?? []))->filter()->values();
             if ($resolvedBoxLabels->isEmpty()) {
                 $resolvedBoxIds = collect((array) ($input->box_ids ?? []))->filter()->values();
@@ -50,7 +62,7 @@ class StockInputExport extends TextSafeExport implements FromCollection, WithHea
                     $totalPcsForPart = $items->sum('pcs_quantity');
                     $totalBoxForPart = $items->count();
                     
-                    $data->push([
+                    yield [
                         'Tanggal' => $isFirstRow ? $input->stored_at->format('d/m/Y') : '',
                         'Waktu' => $isFirstRow ? $input->stored_at->format('H:i:s') : '',
                         'Tipe Aksi' => $isFirstRow ? 'Input Stok' : '',
@@ -58,17 +70,17 @@ class StockInputExport extends TextSafeExport implements FromCollection, WithHea
                         'Operator' => $isFirstRow ? ($input->user?->name ?? 'System') : '',
                         'Qty (PCS)' => (int)$totalPcsForPart,
                         'Qty (Box)' => (int)$totalBoxForPart,
-                        'Part Number' => $partNumber ?? '-',
+                        'Part Number' => (string) $partNumber,
                         'ID Box' => $isFirstRow ? $boxIdDisplay : '',
                         'Keterangan' => $isFirstRow ? '-' : '',
                         'Lokasi Simpan' => $isFirstRow ? ($input->warehouse_location ?? '-') : '',
-                    ]);
+                    ];
                     $currentRow++;
                     $isFirstRow = false;
                 }
             } else {
                 $fallbackPart = collect((array) ($input->part_numbers ?? []))->filter()->implode(', ');
-                $data->push([
+                yield [
                     'Tanggal' => $input->stored_at->format('d/m/Y'),
                     'Waktu' => $input->stored_at->format('H:i:s'),
                     'Tipe Aksi' => 'Input Stok',
@@ -80,15 +92,14 @@ class StockInputExport extends TextSafeExport implements FromCollection, WithHea
                     'ID Box' => $boxIdDisplay,
                     'Keterangan' => '-',
                     'Lokasi Simpan' => $input->warehouse_location ?? '-',
-                ]);
+                ];
                 $currentRow++;
             }
             
-            // Track group end row
-            $this->groupEndRows[] = $currentRow - 1;
+            if ($trackGroupRows) {
+                $this->groupEndRows[] = $currentRow - 1;
+            }
         }
-
-        return $data;
     }
 
     public function headings(): array

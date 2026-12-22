@@ -1,0 +1,160 @@
+# Audit performa STOK WHFG
+
+22 Desember 2026 · checkout `Export-plan` · baseline kode `90ebe6d`
+
+Perubahan dibuat di checkout pengembangan yang sudah berisi pekerjaan Perencanaan Pallet Ekspor. Pengukuran memakai fixture sintetis. Database operasional, konfigurasi production, deploy, dan push berada di luar eksekusi ini.
+
+## Hasil prioritas
+
+| Modul atau route | Skenario dan volume | Bukti penyebab dan lokasi kode | Perbaikan | Sebelum | Sesudah | Hasil uji | Status |
+|---|---|---|---|---:|---:|---|---|
+| Audit Trail `audit.index` | Daftar periode penuh, SQLite, 100.000 log | `AuditTrailActivities` mengelompokkan setiap log dua kali sebelum memaginasi. View membuat modal dan memproses snapshot untuk setiap aktivitas tunggal | Hitung log tunggal terpisah dari grup, baca kandidat daftar dalam urutan indeks, pakai total ringkasan untuk filter tanggal, dan muat detail melalui `audit.show` | 3.863 ms | 1.291 ms | 90.001 grup, batas ID halaman sama | Diperbaiki dan terukur |
+| Audit Trail | 1 hari / 30 hari, SQLite, 100.000 log | Filter grup berlaku pada anggota yang cocok dan grup dapat melintasi tanggal | Filter log tunggal langsung, pertahankan anggota grup lengkap | 4.855 / 5.364 ms | 1.092 / 897 ms | 327 / 9.723 grup, batas ID sama | Diperbaiki dan terukur |
+| Audit Trail | Halaman jauh, SQLite, 100.000 log | Urutan global dan total eksak memakai scan dan offset | Pertahankan urutan waktu plus ID, kecilkan kandidat log tunggal | 4.838 ms | 1.229 ms | 90.001 grup, batas ID sama | Diperbaiki dan terukur |
+| Audit Trail | Ringkasan / rincian grup, SQLite, 100.000 log | Kedua jalur menghitung kunci aktivitas dari seluruh histori | Ringkasan pisahkan log tunggal, rincian membatasi tipe kandidat dan memakai PK untuk rekaman tunggal | 1.463 / 404 ms | 578 / 262 ms | Ringkasan sama, rincian dua anggota | Diperbaiki dan terukur |
+| Audit Trail | Pencarian bebas, SQLite, 100.000 log | `AuditTrailSearch` memeriksa JSON historis, deskripsi, operator dan pemetaan box. Pencarian global bersifat substring | Total dan daftar memakai satu agregasi dengan fungsi jendela. Ekspor keyword menampung ID terurut sekali ke berkas sementara | 16.343 ms | 15.706 ms pada iterasi awal | 1.250 aktivitas cocok. Tes pencarian literal, JSON lama, lintas anggota, dan ekspor hasil kosong | Diperbaiki dan terukur |
+| Laporan Pengiriman `reports.withdrawal`, `reports.records?kind=shipments` | Periode penuh, SQLite, 100.000 baris | `ShipmentReportService` menggabungkan atribut box, petugas, lokasi serta catatan sebelum menghitung peristiwa untuk count dan halaman | Pilih kunci peristiwa dan total dengan proyeksi sempit. Agregasi lebar memakai kunci dari halaman terpilih | 4.058 ms | 883 ms | 18.823 peristiwa selesai, batas ID halaman sama | Diperbaiki dan terukur |
+| Laporan Pengiriman | 1 hari / 30 hari, SQLite | Tanggal diterapkan setelah agregasi detail | Rentang SQL pada tanggal sumber yang konstan per peristiwa. Batch legacy tetap difilter berdasarkan tanggal minimum seluruh anggotanya | 3.668 / 3.448 ms | 830 / 884 ms | 68 / 2.033 peristiwa, batas ID sama | Diperbaiki dan terukur |
+| Laporan Pengiriman | Pencarian / halaman jauh, SQLite | Subquery baris penuh dijalankan ulang untuk beberapa filter | Gabungkan kecocokan baris dalam agregasi. Tiap filter tetap boleh cocok pada box berbeda | 4.401 / 4.058 ms | 1.535 / 920 ms | 1.176 / 18.823 peristiwa, nilai pembatas sama | Diperbaiki dan terukur |
+| Laporan Pengiriman | Rincian peristiwa, SQLite | Agregasi seluruh pengiriman untuk mencari satu kunci | Pilih sesi, nomor batch, atau rencana berdasarkan kunci tabel sumber sebelum join | 537 ms | 25 ms | Lima baris box batch cocok | Diperbaiki dan terukur |
+| Ekspor Audit Trail `audit.export` | 2.000 log, SQLite, 3 pengulangan | `get()`, koleksi hasil kedua, autosize dan styling sel menyimpan seluruh workbook di memori | Batch keyset waktu dan ID, staging ID pencarian sekali, XLSX disk-backed dan pemisahan worksheet otomatis | 9.591 ms / 43,1 MiB | 1.756 ms / 3,2 MiB | Workbook dibuka ulang, tipe teks, baris batch serta jumlah kuantitas lulus | Diperbaiki dan terukur |
+| Ekspor Pengiriman | 2.000 baris, SQLite, 3 pengulangan | Generator lama masih menyimpan sel lewat PhpSpreadsheet, PDO MySQL dapat membuffer hasil `cursor()` | Cursor MySQL tanpa buffer, snapshot baca, XLSX disk-backed, tiga sheet dan pembagian sheet bila penuh | 6.861 ms / 56,8 MiB | 2.456 ms / 2,1 MiB | Tiga sheet, ringkasan dan jumlah, tipe tanggal, barcode, pecahan box, serta teks berawalan `=` | Diperbaiki dan terukur |
+| Ekspor Pengiriman | 100.000 baris sumber, MySQL 8.4.3, 3 pengulangan | Waktu query dan produksi XLSX tetap bisa melebihi batas request HTTP | Satu worker khusus dengan status, retry, otorisasi, dan unduhan ulang. Unduhan langsung tersedia | Pengukuran baseline 2.000 baris di atas | 110.337 ms / 2,1 MiB / 10.970.210 byte | XLSX selesai melalui jalur langsung dalam lab. Worker diuji terpisah | Diperbaiki dan terukur |
+| Barang Masuk Lokal dan laporan gudang | `reports.stock-input`, `reports.records`, kedua ekspor | Filter `DATE(stored_at)`, tiga scan KPI, count pagination duplikat, koleksi atau workbook penuh | Rentang timestamp, satu agregasi KPI, gunakan count yang sudah tersedia, ekspor bertahap | 3 query KPI / 2 count untuk total + halaman laporan gudang | 1 query KPI / count dipakai ulang | Uji laporan, posisi waktu, zero padding, arsip dan kuantitas | Diperbaiki tetapi belum terukur |
+| Stock View dan jadwal Delivery Lokal | `stock-view.*`, `delivery.index` dan pembaca stok | Array ID besar dikirim lagi sebagai `NOT IN`. Pengelompokan stok mengurutkan tiap grup untuk mencari dua timestamp | Anti-join SQL untuk orphan tanpa pencarian dan box picking terkunci. Fallback pencarian dibaca bertahap. Ringkas grup dalam satu lintasan | Binding tumbuh mengikuti jumlah box, pengurutan per grup | Anti-join tanpa daftar binding, satu lintasan per grup | Regresi stok, histori, delivery dan penguncian | Diperbaiki tetapi belum terukur |
+| Stok Ekspor | `export.stock.export`, label pemilik | Workbook penuh, pengecekan tabel pada setiap label walau relasi sudah dimuat | Tulis XLSX bertahap, gunakan relasi yang sudah tersedia | Workbook dan pemeriksaan metadata per box | Batch maksimum 500 model beserta relasi per baca | Regresi filter, pemilik, dan workbook | Diperbaiki tetapi belum terukur |
+| Stock Opname | Ekspor Lokal dan Ekspor | Penulis sudah menulis XML bertahap, tetapi kamus string menahan setiap barcode unik dan hanya menulis satu worksheet per kelompok | Batasi string bersama di 8.192 entri. Teks berikutnya ditulis di sel inline. Gunakan writer yang membagi worksheet jika sesi melampaui batas | Kamus bertambah mengikuti barcode unik | Kamus dibatasi, format identitas tetap teks | Regresi ringkasan, scan, pemetaan part dan workbook | Diperbaiki tetapi belum terukur |
+
+Median wall-clock dan tambahan puncak memori PHP berasal dari proses CLI. Skenario daftar dan ringkasan SQLite memakai lima pengulangan, ekspor kecil tiga pengulangan. Memori InnoDB, SQLite native, dan cache OS berada di luar metrik PHP. P95 ditampilkan oleh skrip jika tersedia minimal 20 sampel. Angka mencakup akses SQL dan/atau finalisasi XLSX sesuai skenario, tanpa waktu unduh dari browser. Fixture 100.000 memuat 100.000 audit log dan 100.000 withdrawal dalam batch lima baris, dengan distribusi tanggal, part, dan Redo deterministik. Fixture regresi terpisah mencakup sesi modern, beberapa part dan box, pengiriman Ekspor, arsip, batch legacy, status campuran, dan tanggal lintas tengah malam. Eksekusi lokal berbagi CPU dan I/O dengan proses uji lain, sehingga angka dipakai sebagai indikasi lab.
+
+| Pengukuran tambahan | Data dan hasil |
+|---|---|
+| MySQL 8.4.3, 100.000 baris per sumber | Median daftar periode penuh Audit Trail 19,35 → 7,52 detik dan Pengiriman 24,64 → 1,86 detik. Filter 1 hari Audit Trail 23,48 → 6,27 detik, Pengiriman 24,93 → 1,68 detik. Lima pengulangan per skenario, total dan kunci halaman cocok. Waktu lab bervariasi karena proses lain berjalan pada host Windows yang sama. |
+| MySQL 8.4.3, pencarian dan halaman jauh, 100.000 baris | Median keyword Audit Trail 106,37 → 20,30 detik dan Pengiriman 32,66 → 4,16 detik. Halaman jauh Audit Trail 26,08 → 13,66 detik dan Pengiriman 17,38 → 3,81 detik. Lima pengulangan, total dan kunci pembatas halaman sama. Pencarian JSON global masih mahal. |
+| MySQL 8.4.3, ringkasan historis, 100.000 baris | Sampel ringkasan terpisah Audit Trail 5,96 → 9,11 detik dan Pengiriman 1,02 → 1,95 detik. Total historis cocok. Waktu ringkasan mandiri ini lebih tinggi dalam pengukuran lab yang berbagi beban. Daftar Audit Trail sekarang menggunakan kembali total ringkasan untuk filter tanggal. Ringkasan menyeluruh masih perlu profiling sebelum memakai proyeksi histori persisten. |
+| MySQL 8.4.3, 10.000 baris, ekspor paralel | Median daftar + ringkasan + operator Pengiriman 459 ms saat idle dan 521 ms saat proses lain menulis XLSX, naik sekitar 14%. Kedua kondisi menghasilkan 1.882 peristiwa, 112.920 PCS historis, satu operator. Satu klien daftar dan satu proses ekspor, lima pengulangan. |
+| SQLite 3.53.2 berbasis file, 1.000.000 baris per sumber | Satu pengukuran setelah perbaikan untuk filter 15 Juli 2026. Audit Trail 9,49 detik dengan 2.507 aktivitas, Pengiriman 7,64 detik dengan 519 peristiwa. Kedua jumlah cocok dengan perhitungan independen dari pola fixture. Pengukuran MySQL skala ini dihentikan saat pembuatan fixture pada host lab berjalan terlalu lama. Perbandingan baseline MySQL dan SQLite dilakukan pada 100.000 baris. |
+| Batas worksheet | 1.048.577 baris data sintetis, 3 kolom. Workbook selesai dalam 121,4 detik dan berukuran 16.234.131 byte. Zip dibuka ulang dan 1.048.579 baris, termasuk dua header, terhitung dari dua worksheet. Penulis memakai tambahan sekitar 0,3 MiB heap PHP. Uji ini mengukur penulis tanpa SQL. |
+| Runtime | PHP 8.3.33, Laravel 12.53.0, Laravel Excel 3.1.67, PhpSpreadsheet 1.30.2, Node 22.23.2, Vite 7.3.7 dan MySQL lab 8.4.3. Konfigurasi antrean laporan memakai driver database khusus. |
+| Chrome headless, HTTP loopback dan 10.000 baris per sumber | Audit Trail 326.744 → 194.945 byte HTML, 3.295 → 1.245 node DOM dan 50 → 0 modal. Median TTFB 2.828 → 2.239 ms, DOM interaktif 3.090 → 2.554 ms, 19 request termasuk aset. Pengiriman 93.007 byte dan 641 node tetap, median TTFB 2.510 → 2.086 ms, DOM interaktif 2.748 → 2.390 ms, 23 request termasuk aset. Tiga pengulangan, login melalui rute biasa, 50 aktivitas audit dan 15 peristiwa pengiriman. Uji viewport 390 piksel membuka rincian dengan Enter dan memastikan tautan kembali mempertahankan kata kunci. |
+
+Regresi akhir Laravel lulus **901 tes dengan 10.443 assertion**. Seluruh 107 file tes dibagi ke tiga proses SQLite in-memory untuk eksekusi ulang. Suite awal menemukan tujuh kegagalan. Koreksi meliputi satu tanggal ekstra dalam seri throughput singkat, antarmuka detail Audit Trail dan dashboard yang dimuat saat dibuka, isolasi binder workbook, serta perbandingan seed sebelum/sesudah memakai model yang sama-sama sudah dibaca ulang dari penyimpanan. Regresi terarah setelah koreksi lulus 117 tes dengan 1.771 assertion.
+
+Regresi terarah di MySQL 8.4.3 lulus 20 tes dengan 279 assertion. Runner memakai schema sintetis terpisah. Build Vite dan 192 tes frontend lulus. Sandbox Windows membatasi pembacaan fixture unduhan saat menjalankan PHPUnit, sehingga suite yang membaca XLSX dijalankan dengan lingkungan uji eksplisit di luar sandbox.
+
+Log terukur tersedia di `storage/logs/perf-*.jsonl` pada workspace pengujian. File ini tidak mengandung log operasional atau payload produksi.
+
+### Definisi dan konsistensi
+
+- Audit Trail menampilkan satu aktivitas, bisa berisi beberapa rekaman. Filter tipe, aksi, petugas dan tanggal bisa cocok pada satu anggota, dan kata kunci pada anggota lain. Ekspor tanpa kata kunci mempertahankan aturan pemilihan rekaman individu. Ekspor dengan kata kunci menyertakan seluruh anggota aktivitas yang cocok. Urutan turun memakai waktu dan ID. Detail memuat snapshot lama/baru melalui rute berizin yang sudah ada. Render utama hanya memerlukan kolom ringkas.
+- Satu baris Laporan Pengiriman adalah peristiwa. Lokal memakai sesi penyelesaian, batch legacy, atau satu withdrawal tanpa batch. Ekspor memakai satu pallet plan yang telah selesai. Tanggal Lokal memakai `completed_at` sesi bila ada, jika kosong memakai waktu withdrawal minimum. Tanggal Ekspor memakai `completed_at` pallet plan. Ringkasan historis tetap per lingkup, tabel memakai filter. PCS bersumber dari withdrawal aktual, item picking untuk fallback tanpa withdrawal, dan snapshot fulfillment Ekspor. Netto hanya menjumlahkan lini selesai, Redo dipisahkan. Satu baris box dapat merepresentasikan baris legacy dengan kuantitas pecahan. Indeks unik sesi dan box menjaga join picking dan withdrawal satu-ke-satu. Part dipisahkan secara biner untuk menjaga beda kapitalisasi. Rincian dipilih menurut kunci sumber sebelum join dan ekspor berurutan konsisten.
+- Ekspor memakai snapshot baca sepanjang pekerjaan. MySQL/MariaDB memakai transaksi `REPEATABLE READ, READ ONLY` saat tidak ada transaksi aktif. Snapshot diambil saat job mulai, dengan filter saat pengguna mengajukan. Worker tidak mengambil kunci inventory. File diterbitkan setelah XLSX lengkap melalui rename di direktori privat yang sama. Audit tetap ditulis lengkap dalam transaksi asal.
+- Penulis XLSX memakai string inline agar jumlah nilai unik tidak menentukan ukuran heap. PhpSpreadsheet membaca string inline sebagai objek teks, dengan isi yang sama saat dibuka di Excel. Header, tanggal, jenis data, judul tiga sheet pengiriman, dan freeze pane dipertahankan. Border per grup dan autosize pada ekspor Audit Trail dan Barang Masuk diganti lebar kolom tetap. Setiap sheet menulis maksimal 1.048.576 baris termasuk header, dengan header yang diulang di sheet lanjutan.
+
+### Indeks
+
+MySQL 8.4.3 `EXPLAIN ANALYZE` untuk lookup header audit legacy pada 100.000 log memilih range scan PRIMARY. Uji kandidat `(type, action, id)` masih memeriksa 50.000 baris melalui PRIMARY, median lookup 242 → 233 ms, dan waktu batch 250 insert 115 → 124 ms. DDL lab membutuhkan 3,8 detik. Kandidat tidak dimasukkan ke migration karena rencana tetap sama dan biaya tulis meningkat. Migration audit performa hanya menambah tabel baru `report_exports` dengan indeks owner/status dan kedaluwarsa. Tabel histori tetap memakai indeks yang ada.
+
+## Inventaris dan checklist cakupan
+
+`php artisan route:list --json` menghasilkan **299 rute dalam 46 kelompok aksi**, termasuk 8 rute antrean baru dan 3 rute closure framework. Semua kelompok dipetakan dan diperiksa secara statis pada entry point dan dependensi relevan. Tanda centang menunjukkan cakupan baca kode. Pengujian berukuran besar dicatat terpisah di tabel pengukuran.
+
+| Cek | Grup aksi | Rute | Pemeriksaan dan hasil |
+|---|---|---:|---|
+| ✓ | AuditController | 3 | Daftar, dropdown petugas, detail dan ekspor dioptimalkan. |
+| ✓ | AuthController | 3 | Login, logout, redirect/session, biaya tetap terhadap ukuran histori. |
+| ✓ | Closure framework | 3 | Health check dan penyimpanan lokal framework. File antrean berada di direktori privat dengan unduhan melalui controller. |
+| ✓ | DashboardController | 2 | Dashboard per lingkup, detail AJAX, KPI dan histori. Daftar detail dibatasi. Perbaiki bucket throughput periode singkat agar berhenti pada tanggal akhir filter sesuai tes regresi. Ekspor dashboard tetap materialisasi, dicatat di bawah. |
+| ✓ | DeliveryAnnouncementController | 7 | Daftar dipaginasi. Audiens dan status di layanan bersama, tidak menggunakan cache lintas pengguna. |
+| ✓ | DeliveryAssignController | 7 | Pencarian pallet, preview, assignment existing dan box baru. Kandidat memakai stok aktif, operasi tulis dan validasi kunci dipertahankan. |
+| ✓ | DeliveryOrderController | 12 | Jadwal, input, approval, split, restore, arsip. Filter lock box di sisi SQL, risiko beban planner dicatat. |
+| ✓ | DeliveryPickController | 18 | Start, verifikasi, scan final, penyelesaian, Redo, issue, lock dan cetak. Perhitungan exact, lock lingkup, dan audit transaksi dipertahankan. |
+| ✓ | ExpiredBoxController | 10 | Expired, warning, QA, packing, penerimaan, trace dan print Lokal. Lihat temuan housekeeping. |
+| ✓ | ExpiredBoxTransactionController | 5 | Review anggota, scan, tahap atomik dan print. Membaca anggota transaksi yang dipilih. |
+| ✓ | ExpiredBoxWorkspaceController | 9 | Ekspor expired, proses multi-box dan trace. Daftar riwayat dipaginasi, mutasi lingkup berbeda. |
+| ✓ | ExportCustomerController | 9 | Master Customer, opsi customer/alamat, arsip/restore. Daftar dipaginasi dan lookup dibatasi. |
+| ✓ | ExportCustomerStockController | 7 | Reservasi customer, pengecualian, legacy review, link delivery. Tidak menyatukan stok customer ke cache global. |
+| ✓ | ExportDeliveryPlanController | 13 | Daftar 15, formulir, template, impor Excel, revisi, cetak dan penghapusan. Impor memakai batas file/grid dan validasi sebelum transaksi. |
+| ✓ | ExportFulfillmentActionController | 8 | Revisi, kurangi, siap, reopen, selesaikan dan batal. Checkout pengguna berisi revisi aktif pada alur ini. |
+| ✓ | ExportFulfillmentController | 3 | Kalender satu bulan, antrean per delivery, rincian box 25. Risiko agregasi sebelum filter kalender dicatat. |
+| ✓ | ExportMovePalletController | 4 | Lookup pallet/lokasi, pindah dengan klaim lokasi layanan. |
+| ✓ | ExportNotFullController | 4 | Detail, persiapan, approval/reject, validasi persetujuan dan picking tetap. |
+| ✓ | ExportPalletMergeController | 4 | Preview, merge dan hasil. Query/lock batch mengikuti pallet yang diseleksi. |
+| ✓ | ExportPalletPlanController | 7 | Daftar 15, simulasi stok 100, simpan, konfirmasi dan reopen. Katalog dan pilihan lokasi merupakan kandidat payload besar. |
+| ✓ | ExportPalletPrintController | 4 | Detail dan label pallet fisik/rencana, data dipilih per pallet. |
+| ✓ | ExportPickingController | 6 | Picking helper, seek, scan, pengembalian. Ringkasan per pallet dan validasi stok dalam transaksi layanan. |
+| ✓ | ExportPickingIssueController | 2 | Approval issue dan koreksi input. Kunci status dan data transaksi dipertahankan. |
+| ✓ | ExportPlanPrintController | 3 | Cetak delivery, semua pallet atau satu pallet. Ukuran mengikuti dokumen yang dicetak. |
+| ✓ | ExportReceivingTransactionController | 12 | Batch receipt, rekomendasi, start picking, legacy dan cetak. Data terikat batch/pallet. |
+| ✓ | ExportStockAdminController | 11 | Detail, histori, koreksi, batas dan penghapusan pallet/box. Batch dan lock dipertahankan. |
+| ✓ | ExportStockController | 4 | Daftar box/pallet dipaginasi, AJAX, ekspor dan label pemilik dioptimalkan. |
+| ✓ | ExportStockReceivingController | 12 | Batch, scan part/box, process dan placement. Performa tertinggi bergantung jumlah anggota batch dan write lock. |
+| ✓ | FeatureAccessController | 2 | Matriks dan versi izin. Hak ekspor job mengikuti grant unduh yang sama. |
+| ✓ | MasterLocationController | 12 | Lokasi Lokal/Ekspor, pencarian, pagination, uniqueness dan okupansi. |
+| ✓ | MergePalletController | 3 | Preview/search dan merge Lokal, operasi atomik pada pallet terpilih. |
+| ✓ | MovePalletController | 3 | Pencarian dan relokasi Lokal. Validasi dan kunci lokasi. |
+| ✓ | NotFullBoxRequestController | 5 | Pengajuan, antrean dan keputusan Lokal. Proses memilih berdasarkan konteks transaksi dan izin. |
+| ✓ | PartSettingController | 7 | Master part, lookup, pemetaan dan arsip. Daftar dipaginasi dan riwayat dipertahankan. |
+| ✓ | ProfileController | 2 | Pembacaan dan mutasi profil tunggal, audit. |
+| ✓ | ReportController | 5 | Route lama shipment meneruskan ke service yang sama. Daftar/ekspor Barang Masuk Lokal dioptimalkan. |
+| ✓ | ReportExportController | 8 | Pengajuan, status, retry dan unduhan privat untuk dua jenis ekspor. |
+| ✓ | ShipmentReportController | 2 | Rincian dan ekspor satu peristiwa. Indeks masuk daftar didaftarkan melalui controller laporan. |
+| ✓ | StockBoxMoveBatchController | 6 | Tujuan, preview dan konfirmasi Lokal/Ekspor. Validasi batch, locking dan snapshot audit. |
+| ✓ | StockInputController | 9 | Form, barcode, lookup, label dan penerimaan, opsi dibatasi sesuai alur. |
+| ✓ | StockOpnameController | 14 | Dua lingkup. Daftar dan histori dipaginasi, hasil XLSX bertahap, kontrol pembekuan dan idempotensi tetap. |
+| ✓ | StockPalletLabelController | 2 | Label satu pallet dan tombol label, ukuran sesuai pallet. |
+| ✓ | StockViewController | 14 | Halaman, API, histori, mutasi dan ekspor. Kurangi binding dan sort, materialisasi browser/Excel lama masih ada. |
+| ✓ | StockWithdrawalController | 3 | Pembacaan stok, preview dan histori. Mutasi pengeluaran terjadi melalui picking. |
+| ✓ | UserController | 7 | Daftar dan administrasi akun, search/pagination, deaktif alih-alih hapus histori. |
+| ✓ | WarehouseReportController | 3 | Laporan receipt, stok, fulfillment dan return, total dan ekspor dioptimalkan. |
+
+`BoxController` tidak mendapat rute dalam inventaris runtime. Tidak ditemukan rute ROP mandiri. Kesiapan stok, kekurangan part/box dan cadangan tercakup di stok, dashboard, delivery Lokal dan fulfillment Ekspor. Tidak ada API publik terpisah pada registrasi rute. Endpoint `api.locations.*` dan `api.stock.*` tercakup bersama pemilik controller. Import pengiriman adalah `export.delivery-plans.import-excel`. Unduhan yang diperiksa meliputi Audit Trail, shipment (daftar/rincian), Barang Masuk, records, operasional/dashboard, stok Lokal (tiga bentuk), Stok Ekspor, Stock Opname dua lingkup, template import, cetak palet/label, surat QA/packing, picklist PDF, dan cetak rencana/receipt/fulfillment.
+
+### Proses latar belakang
+
+| Cek | Proses | Jadwal dan pemeriksaan |
+|---|---|---|
+| ✓ | `delivery:expire-verifications` | Setiap menit, batch ID sesi, validasi ulang dan kunci lingkup sebelum batal. |
+| ✓ | `expired-box:sync-statuses` | Setiap menit untuk Lokal dan Ekspor. Filter lingkup aktif dan pembekuan stok, chunk baca, proses mutasi hanya pada kandidat yang berubah. |
+| ✓ | `expired-box:send-summary` | 07.00 WIB, ringkasan dua lingkup dan penerima supervisi. Pengiriman email production tidak dijalankan dalam lab. |
+| ✓ | `reports:export-work`, `GenerateReportExport` | Worker opsional untuk antrean database khusus. Terverifikasi start, deduplikasi, kegagalan akses, retry, file privat dan otorisasi unduh ulang. |
+| ✓ | `reports:export-prune` | Setiap jam dan dapat dijalankan manual. Tandai job kedaluwarsa, hapus file yang lewat retensi, bersihkan file sementara tertinggal. |
+| ✓ | Command manual | `locations:sync`, purge penyelesaian, diagnosis Stock Input dan cek konkurensi dipetakan. Command housekeeping production tidak dijalankan. |
+
+## Temuan tersisa dan batas verifikasi
+
+| Area | Bukti dan pekerjaan tersisa | Status |
+|---|---|---|
+| Stock View Lokal lebih dari 100.000 box | `buildStockItems` masih membentuk satu himpunan kanonis dan menyusun daftar HTML serta semua istilah pencarian untuk browser. Optimasi binding, orphan dan sort sudah diterapkan. Tiga workbook stok Lokal menulis XLSX bertahap setelah koleksi sumber disusun. Mengganti bentuk sumber memerlukan kesetaraan case, legacy pallet, canonical box, filter riwayat dan pemilihan batch lintas halaman sebelum pagination server diterapkan. | Temuan sebagian diperbaiki. Uji skala dan perubahan dataset browser tertunda |
+| Dashboard, laporan operasional, dan kalender fulfillment | `OperationalDashboardService::rows` dan `OperationalReportService::build` masih mengumpulkan dataset ekspor. Transisi ke streaming perlu mempertahankan semua sheet analitik, kelompok waktu dan total per lingkup. Kalender fulfillment membatasi satu bulan pada query overview, volume terbesar per bulan belum tersedia untuk profiling. | Diperiksa. Optimasi lanjutan belum terverifikasi |
+| Pencarian substring dan halaman jauh | JSON bersarang dan pencarian literal pada audit secara global tetap membaca dokumen relevan. `LIKE '%…%'` dan exact offset memiliki biaya tumbuh dengan histori. Uji kandidat indeks audit tidak menunjukkan perubahan rencana. | Diperiksa. Biaya tersisa |
+| Stock Opname | Writer eksisting dibatasi kamus string. Sesi yang melampaui batas Excel memakai writer pembagi worksheet. Snapshot awal/akhir, agregat per part dan transaksi freeze perlu benchmark terpisah pada salinan yang merepresentasikan stok aktif. | Diperbaiki. Eksekusi sesi Stock Opname di atas batas satu sheet belum terverifikasi |
+| Picking, lokasi, expiry | Planner mengelompokkan kandidat, lalu mencoba kombinasi jumlah utuh. Perubahan algoritma dapat memengaruhi urutan FIFO dan pemenuhan exact. Scheduler Lokal membaca kandidat dalam 500 baris dan mengunci hanya saat status perlu berubah. Status dan ambang umur kalendar tidak diubah tanpa data uji skala dan rekonsiliasi. | Diperiksa. Uji beban transaksi belum terverifikasi |
+| Shared cache dan frontend | Role diputuskan pada layanan akses, layout memiliki cache 30 detik untuk badge nonotorisasi. Audit/Shipment tidak memakai cache data historis lintas pengguna. Loader laporan sudah membatalkan request yang diganti dan menolak respons lama. TTFB dan DOM sudah dibandingkan dengan Chrome headless 10.000 baris. Transfer XLSX di jaringan dan TTFB browser pada volume production belum diukur. | Diperiksa dan terukur di loopback |
+| Infrastruktur production | Docker CLI tidak tersedia dalam checkout ini. Konfigurasi contoh menggunakan queue database, template deployment menyebut worker opsional, dan versi MySQL lab 8.4.3. Jumlah baris production, log proxy/worker, waktu jaringan, disk tmp, topologi storage dan waktu lock di production tidak diukur. | Terhambat oleh ketiadaan akses production dalam ruang lingkup |
+
+## Menjalankan ulang dan menerapkan di staging
+
+```powershell
+php -d memory_limit=768M scripts/benchmark-performance.php 100000 5
+php -d memory_limit=768M scripts/benchmark-performance.php 2000 3 audit
+php -d memory_limit=768M scripts/benchmark-performance.php 2000 3 shipment
+php -d memory_limit=128M scripts/benchmark-performance.php 1048577 1 workbook
+php -d memory_limit=768M scripts/benchmark-performance.php 100000 5 '' mysql-lab
+php -d memory_limit=512M scripts/benchmark-performance.php 100000 5 index mysql-lab
+php -d memory_limit=256M scripts/benchmark-performance.php 10000 5 concurrent mysql-lab
+$env:WHFG_PERF_CASES = 'audit-list-day,shipment-list-day'
+php -d memory_limit=384M scripts/benchmark-performance.php 1000000 1 '' sqlite-file
+Remove-Item Env:WHFG_PERF_CASES
+php vendor/bin/phpunit
+node --test tests/Frontend/*.test.js
+npm run build
+```
+
+Mode `mysql-lab` membutuhkan instance khusus MySQL pada loopback port 43389 dengan datadir terpisah. Skrip tidak memakai kredensial aplikasi, membuat nama schema acak berawalan `whfg_perf_`, lalu menghapus schema miliknya. Jalankan baseline dari kode `90ebe6d` menggunakan skrip dan dataset yang sama di lingkungan terisolasi. Mode `concurrent` memakai satu proses ekspor dan satu proses daftar laporan pada schema sintetis yang sama. Mode `workbook` memverifikasi penulis dan pembagian worksheet tanpa database. Mode `sqlite-file` memakai file sementara agar fixture skala besar tidak harus muat di RAM. `WHFG_PERF_CASES` membatasi pengukuran ke skenario yang disebutkan.
+
+1. Di staging, terapkan migration `2026_12_22_000002_create_report_exports` setelah backup dan verifikasi status migration. Legacy download tetap berfungsi dengan `REPORT_EXPORT_QUEUE_ENABLED=false`.
+2. Sediakan satu worker khusus yang disupervisi untuk membatasi konkurensi. Worker dan web perlu memakai database/cache yang sama serta volume privat yang sama untuk `storage/app/private/report-queue`. Sisakan kapasitas disk untuk XML sementara dan XLSX akhir. Pada Linux, jalankan worker dengan dukungan PCNTL untuk timeout. Timeout 900 detik dan `retry_after` 960 detik pada koneksi antrean khusus.
+3. Di staging, aktifkan `REPORT_EXPORT_QUEUE_ENABLED=true`, perbarui cache konfigurasi sesuai deployment, lalu jalankan `php artisan reports:export-work`. Tombol persiapan latar belakang tersedia setelah heartbeat worker tercatat. Pembatalan request HTTP daftar tidak memengaruhi job. Status tersedia melalui tautan setelah pengajuan. File dapat diunduh ulang selama 24 jam dan retry tersedia selama catatan gagal masih berlaku. Scheduler menjalankan `reports:export-prune` setiap jam.
+4. Cocokkan hasil tiga sheet dengan data acuan pada role supervisi, akses yang dicabut, scope Lokal/Ekspor, serta request laporan normal ketika worker berjalan. Pantau durasi antrean, durasi query, penggunaan disk, CPU, RAM dan latensi laporan. Hasil lab tidak memberi batas waktu aman untuk perangkat dan volume staging yang berbeda.
+5. Untuk rollback, nonaktifkan flag dan pertahankan worker sampai antrean selesai atau sudah ditangani. Bersihkan file dengan `reports:export-prune` sesuai retensi dan verifikasi antrean kosong. Pulihkan patch performa sebagai satu unit setelah membedakan perubahan pengguna pada branch. Migration antrean reversibel. Rollback tabel menghapus status permintaan antrean, sehingga dilakukan setelah status dan file tidak diperlukan lagi. Audit, delivery dan inventory berada pada tabel asal.
