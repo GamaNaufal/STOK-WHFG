@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Services\DeliveryAnnouncementService;
+use App\Services\DeliveryPickingPlanner;
 use App\Models\Box;
 use App\Models\DeliveryIssue;
 use App\Models\DeliveryOrder;
@@ -39,7 +40,8 @@ class DeliveryPickController extends Controller
     public function __construct(
         private readonly LocationAssignmentService $locationAssignmentService,
         private readonly PalletNumberService $palletNumberService,
-        private readonly PickingVerificationActivityService $verificationActivityService
+        private readonly PickingVerificationActivityService $verificationActivityService,
+        private readonly DeliveryPickingPlanner $pickingPlanner
     ) {}
 
     private function unavailableBoxScanMessage(Box $box, bool $finalScan): string
@@ -72,19 +74,6 @@ class DeliveryPickController extends Controller
         if (! in_array($user->role, ['admin', 'admin_warehouse'], true)) {
             abort_unless((int) $session->created_by === (int) $user->id, 403);
         }
-    }
-
-    private function applyStoredLocationExistsFilter($query)
-    {
-        return $query->whereExists(function ($sub) {
-            $sub->select(DB::raw(1))
-                ->from('pallet_boxes')
-                ->join('pallets', 'pallets.id', '=', 'pallet_boxes.pallet_id')
-                ->join('stock_locations', 'stock_locations.pallet_id', '=', 'pallets.id')
-                ->whereColumn('pallet_boxes.box_id', 'boxes.id')
-                ->whereNull('pallets.deleted_at')
-                ->where('stock_locations.warehouse_location', '!=', 'Unknown');
-        });
     }
 
     private function resolveStoredPalletForBox(int $boxId, bool $lockRows = false): ?Pallet
@@ -141,46 +130,6 @@ class DeliveryPickController extends Controller
         }
     }
 
-    private function getVerificationActiveLockedBoxIds(): array
-    {
-        return DB::table('delivery_pick_items')
-            ->join('delivery_pick_sessions', 'delivery_pick_sessions.id', '=', 'delivery_pick_items.pick_session_id')
-            ->whereIn('delivery_pick_sessions.status', self::ACTIVE_LOCK_STATUSES)
-            ->pluck('delivery_pick_items.box_id')
-            ->map(fn ($id) => (int) $id)
-            ->unique()
-            ->values()
-            ->all();
-    }
-
-    private function buildVerificationActiveLockedPoolsByOrderPart(): array
-    {
-        $rows = DB::table('delivery_pick_items')
-            ->join('delivery_pick_sessions', 'delivery_pick_sessions.id', '=', 'delivery_pick_items.pick_session_id')
-            ->join('boxes', 'boxes.id', '=', 'delivery_pick_items.box_id')
-            ->whereIn('delivery_pick_sessions.status', self::ACTIVE_LOCK_STATUSES)
-            ->select(
-                'delivery_pick_sessions.delivery_order_id',
-                'delivery_pick_items.part_number',
-                'delivery_pick_items.pcs_quantity',
-                'boxes.is_not_full'
-            )
-            ->orderBy('delivery_pick_items.id', 'asc')
-            ->get();
-
-        $pools = [];
-        foreach ($rows as $row) {
-            $orderId = (int) $row->delivery_order_id;
-            $partNumber = (string) $row->part_number;
-            $pools[$orderId][$partNumber][] = [
-                'qty' => (int) $row->pcs_quantity,
-                'is_not_full' => (bool) $row->is_not_full,
-            ];
-        }
-
-        return $pools;
-    }
-
     private function hasPendingAdditionalNotFullRequestForOrder(int $orderId, bool $lockRows = false): bool
     {
         $query = NotFullBoxRequest::where('delivery_order_id', $orderId)
@@ -200,63 +149,6 @@ class DeliveryPickController extends Controller
         }
     }
 
-    private function buildVerificationFifoPoolsByPart(): array
-    {
-        $lockedBoxIds = $this->getVerificationActiveLockedBoxIds();
-
-        $rowsQuery = DB::table('boxes')
-            ->whereNull('boxes.deleted_at')
-            ->where('boxes.is_withdrawn', false)
-            ->where(function ($q) {
-                \App\Models\Box::applyUsableExpiryFilter($q, 'boxes');
-            })
-            ->whereNull('boxes.assigned_delivery_order_id')
-            ->when(! empty($lockedBoxIds), function ($q) use ($lockedBoxIds) {
-                $q->whereNotIn('boxes.id', $lockedBoxIds);
-            })
-            ->orderBy('boxes.created_at', 'asc')
-            ->select('boxes.part_number', 'boxes.pcs_quantity', 'boxes.is_not_full');
-
-        $rows = $this->applyStoredLocationExistsFilter($rowsQuery)->get();
-
-        $pools = [];
-        foreach ($rows as $row) {
-            $pools[$row->part_number][] = [
-                'qty' => (int) $row->pcs_quantity,
-                'is_not_full' => (bool) $row->is_not_full,
-            ];
-        }
-
-        return $pools;
-    }
-
-    private function buildVerificationReservedPoolsByOrderPart(): array
-    {
-        $rowsQuery = DB::table('boxes')
-            ->whereNull('boxes.deleted_at')
-            ->where('boxes.is_withdrawn', false)
-            ->where(function ($q) {
-                \App\Models\Box::applyUsableExpiryFilter($q, 'boxes');
-            })
-            ->whereNotNull('boxes.assigned_delivery_order_id')
-            ->orderBy('boxes.created_at', 'asc')
-            ->select('boxes.assigned_delivery_order_id', 'boxes.part_number', 'boxes.pcs_quantity', 'boxes.is_not_full');
-
-        $rows = $this->applyStoredLocationExistsFilter($rowsQuery)->get();
-
-        $pools = [];
-        foreach ($rows as $row) {
-            $orderId = (int) $row->assigned_delivery_order_id;
-            $partNumber = (string) $row->part_number;
-            $pools[$orderId][$partNumber][] = [
-                'qty' => (int) $row->pcs_quantity,
-                'is_not_full' => (bool) $row->is_not_full,
-            ];
-        }
-
-        return $pools;
-    }
-
     public function verificationIndex()
     {
         $this->verificationActivityService->expireDue();
@@ -272,139 +164,28 @@ class DeliveryPickController extends Controller
             ->get();
 
         $currentUserId = (int) Auth::id();
-        $globalActiveSession = DeliveryPickSession::with('creator')
+        $globalActiveSession = DeliveryPickSession::with(['creator', 'items'])
             ->whereIn('status', self::ACTIVE_LOCK_STATUSES)
             ->orderByDesc('updated_at')
             ->orderByDesc('id')
             ->first();
 
-        $fifoPools = $this->buildVerificationFifoPoolsByPart();
-        $reservedPools = $this->buildVerificationReservedPoolsByOrderPart();
-        $lockedPools = $this->buildVerificationActiveLockedPoolsByOrderPart();
-        $partSettings = PartSetting::pluck('qty_box', 'part_number');
+        $plans = $this->pickingPlanner->plansFor($orders, $globalActiveSession);
+        $pendingApprovalOrderIds = NotFullBoxRequest::whereIn('delivery_order_id', $orders->modelKeys())
+            ->where('status', 'pending')->pluck('delivery_order_id')->flip();
 
-        $orders->each(function ($order) use (&$fifoPools, $reservedPools, $lockedPools, $partSettings, $globalActiveSession, $currentUserId) {
-            $totalBoxesToPick = 0;
-            $isReadyToPick = true;
-            $hasPendingAdditionalApproval = $this->hasPendingAdditionalNotFullRequestForOrder((int) $order->id);
-
+        $orders->each(function ($order) use ($plans, $pendingApprovalOrderIds, $globalActiveSession, $currentUserId) {
+            $plan = $plans[$order->id];
+            $hasPendingAdditionalApproval = $pendingApprovalOrderIds->has($order->id);
             $hasGlobalLock = $globalActiveSession !== null;
             $isActiveOrder = $hasGlobalLock && (int) $globalActiveSession->delivery_order_id === (int) $order->id;
             $isOwner = $isActiveOrder && (int) $globalActiveSession->created_by === $currentUserId;
-            $ownerName = $hasGlobalLock ? trim((string) optional($globalActiveSession->creator)->name) : '';
 
-            foreach ($order->items as $item) {
-                $requiredQty = max(0, (int) $item->quantity - (int) $item->fulfilled_quantity);
-                if ($requiredQty <= 0) {
-                    continue;
-                }
-
-                $partNumber = (string) $item->part_number;
-                $reservedPool = $reservedPools[$order->id][$partNumber] ?? [];
-                $lockedPool = $lockedPools[$order->id][$partNumber] ?? [];
-                $pool = $fifoPools[$partNumber] ?? [];
-
-                $qtyPerBox = (int) ($partSettings[$partNumber] ?? 0);
-                if ($qtyPerBox > 0) {
-                    $fullBoxNeeded = intdiv($requiredQty, $qtyPerBox);
-                    $needsNotFull = ($requiredQty % $qtyPerBox) > 0;
-                    $totalBoxesToPick += $fullBoxNeeded + ($needsNotFull ? 1 : 0);
-
-                    $fullAvailable = 0;
-                    $hasNotFull = false;
-
-                    foreach (array_merge($reservedPool, $lockedPool) as $entry) {
-                        $entryQty = (int) ($entry['qty'] ?? 0);
-                        $entryIsNotFull = (bool) ($entry['is_not_full'] ?? false) || $entryQty < $qtyPerBox;
-
-                        if ($entryIsNotFull) {
-                            $hasNotFull = true;
-                        } elseif ($entryQty === $qtyPerBox) {
-                            $fullAvailable++;
-                        }
-                    }
-
-                    $fullMissing = max(0, $fullBoxNeeded - $fullAvailable);
-                    $poolIndex = 0;
-                    while (($fullMissing > 0 || ($needsNotFull && ! $hasNotFull)) && isset($pool[$poolIndex])) {
-                        $entry = $pool[$poolIndex];
-                        $entryQty = (int) ($entry['qty'] ?? 0);
-                        $entryIsNotFull = (bool) ($entry['is_not_full'] ?? false) || $entryQty < $qtyPerBox;
-
-                        if ($fullMissing > 0 && ! $entryIsNotFull && $entryQty === $qtyPerBox) {
-                            $fullMissing--;
-                            array_splice($pool, $poolIndex, 1);
-
-                            continue;
-                        }
-
-                        if ($needsNotFull && ! $hasNotFull && $entryIsNotFull) {
-                            $hasNotFull = true;
-                            array_splice($pool, $poolIndex, 1);
-
-                            continue;
-                        }
-
-                        $poolIndex++;
-                    }
-
-                    if ($fullMissing > 0 || ($needsNotFull && ! $hasNotFull)) {
-                        $isReadyToPick = false;
-                    }
-
-                    $fifoPools[$partNumber] = $pool;
-
-                    continue;
-                }
-
-                $reservedForOrder = 0;
-                foreach (array_merge($reservedPool, $lockedPool) as $box) {
-                    $reservedForOrder += (int) ($box['qty'] ?? 0);
-                }
-
-                $remainingNeeded = max(0, $requiredQty - $reservedForOrder);
-                $takenFromFifo = 0;
-                $selectedFifoBoxes = 0;
-
-                $poolIndex = 0;
-                while ($remainingNeeded > 0 && isset($pool[$poolIndex])) {
-                    $box = $pool[$poolIndex];
-                    $nextBoxQty = (int) ($box['qty'] ?? 0);
-                    $isNotFull = (bool) ($box['is_not_full'] ?? false);
-
-                    if ($nextBoxQty <= $remainingNeeded || $isNotFull) {
-                        $takenFromFifo += $nextBoxQty;
-                        $remainingNeeded -= $nextBoxQty;
-                        $selectedFifoBoxes++;
-                        array_splice($pool, $poolIndex, 1);
-                    } else {
-                        $poolIndex++;
-                    }
-                }
-
-                $fifoPools[$partNumber] = $pool;
-
-                $strictFulfillable = min($requiredQty, $reservedForOrder + $takenFromFifo);
-                if ($strictFulfillable < $requiredQty) {
-                    $isReadyToPick = false;
-                }
-
-                $totalBoxesToPick += count($reservedPool) + count($lockedPool) + $selectedFifoBoxes;
-            }
-
-            $order->total_box_to_pick = $totalBoxesToPick;
+            $order->total_box_to_pick = $plan['box_count'];
             $order->has_pending_additional_approval = $hasPendingAdditionalApproval;
-
-            if ($hasPendingAdditionalApproval) {
-                $order->is_ready_to_pick = false;
-                $order->readiness_reason = 'Pending approval box not full';
-            } elseif ($hasGlobalLock && ! $isOwner) {
-                $order->is_ready_to_pick = false;
-                $order->readiness_reason = null;
-            } else {
-                $order->is_ready_to_pick = $isReadyToPick || $isOwner;
-                $order->readiness_reason = null;
-            }
+            $order->readiness_reason = $hasPendingAdditionalApproval ? 'Pending approval box not full' : null;
+            $order->is_ready_to_pick = ! $hasPendingAdditionalApproval
+                && ($isOwner || (! $hasGlobalLock && $plan['ready']));
 
             $order->has_active_pick_session = $isActiveOrder;
             $order->active_pick_owned_by_current_user = $isOwner;
@@ -415,62 +196,30 @@ class DeliveryPickController extends Controller
 
     private function createSessionItems(DeliveryOrder $order, DeliveryPickSession $session): void
     {
-        foreach ($order->items as $item) {
-            $remainingQty = max(0, (int) $item->quantity - (int) $item->fulfilled_quantity);
-            if ($remainingQty <= 0) {
-                continue;
-            }
-
-            $remainingToSelect = $remainingQty;
-            $reservedBoxes = $this->getReservedBoxesForOrder($order->id, $item->part_number, $order->delivery_date, true);
-            $selectedReservedBoxes = collect();
-
-            foreach ($reservedBoxes as $box) {
-                if ((int) $box->pcs_quantity > $remainingToSelect) {
-                    continue;
+        $plan = $this->pickingPlanner->plansFor(collect([$order]), lockRows: true)[$order->id];
+        if (! $plan['ready']) {
+            foreach ($order->items as $item) {
+                $line = $plan['lines'][$item->id];
+                if ($line['qty'] !== $line['required']) {
+                    $message = 'Stok box tidak cukup untuk part '.$item->part_number;
+                    if ($line['available'] >= $line['required']) {
+                        $message .= '. Tidak ada kombinasi box dengan jumlah tepat.';
+                    }
+                    throw new \RuntimeException($message);
                 }
-
-                $selectedReservedBoxes->push($box);
-                $remainingToSelect -= (int) $box->pcs_quantity;
             }
 
-            foreach ($selectedReservedBoxes as $box) {
-                DeliveryPickItem::firstOrCreate(
-                    [
-                        'pick_session_id' => $session->id,
-                        'box_id' => $box->id,
-                    ],
-                    [
-                        'part_number' => $box->part_number,
-                        'pcs_quantity' => (int) $box->pcs_quantity,
-                        'status' => 'pending',
-                    ]
-                );
-            }
+            throw new \RuntimeException('Stok tidak cukup atau tidak ada rekomendasi FIFO yang tersedia.');
+        }
 
-            $boxes = $this->getBoxesByFIFO($item->part_number, $remainingToSelect, $order->delivery_date, true);
-            $totalPcs = (int) $selectedReservedBoxes->sum('pcs_quantity') + (int) $boxes->sum('pcs_quantity');
-
-            if ($totalPcs <= 0) {
-                throw new \RuntimeException('Stok box tidak cukup untuk part '.$item->part_number);
-            }
-
-            if ($totalPcs !== $remainingQty) {
-                throw new \RuntimeException('Stok box tidak cukup untuk part '.$item->part_number);
-            }
-
-            foreach ($boxes as $box) {
-                DeliveryPickItem::firstOrCreate(
-                    [
-                        'pick_session_id' => $session->id,
-                        'box_id' => $box->id,
-                    ],
-                    [
-                        'part_number' => $box->part_number,
-                        'pcs_quantity' => (int) $box->pcs_quantity,
-                        'status' => 'pending',
-                    ]
-                );
+        foreach ($plan['lines'] as $line) {
+            foreach ($line['boxes'] as $box) {
+                $session->items()->create([
+                    'box_id' => $box->id,
+                    'part_number' => $box->part_number,
+                    'pcs_quantity' => (int) $box->pcs_quantity,
+                    'status' => 'pending',
+                ]);
             }
         }
     }
@@ -573,10 +322,6 @@ class DeliveryPickController extends Controller
             $session->verification_last_activity_at = $verification ? now() : null;
             $session->save();
             $this->createSessionItems($lockedOrder, $session);
-
-            if (! $session->items()->exists()) {
-                throw new \RuntimeException('Stok tidak cukup atau tidak ada rekomendasi FIFO yang tersedia.');
-            }
 
             app(DeliveryAnnouncementService::class)->sync($lockedOrder);
             AuditService::record('delivery_pick', 'started', 'DeliveryPickSession', $session->id, $userId,
@@ -2316,7 +2061,7 @@ class DeliveryPickController extends Controller
         $issues = $issues->concat($exportIssues)->sortByDesc('created_at')->values();
         $historyIssues = $historyIssues->concat($exportHistory)->sortByDesc(fn ($i) => $i instanceof \App\Models\ExportPickingIssue ? ($i->confirmed_at ?? $i->approved_at) : $i->resolved_at)->take(200)->values();
         $exportChoices = $exportIssues->isNotEmpty() ? app(\App\Services\ExportStockViewService::class)->choices() : ['pallets' => collect(), 'locations' => collect()];
-        $exportParts = $exportIssues->contains('issue_type', 'unknown_box') ? \App\Models\PartSetting::orderBy('part_number')->get(['part_number', 'qty_box']) : collect();
+        $exportParts = $exportIssues->contains('issue_type', 'unknown_box') ? PartSetting::orderBy('part_number')->get(['part_number', 'qty_box']) : collect();
         return view('operator.delivery.scan-issues', compact('issues', 'historyIssues', 'exportChoices', 'exportParts'));
     }
 
@@ -2395,81 +2140,5 @@ class DeliveryPickController extends Controller
         }
 
         return redirect()->route('delivery.pick.locks')->with('success', (string) $result['message']);
-    }
-
-    private function getReservedBoxesForOrder(int $orderId, string $partNumber, $deliveryDate = null, bool $lockRows = false)
-    {
-        $query = Box::query()
-            ->with(['pallets.stockLocation'])
-            ->forExactPart($partNumber)
-            ->where('boxes.is_withdrawn', false)
-            ->where(function ($q) {
-                \App\Models\Box::applyUsableExpiryFilter($q, 'boxes');
-            })
-            ->where('boxes.assigned_delivery_order_id', $orderId)
-            ->whereNotIn('boxes.id', function ($q) {
-                $q->select('box_id')
-                    ->from('delivery_pick_items')
-                    ->whereIn('pick_session_id', function ($q2) {
-                        $q2->select('id')
-                            ->from('delivery_pick_sessions')
-                            ->whereIn('status', self::ACTIVE_LOCK_STATUSES);
-                    });
-            })
-            ->orderBy('boxes.created_at', 'asc');
-
-        if ($lockRows) {
-            $query->lockForUpdate();
-        }
-
-        return $this->applyStoredLocationExistsFilter($query)->get();
-    }
-
-    private function getBoxesByFIFO(string $partNumber, int $requestedPcs, $deliveryDate = null, bool $lockRows = false)
-    {
-        $query = Box::query()
-            ->forExactPart($partNumber)
-            ->where('is_withdrawn', false)
-            ->where(function ($q) {
-                \App\Models\Box::applyUsableExpiryFilter($q, '');
-            })
-            ->whereNull('boxes.assigned_delivery_order_id')
-            ->whereNotIn('boxes.id', function ($q) {
-                $q->select('box_id')
-                    ->from('delivery_pick_items')
-                    ->whereIn('pick_session_id', function ($q2) {
-                        $q2->select('id')
-                            ->from('delivery_pick_sessions')
-                            ->whereIn('status', self::ACTIVE_LOCK_STATUSES);
-                    });
-            })
-            ->orderBy('boxes.created_at', 'asc')
-            ->select('boxes.*');
-
-        $query = $this->applyStoredLocationExistsFilter($query);
-
-        if ($lockRows) {
-            $query->lockForUpdate();
-        }
-
-        $boxes = $query->get();
-
-        $selected = collect();
-        $remaining = $requestedPcs;
-
-        foreach ($boxes as $box) {
-            if ($remaining <= 0) {
-                break;
-            }
-
-            if ((int) $box->pcs_quantity > $remaining) {
-                continue;
-            }
-
-            $selected->push($box);
-            $remaining -= (int) $box->pcs_quantity;
-        }
-
-        return $selected;
     }
 }

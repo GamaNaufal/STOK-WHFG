@@ -1,6 +1,34 @@
 # Memo Sistem STOK WHFG untuk Agent
 
-Terakhir diverifikasi dari source code: 21 Desember 2026 (pembaruan inkremental).
+Terakhir diverifikasi dari source code: 22 Desember 2026 (pembaruan inkremental).
+
+**Kesiapan picking dan pemilihan FIFO Delivery Lokal (BL-006), 22 Desember 2026**
+
+- Jadwal Delivery, Picking Verification, dan Start Picking memakai
+  `DeliveryPickingPlanner` untuk menghitung sisa kebutuhan per part setelah
+  `fulfilled_quantity` dan memilih box utuh dari stok yang bisa dipakai oleh DO.
+  Ringkasan pallet lama tanpa ID box tidak masuk perhitungan picking.
+- Box assignment DO diprioritaskan sebelum stok bebas. Urutan tiap kelompok
+  memakai tanggal masuk box, lalu ID box. Box lebih tua boleh dilewati untuk
+  memperoleh jumlah tepat. Box yang sudah terikat ke DO lain atau terkunci
+  sesi picking aktif tidak dipakai.
+- Kesiapan stok dihitung per DO dari assignment dan kunci yang tercatat.
+  Simulasi jadwal lain tidak memesan stok. Sesi aktif ditampilkan dari picklist
+  yang tersimpan. Start Picking membaca dan mengunci kandidat kembali di
+  transaksi sebelum menyimpan picklist.
+- MySQL 8.4.3 terisolasi memverifikasi bahwa satu box 70 PCS tidak memenuhi
+  DO 30 PCS dan stok 40, 30, 30 PCS memenuhi DO 60 PCS dengan dua box 30 PCS.
+
+**Perlindungan DO induk saat Restore Split (BL-005), 22 Desember 2026**
+
+- Restore Split ditolak jika DO induk berstatus `completed` atau memiliki
+  sesi picking aktif (`scanning` atau `blocked`). Penolakan menjaga jumlah,
+  status, dan progres picking kedua DO.
+- Transaksi Restore mengambil kunci lingkup Lokal sebelum mengunci DO.
+  Start picking, scan, dan penyelesaian memakai kunci lingkup yang sama,
+  sehingga perubahan jumlah melalui Restore tidak menyela transaksi picking.
+- Jika DO induk belum diproses dan DO anak memenuhi syarat yang sudah ada,
+  Restore mengembalikan jumlah ke DO induk dan mengarsipkan DO anak.
 
 **Penguncian stok selama Stock Opname, 21 Desember 2026**
 
@@ -3564,6 +3592,7 @@ Aturan:
 
 Restore split:
 
+- parent tidak boleh `completed` atau memiliki sesi picking `scanning` atau `blocked`;
 - child belum boleh `completed` atau `deleted`;
 - child tidak boleh memiliki jumlah yang sudah terpenuhi atau riwayat pengeluaran,
   termasuk pengeluaran lama yang dapat ditelusuri melalui audit;

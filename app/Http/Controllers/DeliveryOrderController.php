@@ -14,6 +14,7 @@ use App\Models\PalletItem;
 use App\Models\PartSetting;
 use App\Models\StockWithdrawal;
 use App\Services\DeliveryAnnouncementService;
+use App\Services\DeliveryPickingPlanner;
 use App\Services\StockFreeze;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Collection;
@@ -48,85 +49,6 @@ class DeliveryOrderController extends Controller
             ->unique()
             ->values()
             ->all();
-    }
-
-    private function getActivePickLockedStockByOrderPart(): array
-    {
-        $rows = DB::table('delivery_pick_items')
-            ->join('delivery_pick_sessions', 'delivery_pick_sessions.id', '=', 'delivery_pick_items.pick_session_id')
-            ->whereIn('delivery_pick_sessions.status', self::ACTIVE_LOCK_STATUSES)
-            ->select('delivery_pick_sessions.delivery_order_id', 'delivery_pick_items.part_number', DB::raw('SUM(delivery_pick_items.pcs_quantity) as total'))
-            ->groupBy('delivery_pick_sessions.delivery_order_id', 'delivery_pick_items.part_number')
-            ->get();
-
-        $locked = [];
-        foreach ($rows as $row) {
-            $locked[(int) $row->delivery_order_id][(string) $row->part_number] = (int) $row->total;
-        }
-
-        return $locked;
-    }
-
-    private function buildFifoPoolsByPart(): array
-    {
-        $lockedBoxIds = $this->getActivePickLockedBoxIds();
-
-        $boxRowsQuery = DB::table('boxes')
-            ->whereNull('boxes.deleted_at')
-            ->where('boxes.is_withdrawn', false)
-            ->where(function ($q) {
-                \App\Models\Box::applyUsableExpiryFilter($q, 'boxes');
-            })
-            ->whereNull('boxes.assigned_delivery_order_id')
-            ->when(! empty($lockedBoxIds), function ($q) use ($lockedBoxIds) {
-                $q->whereNotIn('boxes.id', $lockedBoxIds);
-            })
-            ->orderBy('boxes.created_at', 'asc')
-            ->select('boxes.part_number', 'boxes.pcs_quantity', 'boxes.is_not_full', 'boxes.created_at');
-
-        $boxRows = $this->applyStoredLocationExistsFilter($boxRowsQuery)
-            ->get();
-
-        $legacyRows = PalletItem::where('pcs_quantity', '>', 0)
-            ->whereHas('pallet', function ($q) {
-                $q->whereHas('stockLocation')
-                    ->whereDoesntHave('boxes', fn ($boxQuery) => $boxQuery->withTrashed());
-            })
-            ->select('part_number', 'pcs_quantity', 'created_at')
-            ->get();
-
-        $combined = [];
-        foreach ($boxRows as $row) {
-            $combined[] = [
-                'part_number' => $row->part_number,
-                'pcs_quantity' => (int) $row->pcs_quantity,
-                'is_not_full' => (bool) $row->is_not_full,
-                'created_at' => $row->created_at,
-            ];
-        }
-
-        foreach ($legacyRows as $row) {
-            $combined[] = [
-                'part_number' => $row->part_number,
-                'pcs_quantity' => (int) $row->pcs_quantity,
-                'is_not_full' => false,
-                'created_at' => $row->created_at,
-            ];
-        }
-
-        usort($combined, function ($a, $b) {
-            return strtotime($a['created_at']) <=> strtotime($b['created_at']);
-        });
-
-        $pools = [];
-        foreach ($combined as $row) {
-            $pools[$row['part_number']][] = [
-                'qty' => (int) $row['pcs_quantity'],
-                'is_not_full' => $row['is_not_full'],
-            ];
-        }
-
-        return $pools;
     }
 
     private function getAvailableStockByPart(): array
@@ -223,7 +145,7 @@ class DeliveryOrderController extends Controller
     }
 
     // Dashboard: Only Approved Schedule (Visible to Admin & Warehouse)
-    public function index()
+    public function index(DeliveryPickingPlanner $planner)
     {
         $user = Auth::user();
 
@@ -238,7 +160,7 @@ class DeliveryOrderController extends Controller
         $currentUserId = (int) Auth::id();
 
         $globalActiveSession = DeliveryPickSession::query()
-            ->with('creator')
+            ->with(['creator', 'items'])
             ->withCount('items')
             ->whereIn('status', self::ACTIVE_LOCK_STATUSES)
             ->orderByDesc('updated_at')
@@ -270,115 +192,38 @@ class DeliveryOrderController extends Controller
             ->all();
         $splitLockedByOrderId = array_fill_keys($splitLockedOrderIds, true);
 
-        // Precompute available stock per part (PCS)
-        $availableByPart = $this->getAvailableStockByPart();
-        $reservedByOrder = $this->getReservedStockByOrder();
-        $activeLockedByOrderPart = $this->getActivePickLockedStockByOrderPart();
-
-        $fifoPools = $this->buildFifoPoolsByPart();
-
+        $plans = $planner->plansFor($approvedOrders, $globalActiveSession);
         $partSettings = PartSetting::pluck('qty_box', 'part_number');
 
-        $approvedOrders->each(function ($order) use ($availableByPart, $reservedByOrder, $activeLockedByOrderPart, $partSettings, &$fifoPools, $pendingAdditionalApprovalByOrderId, $splitLockedByOrderId, $globalActiveSession, $currentUserId) {
-            $allAvailable = true;
-            $hasAnyFulfillable = false;
+        $approvedOrders->each(function ($order) use ($plans, $partSettings, $pendingAdditionalApprovalByOrderId, $splitLockedByOrderId, $globalActiveSession, $currentUserId) {
+            $plan = $plans[$order->id];
             $hasPendingAdditionalApproval = ! empty($pendingAdditionalApprovalByOrderId[(int) $order->id]);
+            $hasAnyFulfillable = false;
 
             $today = now()->startOfDay();
             $deliveryDate = Carbon::parse($order->delivery_date)->startOfDay();
             $order->days_remaining = $today->diffInDays($deliveryDate, false);
 
-            $order->items->each(function ($item) use ($availableByPart, $reservedByOrder, $activeLockedByOrderPart, $order, $partSettings, &$fifoPools, &$allAvailable) {
-                $partNumber = $item->part_number;
-                $reservedForOrder = (int) ($reservedByOrder[$order->id][$partNumber] ?? 0);
-                $lockedForOrder = (int) ($activeLockedByOrderPart[$order->id][$partNumber] ?? 0);
-                $reservedForOrder += $lockedForOrder;
-                $available = (int) ($availableByPart[$partNumber] ?? 0) + $reservedForOrder;
+            foreach ($order->items as $item) {
+                $line = $plan['lines'][$item->id];
+                $required = $line['required'];
+                $qty = $line['qty'];
+                $fixedQty = (int) ($partSettings[$item->part_number] ?? 0);
 
-                $item->available_total = $available;
-                $requiredQty = (int) $item->quantity;
-                $remainingNeeded = max(0, $requiredQty - $reservedForOrder);
-
-                $takenFromFifo = 0;
-                $pool = $fifoPools[$partNumber] ?? [];
-                $needsNotFull = false;
-
-                if ($remainingNeeded > 0 && isset($partSettings[$partNumber])) {
-                    $fixedQty = (int) $partSettings[$partNumber];
-                    if ($fixedQty > 0) {
-                        $fullBoxesRequired = intdiv($remainingNeeded, $fixedQty);
-                        $remainder = $remainingNeeded % $fixedQty;
-                        $availableFullBoxes = 0;
-                        $hasNotFullBoxForRemainder = false;
-
-                        foreach ($pool as $box) {
-                            $qty = is_array($box) ? (int) $box['qty'] : (int) $box;
-                            $isNotFull = is_array($box) ? (bool) $box['is_not_full'] : false;
-
-                            if ($qty === $fixedQty) {
-                                $availableFullBoxes++;
-                            } elseif ($remainder > 0 && ($isNotFull || $qty < $fixedQty)) {
-                                // Found a not-full box or partial box that can help with remainder
-                                $hasNotFullBoxForRemainder = true;
-                            }
-                        }
-
-                        // Only need not-full if there's remainder AND we have full boxes but NO not-full box
-                        $needsNotFull = $remainder > 0 && $availableFullBoxes >= $fullBoxesRequired && ! $hasNotFullBoxForRemainder;
-                    }
-                }
-
-                $poolIndex = 0;
-                while ($remainingNeeded > 0 && isset($pool[$poolIndex])) {
-                    $box = $pool[$poolIndex];
-                    $nextBoxQty = is_array($box) ? (int) $box['qty'] : (int) $box;
-                    $isNotFull = is_array($box) ? (bool) $box['is_not_full'] : false;
-
-                    // Allow taking box if:
-                    // 1. Box qty <= remaining (normal case)
-                    // 2. Box is not_full (can be taken even if larger, to fulfill remainder)
-                    if ($nextBoxQty <= $remainingNeeded || $isNotFull) {
-                        $takenFromFifo += $nextBoxQty;
-                        $remainingNeeded -= $nextBoxQty;
-                        array_splice($pool, $poolIndex, 1);
-                    } else {
-                        // Box is too large and not marked as not_full, keep it for later orders
-                        $poolIndex++;
-                    }
-                }
-
-                if ($remainingNeeded > 0) {
-                    foreach ($pool as $box) {
-                        $nextBoxQty = is_array($box) ? (int) $box['qty'] : (int) $box;
-                        if ($nextBoxQty > $remainingNeeded) {
-                            $needsNotFull = true;
-                            break;
-                        }
-                    }
-                }
-
-                $fifoPools[$partNumber] = $pool;
-
-                $strictFulfillable = min($requiredQty, $reservedForOrder + $takenFromFifo);
-                $item->display_fulfilled = $strictFulfillable;
-                $item->is_fulfillable = $strictFulfillable >= $requiredQty;
-                $item->needs_not_full = $needsNotFull;
-
-                if ($strictFulfillable > 0) {
-                    $hasAnyFulfillable = true;
-                }
-
-                if (! $item->is_fulfillable) {
-                    $allAvailable = false;
-                }
-            });
+                $item->available_total = $line['available'];
+                $item->display_fulfilled = min((int) $item->quantity, (int) $item->fulfilled_quantity + $qty);
+                $item->is_fulfillable = $qty === $required;
+                $item->needs_not_full = $qty < $required && (
+                    $line['available'] >= $required
+                    || ($fixedQty > 0 && $required % $fixedQty !== 0 && $qty >= intdiv($required, $fixedQty) * $fixedQty)
+                );
+                $hasAnyFulfillable = $hasAnyFulfillable || $qty > 0;
+            }
 
             $order->has_pending_additional_approval = $hasPendingAdditionalApproval;
-            $order->readiness_reason = $hasPendingAdditionalApproval
-                ? 'Pending approval box not full'
-                : null;
-            $order->has_sufficient_stock = $allAvailable && ! $hasPendingAdditionalApproval;
-            $order->has_partial_stock = $hasAnyFulfillable && ! $allAvailable && ! $hasPendingAdditionalApproval;
+            $order->readiness_reason = $hasPendingAdditionalApproval ? 'Pending approval box not full' : null;
+            $order->has_sufficient_stock = $plan['ready'] && ! $hasPendingAdditionalApproval;
+            $order->has_partial_stock = $hasAnyFulfillable && ! $plan['ready'] && ! $hasPendingAdditionalApproval;
 
             $hasGlobalLock = $globalActiveSession !== null;
             $isActiveOrder = $hasGlobalLock && (int) $globalActiveSession->delivery_order_id === (int) $order->id;
@@ -598,6 +443,9 @@ class DeliveryOrderController extends Controller
 
         try {
             DB::transaction(function () use ($id) {
+                // Serialize restores with picking start and completion before locking either order.
+                StockFreeze::lockScope('domestic');
+
                 $childOrder = DeliveryOrder::with(['items' => fn ($items) => $items->lockForUpdate()])
                     ->lockForUpdate()->findOrFail($id);
 
@@ -609,7 +457,15 @@ class DeliveryOrderController extends Controller
                     throw new \RuntimeException('Delivery ini tidak bisa dikembalikan.');
                 }
 
-                $parentOrder = DeliveryOrder::with(['items'])->lockForUpdate()->findOrFail((int) $childOrder->parent_delivery_order_id);
+                $parentOrder = DeliveryOrder::lockForUpdate()->findOrFail((int) $childOrder->parent_delivery_order_id);
+
+                if ($parentOrder->status === 'completed') {
+                    throw new \RuntimeException('Restore Split ditolak karena DO induk sudah selesai.');
+                }
+
+                if ($parentOrder->pickSessions()->whereIn('status', self::ACTIVE_LOCK_STATUSES)->lockForUpdate()->exists()) {
+                    throw new \RuntimeException('Restore Split ditolak karena DO induk memiliki sesi picking aktif.');
+                }
 
                 $sessions = $childOrder->pickSessions()->lockForUpdate()->get();
                 $hasOperationalPickSession = $sessions->whereIn('status', ['pending', 'scanning', 'blocked', 'approved'])->isNotEmpty();

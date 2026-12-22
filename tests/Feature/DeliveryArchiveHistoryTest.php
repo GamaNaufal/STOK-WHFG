@@ -5,6 +5,10 @@ namespace Tests\Feature;
 use App\Models\AuditLog;
 use App\Models\Box;
 use App\Models\DeliveryOrder;
+use App\Models\Pallet;
+use App\Models\PalletItem;
+use App\Models\PartSetting;
+use App\Models\StockLocation;
 use App\Models\StockWithdrawal;
 use App\Models\User;
 use App\Services\AuditService;
@@ -145,5 +149,77 @@ class DeliveryArchiveHistoryTest extends TestCase
         $this->assertSame('processing', $child->fresh()->status);
         $this->assertSame(100, (int) $child->items()->sole()->quantity);
         $this->assertSame($fulfilled ? 50 : 0, (int) $child->items()->sole()->fulfilled_quantity);
+    }
+
+    public static function parentPickingStates(): array
+    {
+        return [
+            'scanning' => ['scanning', 'Restore Split ditolak karena DO induk memiliki sesi picking aktif.'],
+            'blocked' => ['blocked', 'Restore Split ditolak karena DO induk memiliki sesi picking aktif.'],
+            'completed' => ['completed', 'Restore Split ditolak karena DO induk sudah selesai.'],
+        ];
+    }
+
+    #[DataProvider('parentPickingStates')]
+    public function test_restore_does_not_change_an_active_or_completed_parent(string $sessionStatus, string $error): void
+    {
+        $parent = $this->order('approved');
+        $this->post(route('delivery.split', $parent), [
+            'items' => [['part_number' => 'PART-A', 'quantity' => 100]],
+        ])->assertSessionHas('success');
+        $child = $parent->childDeliveryOrders()->sole();
+
+        PartSetting::create(['part_number' => 'PART-A', 'qty_box' => 100]);
+        $pallet = Pallet::create(['pallet_number' => 'PLT-RESTORE-005']);
+        StockLocation::create(['pallet_id' => $pallet->id, 'warehouse_location' => 'RESTORE-01', 'stored_at' => now()]);
+        PalletItem::create(['pallet_id' => $pallet->id, 'part_number' => 'PART-A', 'box_quantity' => 1, 'pcs_quantity' => 100]);
+        $box = Box::create([
+            'box_number' => '92005001', 'part_number' => 'PART-A', 'pcs_quantity' => 100,
+            'qty_box' => 100, 'qr_code' => '92005001|PART-A|100', 'user_id' => $this->admin->id,
+        ]);
+        $pallet->boxes()->attach($box->id);
+
+        $sessionId = $this->postJson(route('delivery.pick.start', $parent))->assertOk()->json('session_id');
+        $session = $parent->pickSessions()->findOrFail($sessionId);
+        $this->postJson(route('delivery.pick.scan.submit', $session), ['box_number' => $box->box_number])
+            ->assertOk()->assertJsonPath('success', true);
+
+        $completed = $sessionStatus === 'completed';
+        if ($completed) {
+            $this->postJson(route('delivery.pick.complete', $session))->assertOk()->assertJsonPath('success', true);
+        } elseif ($sessionStatus === 'blocked') {
+            $session->update(['status' => 'blocked']);
+        }
+        $parentStatus = $parent->fresh()->status;
+
+        $this->post(route('delivery.restore-split', $child))->assertSessionHas('error', $error);
+
+        $this->assertSame($parentStatus, $parent->fresh()->status);
+        $this->assertSame(100, (int) $parent->items()->sole()->quantity);
+        $this->assertSame($completed ? 100 : 0, (int) $parent->items()->sole()->fulfilled_quantity);
+        $this->assertSame('approved', $child->fresh()->status);
+        $this->assertFalse($child->fresh()->trashed());
+        $this->assertSame(100, (int) $child->items()->sole()->quantity);
+        $this->assertSame($sessionStatus, $session->fresh()->status);
+        $this->assertSame('scanned', $session->items()->sole()->status);
+        $this->assertSame($completed, $box->fresh()->is_withdrawn);
+        $this->assertDatabaseCount('stock_withdrawals', $completed ? 1 : 0);
+    }
+
+    public function test_restore_returns_quantity_when_the_parent_has_not_started_picking(): void
+    {
+        $parent = $this->order('approved');
+        $this->post(route('delivery.split', $parent), [
+            'items' => [['part_number' => 'PART-A', 'quantity' => 100]],
+        ])->assertSessionHas('success');
+        $child = $parent->childDeliveryOrders()->sole();
+
+        $this->post(route('delivery.restore-split', $child))->assertSessionHas('success');
+
+        $this->assertSame('approved', $parent->fresh()->status);
+        $this->assertSame(200, (int) $parent->items()->sole()->quantity);
+        $this->assertSame(0, (int) $parent->items()->sole()->fulfilled_quantity);
+        $this->assertSoftDeleted($child);
+        $this->assertDatabaseCount('stock_withdrawals', 0);
     }
 }
