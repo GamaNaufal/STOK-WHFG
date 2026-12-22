@@ -25,6 +25,8 @@ class ExportDeliveryPlacementQueue
     public function entries(EloquentCollection $deliveries): Collection
     {
         $palletIds = $deliveries->flatMap(fn ($delivery) => $delivery->palletPlan->pallets->modelKeys());
+        $placed = app(ExportFulfillmentService::class)->itemMetrics(stockBacked: true)
+            ->whereIn('pallet.id', $palletIds)->pluck('fulfilled_boxes', 'item_id');
         $pending = ExportFulfillmentBox::whereNull('placed_at')->whereHas('stockBox')
             ->whereHas('plannedItem', fn ($query) => $query->whereIn('export_planned_pallet_id', $palletIds))
             ->with(['plannedItem.pallet', 'allocationNotice', 'stockBox'])->get()->groupBy(fn ($box) => $box->plannedItem->export_planned_pallet_id);
@@ -37,7 +39,7 @@ class ExportDeliveryPlacementQueue
         }
         $stock = app(ExportStockAllocationService::class)->placementStockCounts($partIds);
 
-        return $deliveries->map(function ($delivery) use ($pending, $held, $stock, $customerStockEnabled) {
+        return $deliveries->map(function ($delivery) use ($pending, $held, $stock, $placed, $customerStockEnabled) {
             $plan = $delivery->palletPlan;
             $owner = $customerStockEnabled ? (int) $delivery->customerLink?->export_customer_id : 0;
             $owners = match ($delivery->automaticStockSource()) {
@@ -46,23 +48,26 @@ class ExportDeliveryPlacementQueue
                 default => [$owner],
             };
             $pallets = $plan->pallets->filter(fn ($pallet) => $pallet->isConfirmedFor($delivery, $plan))
-                ->map(function ($pallet) use ($pending, $held, $stock, $owners) {
+                ->map(function ($pallet) use ($pending, $held, $stock, $placed, $owners) {
                 $paused = $held->has($pallet->id);
-                $required = $pallet->items->sum('box_quantity');
-                $reserved = $pallet->items->sum(fn ($item) => min($item->box_quantity, $item->fulfillment_boxes_count));
-                $available = $reserved;
-                if (! $paused && ! $pallet->ready_at) {
-                    foreach ($pallet->items as $item) {
-                        $remaining = max(0, $item->box_quantity - $item->fulfillment_boxes_count);
-                        if ($remaining > 0) {
-                            $key = ExportBoxRequirements::key($item->part_setting_id, $item->pcs_per_box);
-                            $matchingStock = $stock->get($key, collect())->filter(fn ($group) =>
-                                in_array((int) ($group->export_customer_id ?? 0), $owners, true)
-                                && ($group->export_planned_pallet_id === null || (int) $group->export_planned_pallet_id === $pallet->id));
-                            $available += min($remaining, $matchingStock->sum('box_count'));
-                        }
+                $parts = $pallet->items->map(function ($item) use ($pallet, $paused, $stock, $placed, $owners) {
+                    $required = $item->box_quantity;
+                    $reserved = min($required, $item->fulfillment_boxes_count);
+                    $available = $reserved;
+                    if (! $paused && ! $pallet->ready_at && $reserved < $required) {
+                        $key = ExportBoxRequirements::key($item->part_setting_id, $item->pcs_per_box);
+                        $matchingStock = $stock->get($key, collect())->filter(fn ($group) =>
+                            in_array((int) ($group->export_customer_id ?? 0), $owners, true)
+                            && ($group->export_planned_pallet_id === null || (int) $group->export_planned_pallet_id === $pallet->id));
+                        $available += min($required - $reserved, $matchingStock->sum('box_count'));
                     }
-                }
+
+                    return ['part_number' => $item->part_number, 'pcs_per_box' => $item->pcs_per_box,
+                        'required' => $required, 'reserved' => $reserved, 'available' => $available,
+                        'placed' => min($required, (int) $placed->get($item->id, 0))];
+                });
+                $required = $parts->sum('required');
+                $reserved = $parts->sum('reserved');
                 $tasks = $pending->get($pallet->id, collect())->groupBy(fn ($box) => $box->allocation_notice_id ?? 0)
                     ->map(function ($boxes) use ($paused, $required, $reserved) {
                         $notice = $boxes->first()->allocationNotice;
@@ -77,7 +82,10 @@ class ExportDeliveryPlacementQueue
                         return ['notice' => $notice, 'count' => $boxes->count(), 'started' => $started, 'fingerprint' => $fingerprint];
                     })->values();
 
-                return compact('pallet', 'paused', 'required', 'reserved', 'available', 'tasks');
+                return compact('pallet', 'paused', 'required', 'parts', 'tasks') + [
+                    'available' => $parts->sum('available'),
+                    'placed' => $parts->sum('placed'),
+                ];
             });
 
             return ['delivery' => $delivery, 'pallets' => $pallets, 'count' => $pallets->sum(fn ($row) => $row['tasks']->count())];

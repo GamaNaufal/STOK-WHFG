@@ -2,7 +2,7 @@
 @section('title', 'Antrean Penempatan Ekspor')
 @section('styles')
 <link rel="stylesheet" href="{{ asset('css/pages/export-delivery-plans.css') }}">
-<link rel="stylesheet" href="{{ asset('css/pages/export-fulfillment.css') }}">
+<link rel="stylesheet" href="{{ asset('css/pages/export-fulfillment.css') }}?v={{ filemtime(public_path('css/pages/export-fulfillment.css')) }}">
 @endsection
 
 @section('content')
@@ -41,16 +41,19 @@
     @endif
     @forelse($entries as $entry)
         @php($delivery = $entry['delivery'])
-        <section class="plan-panel mb-3" aria-labelledby="placement-delivery-{{ $delivery->id }}">
-            <div class="plan-panel-heading">
-                <div>
-                    <h2 id="placement-delivery-{{ $delivery->id }}"><a href="{{ route('export.fulfillment.show', $delivery) }}">{{ $delivery->plan_code }}</a></h2>
-                    <p class="plan-help mb-0">{{ $delivery->customer_name }} · {{ $delivery->delivery_deadline->format('d/m/Y') }}</p>
-                </div>
-                <strong>{{ $entry['count'] ? $entry['count'].' antrean penempatan' : 'Belum ada antrean penempatan' }}</strong>
-            </div>
+        <details class="plan-panel mb-3 placement-disclosure placement-delivery">
+            <summary class="plan-panel-heading placement-delivery-summary">
+                <span class="placement-delivery-name">
+                    <span id="placement-delivery-{{ $delivery->id }}" role="heading" aria-level="2">
+                        <a href="{{ route('export.fulfillment.show', $delivery) }}">{{ $delivery->plan_code }}</a>
+                    </span>
+                    <span class="plan-help">{{ $delivery->customer_name }} · {{ $delivery->delivery_deadline->format('d/m/Y') }}</span>
+                </span>
+                <strong class="placement-delivery-count">{{ $entry['count'] ? $entry['count'].' antrean penempatan' : 'Belum ada antrean penempatan' }}</strong>
+                <i class="bi bi-chevron-down placement-chevron" aria-hidden="true"></i>
+            </summary>
             <div class="plan-table-scroll" role="region" tabindex="0" aria-labelledby="placement-delivery-{{ $delivery->id }}">
-                <table class="table plan-table">
+                <table class="table plan-table placement-pallet-table">
                     <thead><tr><th scope="col">Pallet tujuan</th><th scope="col">Ketersediaan stok</th><th scope="col">Status persiapan</th><th scope="col">Aksi</th></tr></thead>
                     <tbody>
                     @forelse($entry['pallets'] as $row)
@@ -58,14 +61,40 @@
                         <tr>
                             <th scope="row">Pallet {{ $pallet->position }}<small class="fulfillment-customer">{{ $pallet->location_code ?? 'Lokasi belum ditentukan' }}</small></th>
                             <td>
-                                <strong>{{ $row['available'] }} / {{ $row['required'] }} box</strong>
-                                @if($row['required'])
-                                    <progress class="d-block w-100 mt-1" value="{{ $row['available'] }}" max="{{ $row['required'] }}" aria-label="Ketersediaan stok pallet {{ $pallet->position }} untuk {{ $delivery->plan_code }}"></progress>
+                                @if($row['parts']->isNotEmpty())
+                                    <details class="placement-disclosure placement-stock-details">
+                                        <summary>
+                                            <span class="placement-stock-total">
+                                                <span class="visually-hidden">Rincian Pallet {{ $pallet->position }} untuk {{ $delivery->plan_code }}. Stok tersedia</span>
+                                                <strong>{{ $row['available'] }} / {{ $row['required'] }} box</strong>
+                                                @if($row['required'])
+                                                    <progress value="{{ $row['available'] }}" max="{{ $row['required'] }}" aria-hidden="true"></progress>
+                                                @endif
+                                            </span>
+                                            <i class="bi bi-chevron-down placement-chevron" aria-hidden="true"></i>
+                                        </summary>
+                                        <ul class="placement-stock-parts">
+                                            @foreach($row['parts'] as $part)
+                                                <li>
+                                                    <strong>{{ $part['part_number'] }}</strong>
+                                                    <small>{{ number_format($part['pcs_per_box'], 0, ',', '.') }} PCS / box</small>
+                                                    <dl class="placement-stock-progress">
+                                                        <dt>Stok tersedia</dt>
+                                                        <dd>{{ $part['available'] }} / {{ $part['required'] }} box</dd>
+                                                        <dt>Sudah ditempatkan</dt>
+                                                        <dd>{{ $part['placed'] }} / {{ $part['required'] }} box</dd>
+                                                    </dl>
+                                                </li>
+                                            @endforeach
+                                        </ul>
+                                    </details>
+                                @else
+                                    <strong>{{ $row['available'] }} / {{ $row['required'] }} box</strong>
                                 @endif
                             </td>
                             <td>
                                 @if($row['paused']) <span>Menunggu perencanaan</span>
-                                @elseif($row['tasks']->isEmpty() && $row['required'] > 0 && $row['reserved'] === $row['required']) <span>Penempatan selesai</span>
+                                @elseif($row['tasks']->isEmpty() && $row['required'] > 0 && $row['placed'] === $row['required']) <span>Penempatan selesai</span>
                                 @elseif($row['tasks']->isEmpty()) <span>Menunggu stok</span>
                                 @else
                                     @foreach($row['tasks'] as $task)
@@ -101,7 +130,7 @@
                     </tbody>
                 </table>
             </div>
-        </section>
+        </details>
     @empty
         @if($returnEntries->isEmpty())
             <div class="plan-panel plan-panel-body">Belum ada delivery dengan antrean atau progres penempatan yang aktif.</div>

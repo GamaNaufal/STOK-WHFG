@@ -234,7 +234,12 @@ class ExportDeliveryPlacementQueueTest extends TestCase
         $this->assertSame('draft', $plan->status);
         $this->assertNotNull($pallet->confirmed_at);
         $this->assertSame($pallet->id, $plan->reservations()->sole()->export_planned_pallet_id);
-        $this->get(route('export.pallet-plans.show', $rd))->assertOk()->assertSee('1 dari 22 pallet dikonfirmasi');
+        $this->get(route('export.pallet-plans.show', $rd))->assertOk()->assertSee('1 dari 22 pallet dikonfirmasi')
+            ->assertSeeText('Cetak semua pallet')->assertDontSee('@endif', false);
+        $this->get(route('export.pallet-plans.edit', [$rd, 'active' => 5]))->assertOk()
+            ->assertSee('<span class="d-sm-none">Cetak semua</span>', false)
+            ->assertSee('<span class="d-none d-sm-inline">Cetak semua pallet</span>', false)
+            ->assertDontSee('@endif', false);
         $queueUrl = route('export.fulfillment.placement-queue', ['delivery' => $rd->id]);
         $this->get($queueUrl)->assertOk()->assertSee('Pallet 5')->assertSee('Menunggu stok')->assertDontSee('Pallet 4');
 
@@ -342,6 +347,12 @@ class ExportDeliveryPlacementQueueTest extends TestCase
         $this->get(route('export.fulfillment.placement-queue'))->assertOk()
             ->assertSee($rd->plan_code)->assertSee($another->plan_code)->assertSee('1 / 2 box')
             ->assertSee('Belum ada antrean penempatan')->assertDontSee('Mulai Persiapan');
+        $queueUrl = route('export.fulfillment.placement-queue', ['delivery' => $rd->id]);
+        $queuePage = $this->get($queueUrl)->assertOk()
+            ->assertSee('Rincian Pallet 1')->assertSee('Sudah ditempatkan')->assertSee('P-A')->assertSee('P-B');
+        $beforeStock = $queuePage->viewData('entries')->sole()['pallets']->first();
+        $this->assertSame(['P-A' => 1, 'P-B' => 0], $beforeStock['parts']->pluck('available', 'part_number')->all());
+        $this->assertSame(0, $beforeStock['placed']);
         $this->get(route('export.receiving.index'))->assertOk()->assertSee('Antrean Penempatan ke Stok')
             ->assertViewHas('transactions', fn ($rows) => $rows->total() === 1 && $rows[0]->kind === 'legacy');
 
@@ -352,9 +363,31 @@ class ExportDeliveryPlacementQueueTest extends TestCase
         $this->assertSame([$first->id, $b->id], $notice->boxes()->orderBy('id')->pluck('export_stock_box_id')->all());
         $this->assertNull($later->fresh()->fulfillment);
         $this->get(route('export.receiving.index'))->assertOk()->assertViewHas('transactions', fn ($rows) => $rows->isEmpty());
-        $this->get(route('export.fulfillment.placement-queue', ['delivery' => $rd->id]))->assertOk()
+        $this->get($queueUrl)->assertOk()
             ->assertSee('1 antrean penempatan')->assertSee('2 / 2 box')->assertSee('0 / 1 box')
             ->assertSee('Mulai Persiapan')->assertDontSee($another->plan_code);
+
+        $pallet = $rd->palletPlan->pallets->first();
+        $picking = app(ExportPickingService::class);
+        $rows = $picking->rows($pallet->id, $notice->id);
+        $picking->start($pallet->id, $notice->id, $picking->startFingerprint($rows), $this->operator);
+        $this->verify($pallet, $notice->id);
+        $place = fn (ExportStockBox $box) => $this->postJson(route('export.receiving.place-bulk'), [
+            'return_notice' => $notice->id, 'return_pallet' => $pallet->id,
+            'placements_json' => json_encode([['id' => $box->id, 'revision' => $box->fresh()->revision,
+                'request_token' => (string) Str::uuid()]]),
+        ])->assertRedirect();
+
+        $place($first);
+        $inProgress = $this->get($queueUrl)->assertOk()->assertDontSee('Penempatan selesai')
+            ->viewData('entries')->sole()['pallets']->first();
+        $this->assertSame(['P-A' => 1, 'P-B' => 1], $inProgress['parts']->pluck('available', 'part_number')->all());
+        $this->assertSame(['P-A' => 1, 'P-B' => 0], $inProgress['parts']->pluck('placed', 'part_number')->all());
+
+        $place($b);
+        $finished = $this->get($queueUrl)->assertOk()->assertSee('Penempatan selesai')
+            ->viewData('entries')->sole()['pallets']->first();
+        $this->assertSame(['P-A' => 1, 'P-B' => 1], $finished['parts']->pluck('placed', 'part_number')->all());
     }
 
     public function test_prep_skips_unit_scans_for_a_whole_source_and_requires_for_a_partial_source(): void

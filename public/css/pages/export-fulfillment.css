@@ -77,6 +77,92 @@
 .export-placement-queue progress {
     accent-color: var(--ui-accent, #0b7072);
 }
+.placement-disclosure > summary {
+    min-height: 2.75rem;
+    list-style: none;
+    cursor: pointer;
+}
+.placement-disclosure > summary::-webkit-details-marker { display: none; }
+.placement-disclosure > summary:focus-visible {
+    outline: 2px solid var(--ui-accent, #0b7072);
+    outline-offset: -2px;
+    border-radius: .25rem;
+}
+.placement-disclosure > summary > .placement-chevron { color: var(--ui-accent, #0b7072); }
+.placement-disclosure[open] > summary > .placement-chevron { transform: rotate(180deg); }
+.placement-delivery-summary {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    align-items: center;
+    gap: .4rem 1rem;
+}
+.placement-delivery:not([open]) > summary { border-bottom-color: transparent; }
+.placement-delivery-name { overflow-wrap: anywhere; }
+.placement-delivery-name > span { display: block; }
+.placement-delivery-name > [role="heading"] { font-weight: 700; }
+.placement-stock-details { min-width: 10rem; font-variant-numeric: tabular-nums; }
+.placement-stock-details > summary {
+    display: flex;
+    align-items: center;
+    gap: .65rem;
+}
+.placement-stock-details > summary:focus-visible { outline-offset: 3px; }
+
+@media (prefers-reduced-motion: no-preference) {
+    .placement-disclosure:not(:has(> summary:focus-visible)) > summary > .placement-chevron {
+        transition: transform 150ms var(--ui-ease-out);
+    }
+
+    @supports selector(::details-content) and (interpolate-size: allow-keywords) and (transition-behavior: allow-discrete) {
+        .placement-disclosure::details-content {
+            interpolate-size: allow-keywords;
+            block-size: 0;
+            overflow: hidden;
+            opacity: 0;
+        }
+        .placement-disclosure[open]::details-content {
+            block-size: auto;
+            opacity: 1;
+        }
+        .placement-disclosure:not(:has(> summary:focus-visible))::details-content {
+            transition: block-size 180ms var(--ui-ease-out),
+                opacity 150ms var(--ui-ease-out), content-visibility 180ms allow-discrete;
+        }
+    }
+}
+
+.placement-stock-total { flex: 1; }
+.placement-stock-total progress { display: block; width: 100%; margin-top: .25rem; }
+.placement-stock-parts {
+    margin: .35rem 0 0;
+    padding: 0;
+    list-style: none;
+    overflow-wrap: anywhere;
+}
+.placement-stock-parts > li {
+    padding: .5rem 0;
+    border-top: 1px solid var(--ui-border, #dfe1e5);
+}
+.placement-stock-parts small { display: block; color: var(--ui-muted, #595d65); }
+.placement-stock-progress {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: .2rem .6rem;
+    margin: .35rem 0 0;
+    font-size: .78rem;
+}
+.placement-stock-progress dt { color: var(--ui-muted, #595d65); font-weight: 400; }
+.placement-stock-progress dd { margin: 0; font-weight: 600; text-align: right; }
+
+@media (max-width: 575.98px) {
+    .placement-delivery-summary { grid-template-columns: minmax(0, 1fr) auto; }
+    .placement-delivery-summary > .placement-delivery-count { grid-row: 2; grid-column: 1; }
+    .placement-delivery-summary > .placement-chevron { grid-row: 1 / span 2; grid-column: 2; }
+    .placement-pallet-table { table-layout: fixed; }
+    .placement-pallet-table thead th:first-child { width: clamp(5.5rem, 27vw, 7rem); }
+    .placement-pallet-table thead th:nth-child(2) { width: clamp(12rem, 57vw, 14rem); }
+    .warehouse-app .placement-pallet-table :is(th, td):nth-child(-n+2) { padding-inline: .625rem; }
+}
 
 @media (pointer: coarse) {
     .export-placement-queue .btn {

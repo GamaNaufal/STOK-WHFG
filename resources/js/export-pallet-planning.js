@@ -15,6 +15,7 @@ if (page) {
     const unconfirm = byId('pallet-unconfirm'), revise = byId('pallet-revise');
     const print = byId('pallet-print-active');
     const navigation = byId('pallet-active'), status = byId('pallet-editor-status');
+    const palletActionStatus = byId('pallet-action-status');
     const search = byId('pallet-part-search'), incomplete = byId('pallet-incomplete-only');
     const parts = new Map(initial.catalog.map(part => [String(part.key ?? part.part_setting_id), part]));
     const places = new Map(initial.locations.map(place => [String(place.id), place]));
@@ -155,8 +156,10 @@ if (page) {
             const locationLabel = places.get(String(rows[i].master_location_id))?.code ?? 'Belum ada lokasi';
             const suffix = (loadLevel === 'danger' ? ' · Perlu perhatian' : loadLevel === 'warning' ? ' · Peringatan' : '')
                 + (result.errors.length ? ' · Periksa isian' : result.finalErrors.length ? ' · Belum lengkap' : '');
+            const palletState = rows[i].confirmed ? ' · Dikonfirmasi'
+                : Object.hasOwn(initial.revisionLocations ?? {}, rows[i].id) ? ' · Sedang direvisi' : '';
             navigation.options[i].textContent = 'Pallet ' + position + ' · ' + locationLabel + ' · ' + format(result.boxes) + ' box'
-                + (locked ? ' · Dikonfirmasi' : suffix);
+                + palletState + suffix;
         });
         navigation.value = String(activeIndex);
         byId('pallet-previous').disabled = activeIndex === 0;
@@ -202,18 +205,15 @@ if (page) {
                 print.setAttribute('aria-label', 'Cetak pallet ' + activeCard.dataset.position);
             }
         }
-        byId('pallet-confirmation-status').textContent = activeRow.confirmed
-            ? 'Pallet ' + activeCard.dataset.position + ' dikonfirmasi'
-            : (Object.hasOwn(initial.revisionLocations ?? {}, activeRow.id) ? 'Pallet ' + activeCard.dataset.position + ' sedang direvisi'
-                : (analysis.pallets[activeIndex].canConfirm ? 'Pallet ' + activeCard.dataset.position + ' siap dikonfirmasi' : ''));
         byId('pallet-add').disabled = initial.onlyRevision || initial.pendingReturns || rows.length >= 500 || submitting;
         byId('pallet-add-count').disabled = initial.onlyRevision || initial.pendingReturns;
-        byId('pallet-save-help').textContent = analysis.finalValid ? 'Seluruh alokasi sesuai.' : !analysis.draftValid ? 'Periksa isian part, jumlah box, atau lokasi sebelum menyimpan draft.' : 'Lengkapi lokasi dan alokasi RD untuk mengonfirmasi semua pallet.';
+        byId('pallet-save-help').textContent = analysis.finalValid ? '' : !analysis.draftValid ? 'Periksa isian part, jumlah box, atau lokasi sebelum menyimpan draft.' : 'Lengkapi lokasi dan alokasi RD untuk mengonfirmasi semua pallet.';
         return analysis;
     };
     const activate = index => {
         activeIndex = index;
         status.textContent = '';
+        palletActionStatus.textContent = '';
         refresh();
         container.scrollTop = 0;
     };
@@ -327,7 +327,7 @@ if (page) {
         const action = confirmation?.[revising ? 'revise' : 'unconfirm'];
         if (!action || submitting) return;
         if ((revising && initial.pendingReturns) || confirmation.verifying) {
-            status.textContent = (revising && initial.pendingReturns)
+            palletActionStatus.textContent = (revising && initial.pendingReturns)
                 ? 'Selesaikan seluruh box di antrean pengembalian RD ini sebelum melanjutkan perencanaan.'
                 : 'Tidak dapat ' + (revising ? 'merevisi pallet' : 'membatalkan konfirmasi') + ' karena verifikasi box sedang berjalan. Selesaikan penempatan atau batalkan verifikasi.';
             return;
@@ -360,18 +360,16 @@ if (page) {
     activeIndex = initial.selected ? initial.selected - 1 : rows.findIndex(row => initial.positions[row.id] === initial.active);
     refresh();
 
+    const workspace = byId('pallet-workspace');
     const fitWorkspace = () => {
-        const workspace = byId('pallet-workspace');
-        form.style.setProperty('--pallet-save-bar-height', (byId('pallet-save-bar').offsetHeight + 24) + 'px');
         if (window.innerWidth < 992) { workspace.style.removeProperty('--pallet-workspace-height'); return; }
         const top = workspace.getBoundingClientRect().top + window.scrollY;
-        const available = window.innerHeight - top - byId('pallet-save-bar').offsetHeight - 28;
+        const available = window.innerHeight - top - 24;
         workspace.style.setProperty('--pallet-workspace-height', Math.max(352, available) + 'px');
     };
     window.addEventListener('resize', fitWorkspace);
     if ('ResizeObserver' in window) {
         const observer = new ResizeObserver(fitWorkspace);
-        observer.observe(byId('pallet-save-bar'));
         observer.observe(page.querySelector('.plan-header'));
     }
     requestAnimationFrame(fitWorkspace);
