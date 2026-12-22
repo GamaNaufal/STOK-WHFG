@@ -82,7 +82,7 @@ class AppServiceProvider extends ServiceProvider
                 $cacheTtlSeconds = 30;
                 if (in_array(Auth::user()->role, ['admin', 'admin_warehouse', 'supervisi'], true)
                     && (Auth::user()->canAccess('not_full_request') || Auth::user()->canAccess('not_full_approval'))) {
-                    $view->with('exportNotFullPending', app(\App\Services\ExportNotFullService::class)->pending()->count());
+                    $view->with('exportNotFullPending', \App\Models\ExportNotFullRequest::pending()->count());
                 }
 
                 // Delivery count for Warehouse Operator

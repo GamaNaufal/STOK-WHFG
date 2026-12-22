@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\AuditLog;
 use App\Models\Box;
+use App\Models\ExportCustomer;
 use App\Models\ExportDeliveryPlan;
 use App\Models\ExportMasterLocation;
 use App\Models\ExportNotFullRequest;
@@ -94,14 +95,22 @@ class ExportNotFullWorkflowTest extends TestCase
         return $box->fresh();
     }
 
-    private function nf(ExportDeliveryPlan $d): ExportNotFullRequest
+    private function payload(ExportDeliveryPlan $delivery, array $changes = []): array
     {
-        return ExportNotFullRequest::where('export_delivery_plan_id', $d->id)->sole();
+        return $changes + [
+            'delivery_id' => $delivery->id,
+            'pallet_id' => $delivery->palletPlan->pallets->first()->id,
+            'request_type' => 'supplement',
+            'box_number' => '90000001',
+            'part_number' => $this->part->part_number,
+            'pcs_quantity' => 20,
+            'notes' => 'Box sudah dikemas sesuai kebutuhan.',
+        ];
     }
 
-    private function prepare(ExportNotFullRequest $r, string $mode = 'external', string $number = '90000001'): void
+    private function submit(ExportDeliveryPlan $delivery, array $changes = []): ExportNotFullRequest
     {
-        app(ExportNotFullService::class)->prepare($r->id, ['revision' => $r->fresh()->revision, 'mode' => $mode, 'box_number' => $number, 'notes' => 'Siapkan sesuai kebutuhan dan pallet rencana.'], $this->warehouse);
+        return app(ExportNotFullService::class)->submit($this->payload($delivery, $changes), $this->warehouse);
     }
 
     private function approve(ExportNotFullRequest $r): void
@@ -121,33 +130,13 @@ class ExportNotFullWorkflowTest extends TestCase
         }
     }
 
-    public function test_save_creates_one_mandatory_request_and_reimport_edits_keep_it_without_creating_stock(): void
-    {
-        $d = $this->delivery();
-        $r = $this->nf($d);
-        $this->assertSame(100, $d->total_pcs);
-        $this->assertSame(2, $d->total_boxes);
-        $this->assertSame(20, $d->items->sole()->not_full_pcs);
-        $this->assertSame(20, $r->pcs_quantity);
-        $this->assertSame(80, $r->fixed_qty);
-        $this->assertDatabaseCount('export_stock_boxes', 0);
-        app(ExportDeliveryPlanService::class)->save(['plan_code' => $d->plan_code, 'customer_name' => $d->customer_name, 'delivery_deadline' => '2026-11-03',
-            'source_type' => 'excel', 'source_name' => 'repeat.xlsx', 'revision' => 1, 'items' => [['part_number' => '99', 'pcs_quantity' => 180]]], $this->operator, $d->id);
-        $this->assertDatabaseCount('export_not_full_requests', 1);
-        $this->assertSame($r->id, $this->nf($d)->id);
-        $this->assertSame(20, $r->fresh()->pcs_quantity);
-        $this->assertSame(3, $d->fresh()->total_boxes);
-        $this->invalid(fn () => $this->prepare($r), 'pallet final');
-        $this->get(route('export.delivery-plans.show', $d))->assertOk()->assertSee('Kebutuhan wajib Box Not Full')->assertSee('Not Full 20 PCS');
-    }
-
     public function test_excel_save_alert_and_retry_do_not_duplicate_requests(): void
     {
         $data = ['request_token' => (string) Str::uuid(), 'plan_code' => 'NF-HTTP', 'customer_name' => 'Excel Customer', 'delivery_deadline' => '2026-11-03',
             'source_type' => 'excel', 'source_name' => 'input.xlsx', 'reviewed' => 1, 'items' => [['part_number' => '99', 'pcs_quantity' => 100]]];
-        $this->post(route('export.delivery-plans.store'), $data)->assertRedirect()->assertSessionHas('success', fn ($s) => str_contains($s, 'Request wajib sudah dicatat otomatis') && str_contains($s, 'Hubungi Admin Warehouse'));
+        $this->post(route('export.delivery-plans.store'), $data)->assertRedirect()->assertSessionHas('success', fn ($s) => str_contains($s, 'Pengajuan dapat dibuat'));
         $this->post(route('export.delivery-plans.store'), $data)->assertRedirect();
-        $this->assertDatabaseCount('export_not_full_requests', 1);
+        $this->assertDatabaseCount('export_not_full_requests', 0);
         $this->assertDatabaseCount('export_delivery_plans', 1);
     }
 
@@ -165,31 +154,15 @@ class ExportNotFullWorkflowTest extends TestCase
         $this->get(route('export.pallet-plans.show', $d))->assertOk()->assertSee('Not Full 20 PCS');
     }
 
-    public function test_full_demand_is_reserved_first_and_split_does_not_steal_its_only_box(): void
-    {
-        $full = $this->full(3);
-        $d = $this->finalize($this->delivery());
-        $r = $this->nf($d);
-        $this->assertNotNull($full->fresh()->fulfillment);
-        $this->assertNull(app(ExportNotFullService::class)->source($r));
-        $this->invalid(fn () => $this->prepare($r, 'split'), 'Tidak tersedia box penuh');
-        $this->assertSame(80, $full->fresh()->pcs_quantity);
-        $this->assertSame('waiting', $r->fresh()->status);
-        $this->prepare($r, 'external');
-        $this->approve($r);
-        $this->assertSame(20, $r->fresh()->stockBox->pcs_quantity);
-    }
-
     public function test_external_approval_creates_and_places_exact_not_full_without_a_second_receipt(): void
     {
         $d = $this->finalize($this->delivery());
-        $r = $this->nf($d);
-        $this->prepare($r);
+        $r = $this->submit($d);
         $this->assertDatabaseCount('export_stock_boxes', 0);
         $rev = $r->fresh()->revision;
         $this->approve($r);
         $b = $r->fresh()->stockBox;
-        $target = app(ExportNotFullService::class)->target($r->fresh());
+        $target = $b->fulfillment->plannedItem;
         $this->assertTrue($b->is_not_full);
         $this->assertSame(20, $b->pcs_quantity);
         $this->assertSame('stored', $b->state);
@@ -204,53 +177,6 @@ class ExportNotFullWorkflowTest extends TestCase
         $this->invalid(fn () => app(ExportFulfillmentCompletionService::class)->ready($d->id, $p->id, ['revision' => 1, 'fulfillment_revision' => 1, 'location_id' => $p->master_location_id, 'request_token' => (string) Str::uuid()], $this->operator), 'harus terpenuhi');
     }
 
-    public function test_split_uses_oldest_free_full_box_preserves_remainder_fifo_and_original_receipt_totals(): void
-    {
-        $first = $this->full(5);
-        $source = $this->full(4);
-        $young = $this->full(1);
-        $originalLocation = $source->current_pallet_id;
-        $d = $this->finalize($this->delivery());
-        $r = $this->nf($d);
-        $this->prepare($r, 'split');
-        $this->assertSame($source->id, $r->fresh()->preparation['source_box_id']);
-        $this->approve($r);
-        $child = $r->fresh()->stockBox;
-        $source->refresh();
-        $this->assertSame(80, $first->fresh()->pcs_quantity);
-        $this->assertSame(80, $young->fresh()->pcs_quantity);
-        $this->assertSame(60, $source->pcs_quantity);
-        $this->assertTrue($source->is_not_full);
-        $this->assertSame($originalLocation, $source->current_pallet_id);
-        $this->assertSame(20, $child->pcs_quantity);
-        $this->assertSame($source->id, $child->source_box_id);
-        $this->assertSame('split', $child->origin);
-        $this->assertTrue($child->first_received_at->equalTo($source->first_received_at));
-        $this->assertSame(80, $source->receipt_pcs_quantity);
-        $this->assertSame(240, (int) ExportStockBox::sum('pcs_quantity'));
-        $this->assertDatabaseCount('export_stock_boxes', 4);
-        $data = app(OperationalDashboardService::class)->build(Request::create('/', 'GET', ['scope' => 'export', 'period' => 'all']));
-        $this->assertSame(3, (int) $data['domains']['export']['inbound']->boxes);
-        $this->assertSame(240, (int) $data['domains']['export']['inbound']->pcs);
-        $this->assertSame(0, (int) $data['domains']['export']['outbound']->boxes);
-        $this->assertDatabaseHas('audit_logs', ['type' => 'export_not_full', 'action' => 'split', 'model_id' => $source->id]);
-    }
-
-    public function test_new_full_reservation_after_preparation_invalidates_split_approval_without_holding_source(): void
-    {
-        $this->full(5);
-        $source = $this->full(3);
-        $d = $this->finalize($this->delivery());
-        $r = $this->nf($d);
-        $this->prepare($r, 'split');
-        $this->assertNull($source->fresh()->fulfillment);
-        $this->finalize($this->delivery(80));
-        $this->assertNotNull($source->fresh()->fulfillment);
-        $this->invalid(fn () => $this->approve($r), 'Sumber FIFO berubah');
-        $this->assertSame(80, $source->fresh()->pcs_quantity);
-        $this->assertDatabaseCount('export_stock_boxes', 2);
-    }
-
     public function test_existing_exact_not_full_is_reserved_fifo_and_keeps_normal_placement_queue(): void
     {
         $this->full(6);
@@ -262,20 +188,16 @@ class ExportNotFullWorkflowTest extends TestCase
             $this->storeExistingExportBoxes(collect([$b]), $this->admin, $loc);
         }
         $d = $this->finalize($this->delivery());
-        $r = $this->nf($d);
-        $target = app(ExportNotFullService::class)->target($r);
+        $target = $d->palletPlan->pallets->sole()->items->firstWhere('pcs_per_box', 20);
         $this->assertSame('80000001', $target->fulfillmentBoxes()->sole()->box_number);
-        $this->assertSame('Direservasi · menunggu penempatan', app(ExportNotFullService::class)->state($r, $target));
-        $this->prepare($r);
-        $this->assertSame('waiting', $r->fresh()->status);
+        $this->invalid(fn () => $this->submit($d), 'Alokasi ini sudah terisi');
         $this->assertDatabaseCount('export_stock_boxes', 4);
     }
 
-    public function test_reducing_only_partial_requirement_returns_20_pcs_and_cancels_request_without_changing_full_quantity(): void
+    public function test_reducing_partial_requirement_returns_20_pcs_and_preserves_approval_history(): void
     {
         $d = $this->finalize($this->delivery());
-        $r = $this->nf($d);
-        $this->prepare($r);
+        $r = $this->submit($d);
         $this->approve($r);
         $p = $d->palletPlan->pallets->sole();
         $partial = $p->items->firstWhere('pcs_per_box', 20);
@@ -288,59 +210,26 @@ class ExportNotFullWorkflowTest extends TestCase
         $this->assertSame(80, $d->fresh()->total_pcs);
         $this->assertSame(1, $d->fresh()->total_boxes);
         $this->assertSame(0, $d->fresh()->items->sole()->not_full_pcs);
-        $this->assertSame('cancelled', $r->fresh()->status);
+        $this->assertSame('approved', $r->fresh()->status);
         $this->assertSame(20, $r->fresh()->stockBox->pcs_quantity);
         $this->assertSame($loc->id, $r->fresh()->stockBox->currentPallet->master_location_id);
     }
 
-    public function test_prepared_number_cannot_enter_normal_receiving_and_rejects_domestic_identity(): void
+    public function test_pending_number_cannot_enter_normal_receiving_and_rejects_domestic_identity(): void
     {
         $d = $this->finalize($this->delivery());
-        $r = $this->nf($d);
         Box::create(['box_number' => '90000001', 'part_number' => 'LOCAL', 'pcs_quantity' => 80, 'qty_box' => 80, 'qr_code' => 'LOCAL-NF', 'user_id' => $this->admin->id, 'expired_status' => 'active']);
-        $this->invalid(fn () => $this->prepare($r), 'lokal');
-        $this->prepare($r, 'external', '90000002');
-        $this->invalid(fn () => app(ExportStockReceivingService::class)->receive(['box_number' => '90000002', 'part_number' => '99', 'receive_token' => (string) Str::uuid()], $this->operator), 'sedang disiapkan');
+        $this->invalid(fn () => $this->submit($d), 'Lokal');
+        $r = $this->submit($d, ['box_number' => '90000002']);
+        $this->invalid(fn () => app(ExportStockReceivingService::class)->receive(['box_number' => '90000002', 'part_number' => '99', 'receive_token' => (string) Str::uuid()], $this->operator), 'menunggu persetujuan');
         $this->approve($r);
         $this->assertDatabaseCount('boxes', 1);
         $this->assertDatabaseCount('export_stock_boxes', 1);
     }
 
-    public function test_approval_failure_rolls_back_source_split_child_stock_and_audit(): void
-    {
-        $this->full(5);
-        $source = $this->full(3);
-        $d = $this->finalize($this->delivery());
-        $r = $this->nf($d);
-        $this->prepare($r, 'split');
-        $target = app(ExportNotFullService::class)->target($r->fresh());
-        ExportMasterLocation::whereKey($target->pallet->master_location_id)->update(['is_occupied' => true]);
-        $logs = AuditLog::count();
-        $this->invalid(fn () => $this->approve($r));
-        $this->assertSame(80, $source->fresh()->pcs_quantity);
-        $this->assertDatabaseCount('export_stock_boxes', 2);
-        $this->assertSame($logs, AuditLog::count());
-        $this->assertSame('prepared', $r->fresh()->status);
-    }
-
-    public function test_rejection_does_not_remove_mandatory_demand_or_create_stock(): void
-    {
-        $d = $this->finalize($this->delivery());
-        $r = $this->nf($d);
-        $this->prepare($r);
-        app(ExportNotFullService::class)->reject($r->id, ['revision' => $r->fresh()->revision, 'reason' => 'Data fisik belum sesuai'], $this->supervisor);
-        $this->assertSame('rejected', $r->fresh()->status);
-        $this->assertSame(2, $d->fresh()->total_boxes);
-        $this->assertDatabaseCount('export_stock_boxes', 0);
-        $this->prepare($r);
-        $this->approve($r);
-        $this->assertSame('approved', $r->fresh()->status);
-    }
-
     public function test_opname_blocks_export_not_full_approval_only_in_export_scope(): void
     {
-        $request = $this->nf($this->finalize($this->delivery()));
-        $this->prepare($request);
+        $request = $this->submit($this->finalize($this->delivery()));
         $service = app(\App\Services\StockOpnameService::class);
         $service->start('domestic', (string) Str::uuid(), $this->admin);
         $export = $service->start('export', (string) Str::uuid(), $this->operator);
@@ -348,38 +237,20 @@ class ExportNotFullWorkflowTest extends TestCase
         $data = ['revision' => $request->fresh()->revision, 'physical_confirmed' => 1];
         $this->actingAs($this->supervisor)->postJson($url, $data)
             ->assertJsonValidationErrors('stock_opname')->assertSee($export->code);
-        $this->assertSame('prepared', $request->fresh()->status);
+        $this->assertSame('pending', $request->fresh()->status);
         $service->finish($export->id, $this->operator);
         $this->post($url, $data)->assertSessionHasNoErrors();
         $this->assertSame('approved', $request->fresh()->status);
-    }
-
-    public function test_preparation_and_approval_roles_are_separate_and_invalid_ids_are_rejected(): void
-    {
-        $d = $this->finalize($this->delivery());
-        $r = $this->nf($d);
-        $this->actingAs($this->warehouse)->get(route('box-not-full.create', ['scope' => 'export']))->assertOk()->assertSee('Box Not Full · Ekspor');
-        $this->get(route('box-not-full.export.show', $r))->assertOk()->assertSee('Siapkan data Not Full')->assertDontSee('Setujui dan catat stok');
-        $this->post(route('box-not-full.export.approve', $r), ['revision' => 1, 'physical_confirmed' => 1])->assertForbidden();
-        $this->post(route('box-not-full.export.prepare', $r), ['revision' => 1, 'mode' => 'external', 'box_number' => '123', 'notes' => 'Test'])->assertSessionHasErrors('box_number');
-        $this->prepare($r);
-        $this->actingAs($this->supervisor)->get(route('box-not-full.approvals', ['scope' => 'export']))->assertOk();
-        $this->get(route('box-not-full.export.show', $r))->assertOk()->assertDontSee('Siapkan data Not Full')->assertSee('Setujui dan catat stok');
-        $this->post(route('box-not-full.export.prepare', $r), ['revision' => 2, 'mode' => 'external', 'box_number' => '90000002', 'notes' => 'Test'])->assertForbidden();
-        $this->post(route('box-not-full.export.approve', $r), ['revision' => 2])->assertSessionHasErrors('physical_confirmed');
-        $this->actingAs($this->operator)->get(route('box-not-full.export.show', $r))->assertForbidden();
     }
 
     public function test_full_and_not_full_boxes_can_complete_one_pallet_and_ship_with_exact_pcs(): void
     {
         $box = $this->full(2);
         $d = $this->finalize($this->delivery());
-        $r = $this->nf($d);
-        $s = app(ExportNotFullService::class);
-        $this->assertSame(1, $s->pending()->count());
-        $this->prepare($r);
+        $r = $this->submit($d);
+        $this->assertSame(1, ExportNotFullRequest::pending()->count());
         $this->approve($r);
-        $this->assertSame(0, $s->pending()->count());
+        $this->assertSame(0, ExportNotFullRequest::pending()->count());
         $p = $d->palletPlan->pallets->sole();
         $picking = app(\App\Services\ExportPickingService::class);
         $noticeId = $box->fulfillment()->sole()->allocation_notice_id;
@@ -396,11 +267,10 @@ class ExportNotFullWorkflowTest extends TestCase
         $this->assertSame(100, (int) $data['domains']['export']['outbound']->pcs);
     }
 
-    public function test_reducing_full_box_retains_only_20_pcs_requirement_and_reuses_one_request(): void
+    public function test_reducing_full_box_retains_only_20_pcs_requirement(): void
     {
         $d = $this->finalize($this->delivery());
-        $r = $this->nf($d);
-        $this->prepare($r);
+        $r = $this->submit($d);
         $this->approve($r);
         $p = $d->palletPlan->pallets->sole();
         $partial = $p->items->firstWhere('pcs_per_box', 20);
@@ -415,55 +285,124 @@ class ExportNotFullWorkflowTest extends TestCase
         $this->assertDatabaseCount('export_not_full_requests', 1);
     }
 
-    public function test_cancel_returns_partial_stock_and_cancels_mandatory_request(): void
+    public function test_cancel_returns_partial_stock_and_closes_pending_application(): void
     {
         $d = $this->finalize($this->delivery());
-        $r = $this->nf($d);
-        $this->prepare($r);
+        $r = $this->submit($d);
         $this->approve($r);
         $s = app(ExportFulfillmentCompletionService::class);
+        $pending = $this->submit($d, ['box_number' => '90000002', 'request_type' => 'additional']);
         $preview = $s->cancellation($d);
         $loc = ExportMasterLocation::create(['code' => 'CANCEL-NF']);
         $s->cancel($d->id, ['revision' => 1, 'request_token' => (string) Str::uuid(), 'fingerprint' => $preview['fingerprint'], 'reason' => 'Customer cancelled',
             'destination' => 'location:'.$loc->id, 'return_confirmed' => 1], User::factory()->create(['role' => 'admin']));
-        $this->assertSame('cancelled', $r->fresh()->status);
-        $this->assertSame(20, ExportStockBox::sole()->pcs_quantity);
-        $this->assertSame(0, app(ExportNotFullService::class)->pending()->count());
-    }
-
-    public function test_changed_final_destination_requires_a_new_preparation_before_approval(): void
-    {
-        $d = $this->finalize($this->delivery(20));
-        $r = $this->nf($d);
-        $this->prepare($r);
-        app(ExportPalletPlanningService::class)->transition($d->id, 1, $this->operator);
-        $d = $this->finalize($d->fresh('items', 'palletPlan'));
-        $this->invalid(fn () => $this->approve($r), 'Rencana/lokasi berubah');
-        $this->assertDatabaseCount('export_stock_boxes', 0);
-        $this->prepare($r);
-        $this->approve($r);
         $this->assertSame('approved', $r->fresh()->status);
+        $this->assertSame('cancelled', $pending->fresh()->status);
+        $this->assertSame(20, ExportStockBox::sole()->pcs_quantity);
+        $this->assertSame(0, ExportNotFullRequest::pending()->count());
     }
 
-    public function test_source_with_inconsistent_location_cannot_be_split(): void
+    public function test_submission_form_lists_only_confirmed_pallets_of_selected_rd_and_checks_permissions(): void
     {
-        $source = $this->full(3);
-        $d = $this->finalize($this->delivery(20));
-        $r = $this->nf($d);
-        ExportMasterLocation::whereKey($source->currentPallet->master_location_id)->update(['is_occupied' => false]);
-        $this->assertNull(app(ExportNotFullService::class)->source($r));
-        $this->invalid(fn () => $this->prepare($r, 'split'), 'Tidak tersedia box penuh');
-        $this->assertSame(80, $source->fresh()->pcs_quantity);
+        $delivery = $this->delivery();
+        $confirmed = ExportMasterLocation::create(['code' => 'NF-CONFIRMED']);
+        $draft = ExportMasterLocation::create(['code' => 'NF-DRAFT']);
+        $plan = app(ExportPalletPlanningService::class)->save($delivery->id, [
+            'action' => 'confirm', 'selected' => 1, 'revision' => 0, 'delivery_revision' => 1,
+            'pallets' => [
+                ['master_location_id' => $confirmed->id, 'items' => [['part_setting_id' => $this->part->id, 'pcs_per_box' => 20, 'box_quantity' => 1]]],
+                ['master_location_id' => $draft->id, 'items' => [['part_setting_id' => $this->part->id, 'pcs_per_box' => 80, 'box_quantity' => 1]]],
+            ],
+        ], $this->operator);
+        $this->assertSame('draft', $plan->status);
+        $other = $this->finalize($this->delivery(20))->palletPlan->pallets->sole();
+        $delivery->refresh();
+        $store = route('box-not-full.export.store');
+        $this->actingAs($this->warehouse)->get(route('box-not-full.create', ['scope' => 'export', 'delivery_id' => $delivery->id]))
+            ->assertOk()->assertSee('NF-CONFIRMED')->assertDontSee('NF-DRAFT')->assertDontSee($other->location_code)
+            ->assertSee('Pelengkap')->assertSee('Tambahan Order');
+        $this->postJson($store, $this->payload($delivery, ['pallet_id' => $plan->pallets->last()->id]))
+            ->assertJsonValidationErrors('pallet_id');
+        $this->postJson($store, $this->payload($delivery, ['pallet_id' => $other->id]))
+            ->assertJsonValidationErrors('pallet_id');
+        $this->postJson($store, $this->payload($delivery, ['box_number' => '123']))
+            ->assertJsonValidationErrors('box_number');
+        $this->post($store, $this->payload($delivery))->assertRedirect();
+        $record = ExportNotFullRequest::sole();
+        $approve = route('box-not-full.export.approve', $record);
+        $this->postJson($approve, ['revision' => 1, 'physical_confirmed' => 1])->assertForbidden();
+        $this->actingAs($this->supervisor)->get(route('box-not-full.approvals', ['scope' => 'export']))
+            ->assertOk()->assertSee('90000001')->assertSee('Menunggu persetujuan');
+        $this->get(route('box-not-full.export.show', $record))->assertOk()->assertSee('Setujui dan catat penempatan');
+        $this->postJson($approve, ['revision' => 1])->assertJsonValidationErrors('physical_confirmed');
+        $this->post($approve, ['revision' => 1, 'physical_confirmed' => 1])->assertSessionHasNoErrors();
+        $this->assertSame($confirmed->id, $record->fresh()->stockBox->currentPallet->master_location_id);
+        $this->actingAs($this->operator)->get(route('box-not-full.export.show', $record))->assertForbidden();
     }
 
-    public function test_unfulfilled_requests_stay_above_recent_completed_requests(): void
+    public function test_supplement_needs_exact_existing_allocation_and_reserves_its_slot_until_decision(): void
     {
-        $waiting = $this->nf($this->delivery());
-        $done = $this->nf($this->finalize($this->delivery(20)));
-        $this->prepare($done);
-        $this->approve($done);
-        $response = $this->actingAs($this->warehouse)->get(route('box-not-full.create', ['scope' => 'export']));
-        $response->assertOk();
-        $this->assertSame($waiting->id, $response->viewData('requests')->first()->id);
+        $delivery = $this->finalize($this->delivery());
+        $pallet = $delivery->palletPlan->pallets->sole();
+        $this->invalid(fn () => $this->submit($delivery, ['pcs_quantity' => 21]), 'alokasi awal');
+        $request = $this->submit($delivery);
+        $this->invalid(fn () => $this->submit($delivery, ['box_number' => '90000002']), 'menunggu persetujuan');
+        $this->invalid(fn () => app(\App\Services\ExportPickingService::class)->start($pallet->id, 1, '', $this->operator), 'persetujuan Box Not Full');
+        $this->invalid(fn () => app(ExportFulfillmentCompletionService::class)->ready($delivery->id, $pallet->id, [
+            'revision' => $delivery->palletPlan->revision, 'fulfillment_revision' => $pallet->fulfillment_revision,
+            'request_token' => (string) Str::uuid(),
+        ], $this->operator), 'persetujuan Box Not Full');
+        app(ExportNotFullService::class)->reject($request->id, ['revision' => $request->revision, 'reason' => 'Jumlah aktual belum sesuai.'], $this->supervisor);
+        $this->assertSame('rejected', $request->fresh()->status);
+        $this->assertDatabaseCount('export_stock_boxes', 0);
+        $this->assertSame(100, $delivery->fresh()->total_pcs);
+        $this->assertSame('pending', $this->submit($delivery)->status);
+    }
+
+    public function test_additional_order_updates_exact_composition_and_pallet_for_existing_or_new_part(): void
+    {
+        $delivery = $this->finalize($this->delivery());
+        $customer = ExportCustomer::create(['code' => 'NF-CUSTOMER', 'name' => $delivery->customer_name]);
+        $delivery->customerLink()->create(['export_customer_id' => $customer->id]);
+        $new = PartSetting::create(['part_number' => 'NF-NEW-PART', 'qty_box' => 40]);
+        $first = $this->submit($delivery, ['request_type' => 'additional']);
+        $second = $this->submit($delivery, [
+            'request_type' => 'additional', 'box_number' => '90000002', 'part_number' => $new->part_number, 'pcs_quantity' => 7,
+        ]);
+        $this->assertSame(100, $delivery->fresh()->total_pcs);
+        $this->assertDatabaseCount('export_stock_boxes', 0);
+        $this->approve($first);
+        $this->approve($second);
+        $delivery->refresh();
+        $pallet = $delivery->palletPlan->pallets()->sole();
+        $this->assertSame(127, $delivery->total_pcs);
+        $this->assertSame(4, $delivery->total_boxes);
+        $this->assertSame($delivery->revision, $delivery->palletPlan->delivery_revision);
+        $this->assertSame('final', $delivery->palletPlan->status);
+        $this->assertSame(2, $pallet->items()->where('pcs_per_box', 20)->sole()->box_quantity);
+        $this->assertSame(1, $pallet->items()->where('part_setting_id', $new->id)->sole()->box_quantity);
+        $this->assertSame(2, ExportBoxRequirements::catalog($delivery)[ExportBoxRequirements::key($this->part->id, 20)]['required']);
+        $this->assertSame(7, $second->fresh()->stockBox->pcs_quantity);
+        $this->assertSame($customer->id, $second->fresh()->stockBox->customerReservation->export_customer_id);
+        $this->assertSame($pallet->id, $second->fresh()->stockBox->fulfillment->plannedItem->export_planned_pallet_id);
+        app(ExportNotFullService::class)->approve($second->id, ['revision' => 1, 'physical_confirmed' => 1], $this->supervisor);
+        $this->assertSame(127, $delivery->fresh()->total_pcs);
+        $this->assertDatabaseCount('export_stock_boxes', 2);
+    }
+
+    public function test_failed_placement_rolls_back_additional_rd_pallet_and_inventory_changes(): void
+    {
+        $delivery = $this->finalize($this->delivery(80));
+        $pallet = $delivery->palletPlan->pallets->sole();
+        $request = $this->submit($delivery, ['request_type' => 'additional']);
+        ExportMasterLocation::whereKey($pallet->master_location_id)->update(['is_occupied' => true]);
+        $logs = AuditLog::count();
+        $this->invalid(fn () => $this->approve($request));
+        $this->assertSame('pending', $request->fresh()->status);
+        $this->assertSame(80, $delivery->fresh()->total_pcs);
+        $this->assertSame(1, $delivery->fresh()->revision);
+        $this->assertSame(1, $pallet->items()->count());
+        $this->assertDatabaseCount('export_stock_boxes', 0);
+        $this->assertSame($logs, AuditLog::count());
     }
 }

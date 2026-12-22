@@ -20,8 +20,8 @@
         <ul>@foreach($review['locations'] as $location)<li>Pallet {{ $location['pallet'] }} · Lokasi {{ $location['location'] }}</li>@endforeach</ul>
     @else<p>Tidak ada reservasi lokasi tujuan yang akan dilepas.</p>@endif
     @if($review['not_full'])
-        <h3 class="fs-6 mt-3">Kebutuhan Box Not Full terkait</h3>
-        <ul>@foreach($review['not_full'] as $request)<li>{{ $request['part_number'] }} · {{ $request['boxes'] }} box × {{ $request['pcs'] }} PCS @if(!empty($request['preparation']['box_number'])) · ID Box persiapan {{ $request['preparation']['box_number'] }}@endif @if(!empty($request['preparation']['source_box_number'])) · Catatan sumber persiapan: {{ $request['preparation']['source_box_number'] }} di {{ $request['preparation']['source_location'] ?? 'lokasi belum tercatat' }}@endif — {{ $review['can_delete'] ? 'kebutuhan/persiapan akan dibatalkan, stok sumber tidak dipindahkan otomatis' : 'belum dibatalkan' }}</li>@endforeach</ul>
+        <h3 class="fs-6 mt-3">Pengajuan Box Not Full terkait</h3>
+        <ul>@foreach($review['not_full'] as $request)<li>{{ $request['box_number'] }} · {{ $request['part_number'] }} · {{ $request['pcs'] }} PCS · {{ $review['can_delete'] ? 'Pengajuan akan dibatalkan' : 'Menunggu persetujuan' }}</li>@endforeach</ul>
     @endif
     @if($review['can_delete'])
         <form method="POST" action="{{ route('export.delivery-plans.destroy', $delivery) }}" data-delete-delivery-form>

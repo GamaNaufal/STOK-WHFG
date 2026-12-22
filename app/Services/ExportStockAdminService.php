@@ -5,7 +5,6 @@ namespace App\Services;
 use App\Models\ExportDamagedBoxReplacement;
 use App\Models\ExportFulfillmentBox;
 use App\Models\ExportMasterLocation;
-use App\Models\ExportNotFullRequest;
 use App\Models\ExportPickingIssue;
 use App\Models\ExportStockBox;
 use App\Models\ExportStockPallet;
@@ -54,9 +53,6 @@ class ExportStockAdminService
         if (ExportPickingIssue::open()->where(fn ($query) => $query->whereIn('export_stock_box_id', $ids)
             ->orWhereIn('box_number', $boxes->pluck('box_number')))->exists()) {
             $this->fail('Selesaikan issue picking dan pengembaliannya dahulu.');
-        }
-        if (ExportNotFullRequest::where('status', 'prepared')->whereIn('preparation->source_box_id', $ids)->exists()) {
-            $this->fail('Ada box yang sedang disiapkan sebagai sumber Box Not Full.');
         }
     }
 

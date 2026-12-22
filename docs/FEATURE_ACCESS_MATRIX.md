@@ -101,12 +101,12 @@ pada lingkungan local/testing, mengikuti perilaku sebelumnya.
 | Cetak keterangan pallet lokal<br>`stock_input_print` | Mencetak susunan pallet penerimaan pada halaman input. | `stock_input` | Warehouse Operator, Admin Warehouse | Dapat diatur per peran |
 | Request Box Not Full<br>`not_full_request` | Menu / akses dasar modul. | — | Warehouse Operator, Admin Warehouse | Dapat diatur per peran |
 | Ajukan Box Not Full lokal<br>`not_full_create` | Menyimpan pengajuan box di bawah kapasitas standar. | `not_full_request` | Warehouse Operator, Admin Warehouse | Dapat diatur per peran |
-| Siapkan Box Not Full ekspor<br>`not_full_prepare_export` | Menentukan ID baru, asal box dan sumber pecah. | `not_full_request` | Admin Warehouse | Admin Warehouse |
+| Ajukan Box Not Full ekspor<br>`not_full_prepare_export` | Mengajukan box yang sudah dikemas untuk RD dan pallet terkonfirmasi. | `not_full_request` | Admin Warehouse | Admin Warehouse |
 | Approval Box Not Full<br>`not_full_approval` | Menu / akses dasar modul. | — | Supervisi | Dapat diatur per peran |
 | Setujui Box Not Full lokal<br>`not_full_approve_local` | Menyetujui pengajuan lokal sesuai pemeriksaan sumber. | `not_full_approval` | Supervisi | Dapat diatur per peran |
 | Tolak Box Not Full lokal<br>`not_full_reject_local` | Menolak pengajuan lokal dengan catatan. | `not_full_approval` | Supervisi | Dapat diatur per peran |
-| Setujui Box Not Full ekspor<br>`not_full_approve_export` | Membuat hasil Not Full setelah penyiapan diverifikasi. | `not_full_approval` | Supervisi | Supervisi |
-| Tolak Box Not Full ekspor<br>`not_full_reject_export` | Menolak penyiapan Not Full ekspor. | `not_full_approval` | Supervisi | Supervisi |
+| Setujui Box Not Full ekspor<br>`not_full_approve_export` | Mencatat box pada RD dan pallet tujuan setelah verifikasi fisik. | `not_full_approval` | Supervisi | Supervisi |
+| Tolak Box Not Full ekspor<br>`not_full_reject_export` | Menolak pengajuan Box Not Full ekspor dengan catatan. | `not_full_approval` | Supervisi | Supervisi |
 | Merge Palet<br>`merge_pallet` | Menu / akses dasar modul. | — | Warehouse Operator, Admin Warehouse | Dapat diatur per peran |
 | Gabungkan pallet lokal<br>`merge_pallet_execute` | Menyimpan penggabungan pallet dan lokasi. | `merge_pallet` | Warehouse Operator, Admin Warehouse | Dapat diatur per peran |
 | Pemindahan Pallet<br>`move_pallet` | Menu / akses dasar modul. | — | Warehouse Operator, Admin Warehouse | Dapat diatur per peran |

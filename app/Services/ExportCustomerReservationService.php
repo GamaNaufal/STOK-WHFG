@@ -2,7 +2,7 @@
 
 namespace App\Services;
 
-use App\Models\{ExportBoxCustomerReservation, ExportCustomer, ExportNotFullRequest, ExportPickingIssue, ExportStockBox, User};
+use App\Models\{ExportBoxCustomerReservation, ExportCustomer, ExportPickingIssue, ExportStockBox, User};
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -34,9 +34,8 @@ class ExportCustomerReservationService
     {
         $box->assertEligible();
         if ($box->state !== 'stored' || ! $box->currentPallet || $box->currentPallet->retired_at || ! $box->currentPallet->master_location_id || $box->currentPallet->export_planned_pallet_id
-            || $box->fulfillment()->exists() || ExportPickingIssue::open()->where('box_number', $box->box_number)->exists()
-            || ExportNotFullRequest::where('status', 'prepared')->where('preparation->source_box_id', $box->id)->exists()) {
-            throw ValidationException::withMessages(['boxes' => 'Box '.$box->box_number.' terikat delivery, issue atau penyiapan Not Full. Selesaikan proses terlebih dahulu.']);
+            || $box->fulfillment()->exists() || ExportPickingIssue::open()->where('box_number', $box->box_number)->exists()) {
+            throw ValidationException::withMessages(['boxes' => 'Box '.$box->box_number.' terikat delivery atau issue picking. Selesaikan proses terlebih dahulu.']);
         }
         if (\App\Models\ExportFulfillmentBox::whereNotNull('picking_started_at')->whereNull('placed_at')->whereHas('stockBox', fn ($q) => $q->where('current_pallet_id', $box->current_pallet_id))->exists()) {
             throw ValidationException::withMessages(['boxes' => 'Pallet sumber sedang dipakai picking. Selesaikan proses terlebih dahulu.']);

@@ -19,7 +19,7 @@ final class BoxIdentity
     {
         return self::occupied($number)
             || DB::table('not_full_box_requests')->where('box_number', $number)->where('status', 'pending')->exists()
-            || DB::table('export_not_full_requests')->where('status', 'prepared')->when($exceptExportRequest, fn ($q) => $q->where('id', '!=', $exceptExportRequest))->where('preparation->box_number', $number)->exists()
+            || \App\Models\ExportNotFullRequest::pending()->when($exceptExportRequest, fn ($q) => $q->whereKeyNot($exceptExportRequest))->where('box_number', $number)->exists()
             || \App\Models\ExportPickingIssue::open()->where('box_number', $number)->exists();
     }
 

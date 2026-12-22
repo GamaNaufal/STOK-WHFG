@@ -95,6 +95,7 @@ class ExportPickingService
         app(ExportInventoryService::class)->transaction(function () use ($palletId, $noticeId, $fingerprint, $actor) {
             $pallet = ExportPlannedPallet::findOrFail($palletId);
             $this->assertTarget($pallet);
+            app(ExportNotFullService::class)->assertNoPending($pallet->palletPlan->export_delivery_plan_id);
             $rows = $this->rows($palletId, $noticeId, recommendationsOnly: true);
             foreach ($rows as $row) {
                 $row->stockBox->assertEligible();
@@ -128,6 +129,7 @@ class ExportPickingService
         app(ExportInventoryService::class)->transaction(function () use ($palletId, $noticeId, $fingerprint, $actor) {
             $pallet = ExportPlannedPallet::findOrFail($palletId);
             $this->assertTarget($pallet);
+            app(ExportNotFullService::class)->assertNoPending($pallet->palletPlan->export_delivery_plan_id);
             $rows = $this->rows($palletId, $noticeId, recommendationsOnly: true);
             if ($rows->isEmpty() || ! hash_equals($this->startFingerprint($rows), $fingerprint)) {
                 $this->fail('Daftar box atau posisi stok berubah. Muat ulang sebelum verifikasi.');
@@ -304,6 +306,7 @@ class ExportPickingService
             if ($issue = $this->block($actor, $palletId)) {
                 return ['success' => false, 'blocked' => true, 'message' => 'Proses diblokir oleh issue #'.$issue->id.'. Selesaikan approval dan konfirmasi pengembalian.'];
             }
+            app(ExportNotFullService::class)->assertNoPending($pallet->palletPlan->export_delivery_plan_id);
             $rows = $this->rows($palletId, $noticeId);
             $active = $rows->whereNotNull('verification_token')->first()?->verification_token;
             if (($data['verification_token'] ?? null) !== $active

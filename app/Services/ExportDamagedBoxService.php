@@ -4,7 +4,6 @@ namespace App\Services;
 
 use App\Models\ExportDamagedBoxReplacement;
 use App\Models\ExportDeliveryPlan;
-use App\Models\ExportNotFullRequest;
 use App\Models\ExportPickingIssue;
 use App\Models\ExportPlannedPalletItem;
 use App\Models\ExportStockAllocationNotice;
@@ -46,9 +45,8 @@ class ExportDamagedBoxService
             $box->state === 'received' && $box->current_pallet_id !== null,
             $physical?->export_planned_pallet_id && (int) $physical->export_planned_pallet_id !== $pallet->id =>
                 'Pallet fisik berbeda dari pencatatan delivery. Periksa posisi box terlebih dahulu.',
-            ExportPickingIssue::open()->where('box_number', $box->box_number)->exists(),
-            ExportNotFullRequest::where('status', 'prepared')->where('preparation->source_box_id', $box->id)->exists() =>
-                'Selesaikan issue picking atau penyiapan Box Not Full yang menahan box ini.',
+            ExportPickingIssue::open()->where('box_number', $box->box_number)->exists() =>
+                'Selesaikan issue picking yang menahan box ini.',
             default => null,
         };
         if ($blocked) {
@@ -64,7 +62,6 @@ class ExportDamagedBoxService
         $commitment->delete();
         $pallet->update(['ready_at' => null, 'ready_by' => null, 'fulfillment_revision' => $pallet->fulfillment_revision + 1]);
         app(ExportStockAdminService::class)->archiveBox($box, $data['reason'], $actor, $audit);
-        app(ExportNotFullService::class)->sync($delivery, $actor);
         app(DeliveryAnnouncementService::class)->sync($delivery);
 
         return $pending;
@@ -87,8 +84,6 @@ class ExportDamagedBoxService
         return $this->allocation->unassignedBoxes($item->part_setting_id, $item->pcs_per_box)
             ->with('customerReservation.customer')
             ->where(fn ($box) => $box->whereNull('expired_status')->orWhere('expired_status', '<>', 'handled'))
-            ->whereNotIn('export_stock_boxes.id', ExportNotFullRequest::where('status', 'prepared')
-                ->whereNotNull('preparation->source_box_id')->select('preparation->source_box_id'))
             ->where(function ($stock) {
                 $stock->where(fn ($received) => $received->where('state', 'received')->whereNull('current_pallet_id'))
                     ->orWhere(fn ($stored) => $stored->where('state', 'stored')->whereNotNull('stored_at')->whereNotNull('stored_by')
@@ -164,7 +159,6 @@ class ExportDamagedBoxService
             }
             $replacement->update(['replacement_box_id' => $box->id]);
             $pallet->increment('fulfillment_revision');
-            app(ExportNotFullService::class)->sync($delivery, $actor);
             app(DeliveryAnnouncementService::class)->sync($delivery);
             AuditService::record('export_stock_admin', 'damage_replaced', 'ExportStockBox', $box->id, $actor->id,
                 ['damaged_box_id' => $replacement->damaged_box_id, 'box_number' => $replacement->damagedBox->box_number],

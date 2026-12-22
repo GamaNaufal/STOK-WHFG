@@ -58,8 +58,8 @@ class ExportStockReceivingService
                 return $replay;
             }
             app(ExportPickingService::class)->assertReceiptAllowed($data['box_number']);
-            if (\App\Models\ExportNotFullRequest::where('status', 'prepared')->where('preparation->box_number', $data['box_number'])->exists()) {
-                $this->fail('box_number', 'ID ini sedang disiapkan untuk Box Not Full. Selesaikan approval, box hasil tidak perlu diterima ulang.');
+            if (\App\Models\ExportNotFullRequest::pending()->where('box_number', $data['box_number'])->exists()) {
+                $this->fail('box_number', 'ID ini menunggu persetujuan Box Not Full. Tinjau pengajuan untuk memproses penempatan.');
             }
             if (\App\Support\BoxIdentity::unavailable($data['box_number'])) {
                 $this->fail('box_number', 'ID Box sudah tercatat pada box atau proses aktif di lokal/ekspor.');

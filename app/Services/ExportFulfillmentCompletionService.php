@@ -61,6 +61,9 @@ class ExportFulfillmentCompletionService
                 return;
             }
             [$delivery, $plan, $pallet] = $this->context($deliveryId, $palletId, $data);
+            if (in_array($action, ['ready', 'completed'], true)) {
+                app(ExportNotFullService::class)->assertNoPending($deliveryId);
+            }
             if (! $pallet || $action === 'reduced') {
                 \App\Models\ExportDeliveryRevision::assertDeliveryAvailable($delivery->id);
             } else {
@@ -232,8 +235,6 @@ class ExportFulfillmentCompletionService
                     $pending->update(['plan_revision' => $plan->revision]);
                 }
             }
-            app(ExportNotFullService::class)->sync($delivery, $actor);
-
             AuditService::record('export_fulfillment', $preview['difference'] ? 'reduced' : 'revised',
                 'ExportPlannedPallet', $pallet->id, $actor->id, $before,
                 app(ExportDeliveryPlanService::class)->snapshot($delivery) + ['pallet_number' => $pallet->position,
@@ -312,7 +313,7 @@ class ExportFulfillmentCompletionService
         $delivery->update(['status' => 'cancelled', 'updated_by' => $actor->id]);
         $delivery->delete();
         app(DeliveryAnnouncementService::class)->sync($delivery);
-        app(ExportNotFullService::class)->sync($delivery, $actor);
+        app(ExportNotFullService::class)->cancelPending($delivery->id, $actor);
         AuditService::record('export_fulfillment', 'cancelled', 'ExportDeliveryPlan', $delivery->id, $actor->id, $before,
             ['plan_code' => $delivery->plan_code, 'customer_name' => $delivery->customer_name, 'status' => 'cancelled', 'reason' => $reason],
             'Permintaan ekspor dibatalkan setelah pengembalian fisik dan pelepasan reservasi, tidak dicatat sebagai pengiriman.');

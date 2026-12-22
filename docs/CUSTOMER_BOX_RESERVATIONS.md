@@ -86,7 +86,7 @@ penerapan: [Perbaikan pencocokan customer](EXPORT_CUSTOMER_MATCHING_FIX_2026-11-
   konfirmasi pengembalian fisik. Setiap keputusan tercatat di audit.
 - Pengecualian mengambil kekurangan yang masih ada setelah allocator memeriksa
   ulang stok normal di bawah mutex inventory. Box yang terikat delivery lain,
-  issue, penyiapan Not Full atau pallet sumber dalam picking tidak dipinjamkan.
+  issue atau pallet sumber dalam picking tidak dipinjamkan.
 - Customer delivery dikenali melalui ID, bukan tebakan nama. Integrasi lama yang
   tidak mengirim identitas master tetap kompatibel, tetapi hanya boleh mendapat
   stok Umum. Pemetaan delivery historis disediakan pada detail delivery bagi
@@ -96,8 +96,9 @@ penerapan: [Perbaikan pencocokan customer](EXPORT_CUSTOMER_MATCHING_FIX_2026-11-
 - Kelola reservasi hanya mengubah stok cadangan yang sudah ditempatkan dan bebas.
   Box dalam draft, belum ditempatkan, expired, handling atau terkunci tetap tidak
   dapat dilepas/dipetakan melalui pengelolaan ini.
-- Pengecualian memilih box dengan part dan PCS yang tepat. Fitur ini tidak
-  melewati approval atau aturan pemecahan Not Full existing.
+- Pengecualian memilih box dengan part dan PCS yang tepat. Box Not Full yang
+  diajukan langsung ke RD customer terhubung dicatat sebagai milik customer
+  tersebut pada saat persetujuan.
 - Hasil pecah dan packing dengan `source_box_id` mewarisi pemilik sumber sebelum
   dapat dikomitmenkan. Pengecualian sumber tidak otomatis dibagikan ke hasilnya.
   Kepemilikan tidak hilang karena move, merge, expired atau QA. Reuse nomor label

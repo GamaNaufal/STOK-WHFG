@@ -6,7 +6,6 @@ use App\Models\AuditLog;
 use App\Models\ExportDeliveryPlan;
 use App\Models\ExportFulfillmentBox;
 use App\Models\ExportMasterLocation;
-use App\Models\ExportNotFullRequest;
 use App\Models\ExportStockAllocationNotice;
 use App\Models\ExportStockBox;
 use App\Models\ExportStockPallet;
@@ -317,14 +316,16 @@ class ExportPalletMergeTest extends TestCase
         $this->assertSame(3, $line->box_quantity);
         $this->assertSame(120, $line->pcs_quantity);
         $this->assertSame(2, $catalog[ExportBoxRequirements::key($this->part->id, 20)]['required']);
-        $r = ExportNotFullRequest::where('export_delivery_plan_id', $d->id)->sole();
-        $this->assertSame(2, $r->required_boxes);
-        $this->assertSame(1, app(ExportNotFullService::class)->pending()->whereKey($r->id)->count());
+        $this->assertDatabaseCount('export_not_full_requests', 0);
         $warehouse = User::factory()->create(['role' => 'admin_warehouse']);
         $supervisor = User::factory()->create(['role' => 'supervisi']);
-        app(ExportNotFullService::class)->prepare($r->id, ['revision' => $r->revision, 'mode' => 'external', 'box_number' => '99000001', 'notes' => 'Not Full merge'], $warehouse);
+        $r = app(ExportNotFullService::class)->submit([
+            'delivery_id' => $d->id, 'pallet_id' => $d->fresh()->palletPlan->pallets()->sole()->id,
+            'part_number' => $this->part->part_number, 'pcs_quantity' => 20, 'box_number' => '99000001',
+            'request_type' => 'supplement', 'notes' => 'Not Full merge',
+        ], $warehouse);
         app(ExportNotFullService::class)->approve($r->id, ['revision' => $r->fresh()->revision, 'physical_confirmed' => 1], $supervisor);
-        $this->assertSame(0, app(ExportNotFullService::class)->pending()->whereKey($r->id)->count());
+        $this->assertSame('approved', $r->fresh()->status);
         $p = $d->fresh('palletPlan.pallets.items')->palletPlan->pallets->sole();
         $quantities = $p->items->mapWithKeys(fn ($i) => [$i->id => $i->pcs_per_box === 20 ? 1 : $i->box_quantity])->all();
         $preview = app(ExportFulfillmentRevisionService::class)->preview($p, $quantities);
@@ -396,19 +397,24 @@ class ExportPalletMergeTest extends TestCase
         $picking->start($pallet, $f->allocation_notice_id, $picking->startFingerprint($picking->rows($pallet, $f->allocation_notice_id)), $this->operator);
     }
 
-    public function test_prepared_not_full_is_invalidated_and_retargeted_to_new_location(): void
+    public function test_pending_not_full_does_not_follow_a_merged_pallet_automatically(): void
     {
         $d = $this->plan([1, 1], 20);
         $this->fill(2);
-        $r = ExportNotFullRequest::sole();
         $admin = User::factory()->create(['role' => 'admin']);
-        app(ExportNotFullService::class)->prepare($r->id, ['revision' => $r->revision, 'mode' => 'external', 'box_number' => '99000002', 'notes' => 'Prepared before merge'], $admin);
+        $target = $d->fresh('palletPlan.pallets.items')->palletPlan->pallets
+            ->first(fn ($pallet) => $pallet->items->contains('pcs_per_box', 20));
+        $r = app(ExportNotFullService::class)->submit([
+            'delivery_id' => $d->id, 'pallet_id' => $target->id, 'part_number' => $this->part->part_number,
+            'pcs_quantity' => 20, 'box_number' => '99000002', 'request_type' => 'supplement', 'notes' => 'Box siap sebelum merge',
+        ], $admin);
         $data = $this->data(ExportStockPallet::whereNull('retired_at')->pluck('id')->all());
         app(ExportPalletMergeService::class)->merge($data, $this->operator);
-        $this->assertSame('waiting', $r->fresh()->status);
-        $this->assertNull($r->fresh()->preparation);
-        $target = app(ExportNotFullService::class)->target($r->fresh(['item', 'delivery.palletPlan']));
-        $this->assertSame((int) $data['location_id'], $target->pallet->master_location_id);
+        $this->assertSame('pending', $r->fresh()->status);
+        $this->assertSame($target->master_location_id, $r->fresh()->preparation['location_id']);
+        $this->actingAs($admin)->postJson(route('box-not-full.export.approve', $r), ['revision' => 1, 'physical_confirmed' => 1])
+            ->assertJsonValidationErrors('pallet_id');
+        $this->assertDatabaseMissing('export_stock_boxes', ['box_number' => $r->box_number]);
     }
 
     public function test_merging_a_mixed_source_cannot_bypass_mandatory_picking_verification(): void

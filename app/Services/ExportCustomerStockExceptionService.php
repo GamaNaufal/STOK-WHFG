@@ -26,7 +26,6 @@ class ExportCustomerStockExceptionService
     {
         $query = app(ExportStockQueryService::class)->freeBoxes(ExportStockBox::query())
             ->where('part_setting_id', $item->part_setting_id)->where('pcs_quantity', $item->pcs_per_box)
-            ->whereNotIn('export_stock_boxes.id', \App\Models\ExportNotFullRequest::where('status', 'prepared')->whereNotNull('preparation->source_box_id')->select('preparation->source_box_id'))
             ->whereDoesntHave('currentPallet.boxes.fulfillment', fn ($q) => $q->whereNotNull('picking_started_at')->whereNull('placed_at'))
             ->with('currentPallet', 'customerReservation.customer')
             ->orderBy('first_received_at')->orderBy('id');

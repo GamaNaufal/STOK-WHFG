@@ -1,11 +1,25 @@
-@php($nfRequests=\App\Models\ExportNotFullRequest::with('item','delivery.palletPlan')->where('export_delivery_plan_id',$notFullDelivery->id)->where('status','!=','cancelled')->get())
-@if($nfRequests->isNotEmpty())
-<section class="plan-panel"><div class="plan-panel-body"><h2>Kebutuhan wajib Box Not Full</h2><div class="alert alert-warning" role="alert">Request kebutuhan Not Full dicatat otomatis setelah rencana disimpan. Jika box belum tersedia, hubungi Admin Warehouse/Admin Utama untuk penyiapan setelah perencanaan pallet final. Approval oleh Admin Utama/Supervisi langsung mencatat stok di pallet rencana.</div>
-    <ul class="mb-0">@foreach($nfRequests as $nf)
-        @php($nfService=app(\App\Services\ExportNotFullService::class))
-        <li><strong>{{ $nf->part_number }} · {{ $nf->required_boxes }} Not Full {{ $nf->pcs_quantity }} PCS</strong> — {{ $nfService->state($nf,$nfService->target($nf)) }}
-            @if(in_array(auth()->user()->role,['admin','admin_warehouse','supervisi']) && (auth()->user()->canAccess('not_full_request') || auth()->user()->canAccess('not_full_approval')))<a href="{{ route('box-not-full.export.show',$nf) }}">Lihat request</a>@endif
-        </li>
-    @endforeach</ul>
-</div></section>
+@php
+    $nfNeeds = $notFullDelivery->items->filter(fn ($item) => $item->not_full_pcs > 0);
+    $nfPending = \App\Models\ExportNotFullRequest::pending()->where('export_delivery_plan_id', $notFullDelivery->id)->count();
+    $canSubmitNotFull = app(\App\Services\ExportNotFullService::class)->canSubmit(auth()->user());
+@endphp
+@if($nfNeeds->isNotEmpty() || $nfPending)
+    <section class="plan-panel">
+        <div class="plan-panel-body">
+            <h2>Box Not Full</h2>
+            @if($nfPending)
+                <p class="text-warning-emphasis" role="status">{{ $nfPending }} pengajuan menunggu persetujuan. Picking dan konfirmasi siap RD tertahan.</p>
+            @endif
+            @if($nfNeeds->isNotEmpty())
+                <ul>
+                    @foreach($nfNeeds as $item)
+                        <li>{{ $item->part_number }} · {{ \App\Services\ExportBoxRequirements::notFullLabel($item) }}</li>
+                    @endforeach
+                </ul>
+            @endif
+            @if($canSubmitNotFull && $notFullDelivery->status === 'draft')
+                <a class="btn btn-outline-primary btn-sm" href="{{ route('box-not-full.create', ['scope' => 'export', 'delivery_id' => $notFullDelivery->id]) }}">Ajukan Box Not Full</a>
+            @endif
+        </div>
+    </section>
 @endif

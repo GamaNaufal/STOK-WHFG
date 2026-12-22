@@ -1,6 +1,31 @@
 # Memo Sistem STOK WHFG untuk Agent
 
-Terakhir diverifikasi dari source code: 22 Desember 2026 (pembaruan inkremental).
+Terakhir diverifikasi dari source code: 23 Desember 2026 (pembaruan inkremental).
+
+**Pengajuan manual Box Not Full Ekspor, 23 Desember 2026**
+
+- Form Ekspor mengikuti Box Not Full Lokal. Admin Warehouse atau Admin Utama
+  memilih RD dan pallet terkonfirmasi dari RD itu, termasuk pallet yang
+  dikonfirmasi satu per satu pada draft. Konfirmasi siap fisik mengunci pallet.
+  Pemohon memasukkan satu ID Box yang sudah dikemas, part, PCS aktual, dan alasan.
+- Pelengkap harus cocok dengan alokasi awal part dan PCS pallet. Pengajuan
+  pending menahan slot tersebut. Tambahan Order menambah satu box dan PCS
+  aktual pada RD serta pallet saat disetujui. Komposisi per kapasitas tetap
+  eksplisit. Sisa PCS pada manual dan Excel tetap dihitung pada kebutuhan RD.
+- Admin Utama atau Supervisi menyetujui setelah konfirmasi penempatan fisik.
+  Approval memeriksa target dan mencatat stok serta penempatan dalam transaksi
+  inventory Ekspor. Pengajuan pending menahan picking dan penyelesaian RD.
+  Penolakan melepas slot dan ID. Penutupan RD membatalkan pengajuan pending.
+- Migrasi `2026_12_22_000005_manual_export_not_full_requests` menutup baris
+  otomatis lama yang masih menunggu atau disiapkan, serta menyimpan alasan
+  peralihan dan data historisnya. Pengajuan lama yang sudah diputuskan,
+  kebutuhan RD, dan stok yang sudah tercatat tetap tersedia.
+- Verifikasi terisolasi mencakup migrasi data lama di SQLite, 72 tes terkait
+  dan 69 tes regresi terkait di SQLite, 14 tes alur inti di MySQL 8.4.3,
+  build Vite, dan 192 tes frontend.
+  Form dan halaman approval dirender di Chrome headless pada lebar 1.366 dan
+  390 piksel, dengan pemeriksaan label, fokus kontrol, serta overflow.
+- Panduan aktif: [Box Not Full Ekspor](EXPORT_NOT_FULL_WORKFLOW.md).
 
 **Verifikasi dan pengembalian Perencanaan Pallet Ekspor, 22 Desember 2026**
 
@@ -2282,7 +2307,7 @@ Paket UAT bisnis 31 Oktober 2026:
   storage/app/uat/STOK-WHFG-UAT26.zip tanpa koneksi DB, dengan checksum dan
   pemeriksaan isi arsip. Panduan memperjelas kapasitas/nama part dan scan 8 digit.
 
-Box Not Full ekspor 31 Oktober 2026:
+Riwayat Box Not Full Ekspor sebelum pengajuan manual, 31 Oktober 2026:
 - Input manual/Excel kini menerima sisa PCS: 100 PCS pada standar 80 berarti
   1 full 80 + 1 Not Full 20, total 2 box. Master tetap 80; item delivery menyimpan
   not_full_pcs. Pratinjau hanya mendeteksi/menandai, save membuat satu request

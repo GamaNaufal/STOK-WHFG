@@ -40,8 +40,8 @@ Hak Akses. Izin `export_merge_pallet` terpisah dari merge lokal.
 | Reservasi dari sumber campuran belum mulai diambil | Scan tetap wajib. Jika ikut pallet tujuan merge, dicatat menunggu verifikasi; tidak dihitung terpenuhi sebelum scan dan konfirmasi penempatan. |
 | Reservasi masih di sumber lain yang tidak dipilih | Tetap di sumber; tujuan/antrean mengikuti pallet hasil merge. |
 | Tinjauan FIFO belum dikonfirmasi saat revisi merge | Tinjauan baru dapat dibuka dari perencanaan dan dikonfirmasi dengan revisi terbaru. |
-| Beberapa Not Full dengan part sama | Kapasitas fisik masing-masing dipertahankan. 80 + 20 + 20 PCS tetap 3 box. Request Not Full dikelompokkan per kapasitas, penyiapan/approval satu box per proses. |
-| Data Not Full sudah disiapkan untuk target/sumber yang berubah | Data disiapkan ulang dan tetap melalui approval. Persetujuan sebelumnya tidak dipakai untuk membuat box tambahan. |
+| Beberapa Not Full dengan part sama | Kapasitas fisik masing-masing dipertahankan. 80 + 20 + 20 PCS tetap 3 box. Setiap pengajuan dan persetujuan berlaku untuk satu box. |
+| Pallet atau alokasi pada pengajuan Not Full berubah setelah merge | Tolak pengajuan dengan tujuan lama dan ajukan lagi untuk pallet serta alokasi yang berlaku. |
 | Mengurangi kebutuhan setelah merge | Box terbaru dikembalikan terlebih dahulu; komposisi PCS aktual dan jumlah box delivery tetap sesuai. |
 | Total kebutuhan hasil 36 / 72 box | Peringatan kuning / merah; tetap dapat dilanjutkan. |
 | Stok/lokasi/rencana berubah sesudah pratinjau | Konfirmasi ditolak; tinjau ulang data. |

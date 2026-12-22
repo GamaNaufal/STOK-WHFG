@@ -270,7 +270,6 @@ class ExportDeliveryPlanService
             } elseif ($id) {
                 app(ExportPalletPlanningService::class)->invalidateForDeliveryRevision($plan, $actor);
             }
-            app(ExportNotFullService::class)->sync($plan, $operator);
             app(DeliveryAnnouncementService::class)->sync($plan);
             $revisionAudit = $impact === null ? [] : [
                 'reason' => trim($data['revision_reason'] ?? ''), 'requested_by' => $actor->id,

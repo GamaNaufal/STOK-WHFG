@@ -177,7 +177,7 @@ class ExportPalletMergeService
             }
         }
         $requirements = $requirements->map(fn ($r) => $r + ['after' => $r['before'] + $r['added']]);
-        $requests = $delivery ? ExportNotFullRequest::where('export_delivery_plan_id', $delivery->id)->orderBy('id')->get() : collect();
+        $requests = $delivery ? ExportNotFullRequest::pending()->where('export_delivery_plan_id', $delivery->id)->orderBy('id')->get() : collect();
         $fingerprint = hash('sha256', json_encode([$ids, $mode, $sources->toArray(), $items->toArray(), $commitments->toArray(),
             $location->toArray(), $claim?->toArray(), $delivery?->toArray(), $plan?->toArray(), $requests->toArray(), $requirements->all(), $boxLimit], JSON_THROW_ON_ERROR));
 
@@ -316,12 +316,6 @@ class ExportPalletMergeService
             }
             $location->update(['is_occupied' => true]);
             app(ExportPickingService::class)->requireForSource($result->id);
-            foreach (ExportNotFullRequest::where('status', 'prepared')->whereIn('preparation->source_box_id', $c['boxes']->pluck('id'))->get() as $request) {
-                $preparationBefore = $request->toArray();
-                $request->update(['status' => 'waiting', 'preparation' => null, 'prepared_by' => null, 'revision' => $request->revision + 1]);
-                AuditService::record('export_not_full', 'updated', 'ExportNotFullRequest', $request->id, $actor->id,
-                    $preparationBefore, $request->fresh()->toArray(), 'Sumber Not Full berpindah melalui merge, data wajib disiapkan dan disetujui ulang.');
-            }
             if ($plan) {
                 $this->updateDelivery($delivery, $plan, $actor);
                 $plan->update(['revision' => $plan->revision + 1, 'delivery_revision' => $delivery->revision, 'updated_by' => $actor->id]);
@@ -330,7 +324,6 @@ class ExportPalletMergeService
                     $notice = app(ExportStockAllocationNoticeService::class)->create($plan, $actor);
                     ExportFulfillmentBox::whereIn('allocation_notice_id', $unreviewed)->update(['allocation_notice_id' => $notice->id]);
                 }
-                app(ExportNotFullService::class)->sync($delivery, $actor);
                 app(DeliveryAnnouncementService::class)->sync($delivery);
                 foreach ($plan->fresh()->pallets as $pallet) {
                     app(ExportFulfillmentRevisionService::class)->contents($pallet);

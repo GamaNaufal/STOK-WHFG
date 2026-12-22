@@ -49,11 +49,11 @@ class ExportDeliveryPlanDeletionService
         ])->all();
         $locations = $planning ? $planning->reservations()->with('pallet')->orderBy('master_location_id')->get()
             ->map(fn ($claim) => ['id' => $claim->master_location_id, 'pallet' => $claim->pallet?->position, 'location' => $claim->pallet?->location_code])->all() : [];
-        $notFull = ExportNotFullRequest::where('export_delivery_plan_id', $delivery->id)->where('status', '!=', 'cancelled')
-            ->with('item')->orderBy('id')->get()->map(fn ($request) => [
-                'id' => $request->id, 'part_number' => $request->item?->part_number, 'pcs' => $request->pcs_quantity,
+        $notFull = ExportNotFullRequest::pending()->where('export_delivery_plan_id', $delivery->id)
+            ->orderBy('id')->get()->map(fn ($request) => [
+                'id' => $request->id, 'part_number' => $request->part_number, 'pcs' => $request->pcs_quantity,
                 'boxes' => $request->required_boxes, 'revision' => $request->revision, 'status' => $request->status,
-                'preparation' => $request->preparation,
+                'box_number' => $request->box_number,
             ])->all();
         $reason = $this->blockReason($delivery, $actor);
         $cancellation = null;
@@ -161,7 +161,7 @@ class ExportDeliveryPlanDeletionService
             }
             $delivery->delete();
             app(DeliveryAnnouncementService::class)->sync($delivery);
-            app(ExportNotFullService::class)->sync($delivery, $actor);
+            app(ExportNotFullService::class)->cancelPending($delivery->id, $actor);
             AuditService::record('export_delivery_plan', 'deleted', 'ExportDeliveryPlan', $delivery->id,
                 $actor->id, $before, [], 'Rencana delivery dihapus dari daftar aktif, riwayat tetap tersimpan.');
         });

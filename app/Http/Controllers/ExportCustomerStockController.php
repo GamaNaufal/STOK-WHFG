@@ -25,7 +25,6 @@ class ExportCustomerStockController extends Controller
             ->when(ctype_digit($owner), fn ($r) => $r->whereHas('customerReservation', fn ($s) => $s->where('export_customer_id', $owner)));
         if ($process !== '') {
             $free = $stock->freeBoxes(ExportStockBox::query())
-                ->whereNotIn('export_stock_boxes.id', \App\Models\ExportNotFullRequest::where('status', 'prepared')->whereNotNull('preparation->source_box_id')->select('preparation->source_box_id'))
                 ->whereDoesntHave('currentPallet.boxes.fulfillment', fn ($q) => $q->whereNotNull('picking_started_at')->whereNull('placed_at'));
             $query->{$process === 'free' ? 'whereIn' : 'whereNotIn'}('export_stock_boxes.id', $free->select('export_stock_boxes.id'));
         }

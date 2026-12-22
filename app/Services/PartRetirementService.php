@@ -63,7 +63,7 @@ class PartRetirementService
 
         if ($this->matchNumber(DB::table('not_full_box_requests'), 'part_number', $number)->where('status', 'pending')->exists()
             || DB::table('export_not_full_requests as request')->join('export_delivery_plans as delivery', 'delivery.id', '=', 'request.export_delivery_plan_id')
-                ->where('request.part_setting_id', $id)->whereIn('request.status', ['waiting', 'prepared'])
+                ->where('request.part_setting_id', $id)->where('request.status', 'pending')
                 ->whereNull('delivery.deleted_at')->whereNotIn('delivery.status', ['completed', 'cancelled'])->exists()) {
             return 'masih ada permintaan Box Not Full yang belum selesai';
         }

@@ -154,9 +154,6 @@ class ExportExpiredBoxHandlingService
                 ->whereHas('stockBox', fn ($q) => $q->where('current_pallet_id', $pallet->id))->exists())) {
             throw new \RuntimeException('Box atau pallet masih digunakan dalam picking. Selesaikan prosesnya terlebih dahulu.');
         }
-        if (\App\Models\ExportNotFullRequest::where('status', 'prepared')->where('preparation->source_box_id', $box->id)->exists()) {
-            throw new \RuntimeException('Box sedang disiapkan untuk Not Full. Batalkan penyiapan sebelum QA.');
-        }
     }
 
     private function audit(ExpiredBoxHandling $handling, string $action, int $userId): void

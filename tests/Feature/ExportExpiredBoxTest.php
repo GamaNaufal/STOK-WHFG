@@ -257,18 +257,6 @@ class ExportExpiredBoxTest extends TestCase
         $this->assertSame(2, ExportStockBox::eligible()->count());
     }
 
-    public function test_not_full_source_obeys_expiry_and_packing_validity_without_scheduler(): void
-    {
-        [$actor, $part, $boxes] = $this->inventory(2);
-        $request = new \App\Models\ExportNotFullRequest(['part_setting_id' => $part->id, 'fixed_qty' => 80]);
-        $service = app(\App\Services\ExportNotFullService::class);
-        $this->assertNull($service->source($request));
-        $boxes[1]->update(['reactivated_until' => now()->addMonthNoOverflow()]);
-        $this->assertSame($boxes[1]->id, $service->source($request)->id);
-        $this->travelTo($boxes[1]->fresh()->reactivated_until);
-        $this->assertNull($service->source($request));
-    }
-
     public function test_migration_grants_warehouse_admin_and_preserves_explicit_supervisor_denial(): void
     {
         $supervisor = \App\Models\RoleFeatureAccess::create(['role' => 'supervisi', 'permissions' => ['reports']]);

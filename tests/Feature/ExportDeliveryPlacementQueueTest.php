@@ -2,7 +2,7 @@
 
 namespace Tests\Feature;
 
-use App\Models\{ExportDeliveryPlan, ExportFulfillmentBox, ExportMasterLocation, ExportNotFullRequest, ExportPalletReturn, ExportPlannedPallet, ExportStockBox, PartSetting, RoleFeatureAccess, User};
+use App\Models\{ExportDeliveryPlan, ExportFulfillmentBox, ExportMasterLocation, ExportPalletReturn, ExportPlannedPallet, ExportStockBox, PartSetting, RoleFeatureAccess, User};
 use App\Services\{ExportDeliveryPlanService, ExportNotFullService, ExportPalletPlanningService, ExportPalletReturnService, ExportPickingService, ExportStockReceivingService};
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Str;
@@ -462,7 +462,7 @@ class ExportDeliveryPlacementQueueTest extends TestCase
         $this->post($start, $payload)->assertForbidden();
     }
 
-    public function test_not_full_preparation_leaves_the_oldest_full_box_for_unreserved_delivery_demand(): void
+    public function test_not_full_approval_allows_automatic_fifo_to_prepare_the_remaining_full_box(): void
     {
         $part = PartSetting::create(['part_number' => 'P-SPLIT', 'qty_box' => 80]);
         $delivery = app(ExportDeliveryPlanService::class)->save(['plan_code' => 'RD-SPLIT', 'customer_name' => 'Customer Split',
@@ -475,21 +475,22 @@ class ExportDeliveryPlacementQueueTest extends TestCase
             ]]]], $this->operator);
         $first = $this->receive($part);
         $this->stock('SPLIT-STOCK-A', $first);
-        $request = ExportNotFullRequest::where('export_delivery_plan_id', $delivery->id)->sole();
+        $this->assertDatabaseCount('export_not_full_requests', 0);
         $warehouse = User::factory()->create(['role' => 'admin_warehouse']);
-        $data = ['revision' => $request->revision, 'mode' => 'split', 'box_number' => '90000001', 'notes' => 'Siapkan 20 PCS'];
         $service = app(ExportNotFullService::class);
-        try {
-            $service->prepare($request->id, $data, $warehouse);
-            $this->fail('The only full box is needed by the delivery.');
-        } catch (ValidationException $error) {
-            $this->assertStringContainsString('Tidak tersedia box penuh', $error->getMessage());
-        }
-
         $second = $this->receive($part);
         $this->stock('SPLIT-STOCK-B', $second);
-        $service->prepare($request->id, $data, $warehouse);
-        $this->assertEquals($second->id, $request->fresh()->preparation['source_box_id']);
+        $request = $service->submit([
+            'delivery_id' => $delivery->id, 'pallet_id' => $delivery->palletPlan->pallets()->sole()->id,
+            'part_number' => $part->part_number, 'pcs_quantity' => 20, 'box_number' => '90000001',
+            'request_type' => 'supplement', 'notes' => 'Box sudah dikemas 20 PCS',
+        ], $warehouse);
         $this->assertDatabaseCount('export_fulfillment_boxes', 0);
+        $service->approve($request->id, ['revision' => 1, 'physical_confirmed' => 1], User::factory()->create(['role' => 'supervisi']));
+        $this->assertNotNull($first->fresh()->fulfillment);
+        $this->assertNull($second->fresh()->fulfillment);
+        $this->assertSame(80, $first->fresh()->pcs_quantity);
+        $this->assertSame(80, $second->fresh()->pcs_quantity);
+        $this->assertNotNull($request->fresh()->stockBox->fulfillment->placed_at);
     }
 }

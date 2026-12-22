@@ -1,10 +1,10 @@
-@php($exportPending = app(\App\Services\ExportNotFullService::class)->pending()->count())
 @if($approval ?? false)
+    @php($exportPending = \App\Models\ExportNotFullRequest::pending()->count())
     <nav class="d-flex flex-wrap gap-2 mb-3" aria-label="Lingkup Box Not Full">
         <a class="btn {{ request('scope') !== 'export' ? 'btn-primary' : 'btn-outline-primary' }}" href="{{ route('box-not-full.approvals') }}">Lokal</a>
-        <a class="btn {{ request('scope') === 'export' ? 'btn-primary' : 'btn-outline-primary' }}" href="{{ route('box-not-full.approvals', ['scope' => 'export']) }}">Ekspor · {{ $exportPending }} wajib dipenuhi</a>
+        <a class="btn {{ request('scope') === 'export' ? 'btn-primary' : 'btn-outline-primary' }}" href="{{ route('box-not-full.approvals', ['scope' => 'export']) }}">Ekspor · {{ $exportPending }} menunggu persetujuan</a>
     </nav>
-@else
+@elseif(app(\App\Services\ExportNotFullService::class)->canSubmit(auth()->user()))
     @include('shared.warehouse-scope-switch', [
         'scopeLabel' => 'Lingkup Box Not Full',
         'scope' => request('scope') === 'export' ? 'export' : 'domestic',

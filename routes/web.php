@@ -201,7 +201,7 @@ Route::middleware(['auth', 'active', 'features', \App\Http\Middleware\CheckStock
 
     // Box Not Full Request (Warehouse Operator/Admin Warehouse/Admin)
     Route::get('/box-not-full/export/{exportRequest}', [\App\Http\Controllers\ExportNotFullController::class, 'show'])->name('box-not-full.export.show');
-    Route::post('/box-not-full/export/{exportRequest}/prepare', [\App\Http\Controllers\ExportNotFullController::class, 'prepare'])->name('box-not-full.export.prepare');
+    Route::post('/box-not-full/export', [\App\Http\Controllers\ExportNotFullController::class, 'store'])->name('box-not-full.export.store');
     Route::post('/box-not-full/export/{exportRequest}/approve', [\App\Http\Controllers\ExportNotFullController::class, 'approve'])->name('box-not-full.export.approve');
     Route::post('/box-not-full/export/{exportRequest}/reject', [\App\Http\Controllers\ExportNotFullController::class, 'reject'])->name('box-not-full.export.reject');
     Route::group([], function () {

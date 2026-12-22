@@ -284,7 +284,7 @@ class ExportDeliveryPlanTest extends TestCase
         $this->postJson(route('export.delivery-plans.store'), $this->payload())
             ->assertRedirect();
         $this->assertDatabaseHas('export_delivery_plan_items',['pcs_per_box'=>30,'not_full_pcs'=>10,'box_quantity'=>4]);
-        $this->assertDatabaseHas('export_not_full_requests',['pcs_quantity'=>10,'fixed_qty'=>30]);
+        $this->assertDatabaseCount('export_not_full_requests', 0);
     }
 
     public function test_archived_plan_keeps_history_when_master_part_is_removed(): void

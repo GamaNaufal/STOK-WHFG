@@ -184,7 +184,7 @@ class ExportDeliveryPlanController extends Controller
     {
         $needs = $plan->items->where('not_full_pcs', '>', 0);
         return 'Rencana delivery berhasil disimpan.'.($needs->isNotEmpty()
-            ? ' Terdapat '.$needs->count().' part membutuhkan Box Not Full. Request wajib sudah dicatat otomatis. Hubungi Admin Warehouse/Admin Utama untuk penyiapan setelah perencanaan pallet final, lalu approval Admin Utama/Supervisi. Kebutuhan ini harus terpenuhi sebelum pallet siap dan permintaan selesai.' : '');
+            ? ' Terdapat '.$needs->count().' part dengan kebutuhan Box Not Full. Pengajuan dapat dibuat melalui menu Box Not Full Ekspor setelah pallet terkait dikonfirmasi.' : '');
     }
 
     private function validationResponse(Request $request, ValidationException $error)

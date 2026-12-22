@@ -4,7 +4,6 @@ namespace App\Services;
 
 use App\Models\ExportFulfillmentBox;
 use App\Models\ExportMasterLocation;
-use App\Models\ExportNotFullRequest;
 use App\Models\ExportPickingIssue;
 use App\Models\ExportStockBox;
 use App\Models\ExportStockMovement;
@@ -128,7 +127,6 @@ class ExportPalletMoveService
             $planned = $pallet->plannedPallet;
             $source = $pallet->location;
             $boxIds = $pallet->boxes->modelKeys();
-            $itemIds = $planned ? $planned->items()->pluck('id') : collect();
             if ($planned) {
                 $incomingIds = $planned->fulfillmentBoxes()->whereNull('placed_at')->pluck('export_stock_box_id');
                 ExportStockBox::whereKey($incomingIds->diff($boxIds)->filter()->all())->increment('revision');
@@ -148,13 +146,6 @@ class ExportPalletMoveService
             $pallet->update(['master_location_id' => $target->id, 'location_code' => $target->code]);
             $source->update(['is_occupied' => false]);
             $target->update(['is_occupied' => true]);
-            foreach (ExportNotFullRequest::where('status', 'prepared')->where(fn ($query) => $query
-                ->whereIn('preparation->source_box_id', $boxIds)->orWhereIn('preparation->planned_item_id', $itemIds))->get() as $request) {
-                $preparation = $request->toArray();
-                $request->update(['status' => 'waiting', 'preparation' => null, 'prepared_by' => null, 'revision' => $request->revision + 1]);
-                AuditService::record('export_not_full', 'updated', 'ExportNotFullRequest', $request->id, $actor->id,
-                    $preparation, $request->toArray(), 'Lokasi sumber atau tujuan berubah. Siapkan ulang Box Not Full.');
-            }
             AuditService::record('export_pallet_location_moved', 'moved', 'ExportStockPallet', $pallet->id, $actor->id,
                 ['location_id' => $source->id, 'location' => $source->code, 'ready' => $before['ready']],
                 ['pallet_number' => $pallet->number, 'location_id' => $target->id, 'location' => $target->code,
