@@ -135,7 +135,7 @@ class ExportPickingVerificationTest extends TestCase
         $this->assertFalse(ExportStockBox::where('box_number','99999999')->exists());
     }
 
-    public function test_verified_unplaced_pick_requires_confirmed_return_during_cancellation(): void
+    public function test_verified_unplaced_pick_requires_cancelling_verification_before_reduction(): void
     {
         [$pallet,$first,,$source]=$this->mixed();$this->scan($pallet,$first->box_number)->assertOk();
         $service=app(\App\Services\ExportFulfillmentCompletionService::class);$delivery=$pallet->palletPlan->deliveryPlan;
@@ -143,8 +143,16 @@ class ExportPickingVerificationTest extends TestCase
         $data=['revision'=>1,'fulfillment_revision'=>1,'request_token'=>(string)Str::uuid(),'quantities'=>$preview['quantities'],
             'fingerprint'=>$preview['fingerprint'],'destination'=>'pallet:'.$source->id];
         $this->actingAs(User::factory()->create(['role'=>'admin']));
-        $this->post(route('export.fulfillment.reduce',[$delivery,$pallet]),$data)->assertSessionHasErrors('return_confirmed');
-        $this->post(route('export.fulfillment.reduce',[$delivery,$pallet]),$data+['return_confirmed'=>1])->assertSessionHasNoErrors();
+        $this->post(route('export.fulfillment.reduce',[$delivery,$pallet]),$data)->assertSessionHasErrors('picking');
+        $notice = $first->fresh()->fulfillment->allocation_notice_id;
+        $picking = app(ExportPickingService::class);
+        $this->post(route('export.receiving.picking.cancel-verification', ['pallet'=>$pallet, 'notice'=>$notice]),
+            ['fingerprint'=>$picking->verificationFingerprint($picking->rows($pallet->id, $notice)), 'returned'=>1])
+            ->assertSessionHasNoErrors();
+        $preview = $service->reduction($pallet, $preview['quantities']);
+        $this->assertCount(0, $preview['returns']);
+        $data['fingerprint'] = $preview['fingerprint'];
+        $this->post(route('export.fulfillment.reduce',[$delivery,$pallet]),$data)->assertSessionHasNoErrors();
         $this->assertSame($source->id,$first->fresh()->current_pallet_id);$this->assertNull($first->fresh()->fulfillment);
         $this->assertNull(\App\Models\ExportDeliveryPlan::find($delivery->id));
     }

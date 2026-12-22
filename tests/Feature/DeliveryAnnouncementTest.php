@@ -88,6 +88,7 @@ class DeliveryAnnouncementTest extends TestCase
         $picking = app(\App\Services\ExportPickingService::class);
         $rows = $picking->rows($palletId, $commitment->allocation_notice_id);
         $picking->start($palletId, $commitment->allocation_notice_id, $picking->startFingerprint($rows), $this->exporter);
+        $picking->beginVerification($palletId, $commitment->allocation_notice_id, $picking->startFingerprint($rows), $this->exporter);
         return $service->place($box->id, ['revision' => $box->revision, 'request_token' => (string) Str::uuid()], $this->exporter);
     }
 

@@ -6,6 +6,7 @@ use App\Models\ExportDeliveryPlan;
 use App\Models\ExportMasterLocation;
 use App\Models\ExportPlannedPallet;
 use App\Services\ExportPalletPlanningService;
+use App\Services\ExportPalletReturnService;
 use App\Services\ExportStockAllocationNoticeService;
 use App\Models\ExportStockAllocationNotice;
 use Illuminate\Http\Request;
@@ -34,17 +35,20 @@ class ExportPalletPlanController extends Controller
         $canPrintPallets = !$delivery->pendingRevision && $delivery->status !== 'cancelled'
             && request()->user()->canAccess('export_pallet_print');
         $rows = $service->rows($planning);
-        $unconfirmable = $planning && ! $delivery->pendingRevision && request()->user()->canAccess('export_pallet_reopen')
-            ? $service->unconfirmablePallets($planning)->pluck('id')->flip() : collect();
+        $pendingReturns = app(ExportPalletReturnService::class)->pending($delivery->id);
+        $revisionRows = $planning?->pallets->where('revision_open', true)->pluck('id')->all() ?? [];
+        $verifying = $planning?->pallets()->whereHas('fulfillmentBoxes', fn ($boxes) => $boxes->verificationActive())->pluck('id')->flip() ?? collect();
         $confirmation = [];
         $palletPrintLinks = [];
         foreach ($planning?->pallets ?? [] as $index => $pallet) {
             $confirmed = $pallet->isConfirmedFor($delivery, $planning);
             if ($confirmed) {
                 $confirmation[$pallet->id] = [
-                    'unconfirm' => $unconfirmable->has($pallet->id) ? route('export.pallet-plans.unconfirm', [$delivery, $pallet]) : null,
+                    'verifying' => $verifying->has($pallet->id),
+                    'unconfirm' => request()->user()->canAccess('export_pallet_reopen')
+                        ? route('export.pallet-plans.unconfirm', [$delivery, $pallet]) : null,
                     'revise' => ! $delivery->pendingRevision && request()->user()->canAccess('export_fulfillment_revise')
-                        ? route('export.fulfillment.revise', [$delivery, $pallet, 'planning' => 1]) : null,
+                        ? route('export.pallet-plans.revise', [$delivery, $pallet]) : null,
                 ];
             }
             if ($canPrintPallets && ($printReady || $confirmed)) {
@@ -73,7 +77,7 @@ class ExportPalletPlanController extends Controller
                 || ($loc->reservation && $loc->reservation->export_pallet_plan_id !== $planning?->id),
             'reserved' => (bool) $loc->reservation,
         ])->all();
-        return compact('delivery', 'planning', 'rows', 'summary', 'locations', 'confirmation', 'printReady', 'palletPrintLinks')
+        return compact('delivery', 'planning', 'rows', 'summary', 'locations', 'confirmation', 'printReady', 'palletPrintLinks', 'pendingReturns', 'revisionRows')
             + ['catalog' => $catalog->values()->all()];
     }
 
@@ -119,7 +123,7 @@ class ExportPalletPlanController extends Controller
             $request->merge(['pallets' => $rows]);
         }
         $data = $request->validate([
-            'action' => 'required|in:draft,finalize,confirm,confirm_all', 'revision' => 'required|integer|min:0',
+            'action' => 'required|in:draft,revision_draft,finalize,confirm,confirm_all', 'revision' => 'required|integer|min:0',
             'selected' => 'required_if:action,confirm|nullable|integer|min:1|max:500',
             'keep_positions' => 'sometimes|boolean',
             'delivery_revision' => 'required|integer|min:1', 'pallets' => 'required|array|list|min:1|max:500',
@@ -135,17 +139,30 @@ class ExportPalletPlanController extends Controller
             return redirect()->route('export.pallet-plans.edit', [$deliveryPlan, 'active' => $position])
                 ->with('success', 'Pallet dikonfirmasi. Persiapan masuk antrean saat stok lengkap.');
         }
+        if (in_array($data['action'], ['draft', 'revision_draft'], true) && app(ExportPalletReturnService::class)->pending($deliveryPlan->id)) {
+            return redirect()->route('export.pallet-plans.show', $deliveryPlan)
+                ->with('success', 'Draft revisi disimpan. Box yang dikurangi masuk antrean pengembalian RD.');
+        }
         return redirect()->route('export.pallet-plans.show', $deliveryPlan)->with('success',
-            $data['action'] === 'draft' ? 'Draft perencanaan pallet berhasil disimpan.' : 'Perencanaan final. Seluruh lokasi pallet sudah direservasi.');
+            in_array($data['action'], ['draft', 'revision_draft'], true) ? 'Draft perencanaan pallet berhasil disimpan.' : 'Perencanaan final. Seluruh lokasi pallet sudah direservasi.');
     }
 
     public function unconfirm(Request $request, ExportDeliveryPlan $deliveryPlan, ExportPlannedPallet $pallet, ExportPalletPlanningService $service)
     {
         $data = $request->validate(['revision' => 'required|integer|min:1']);
-        $service->unconfirm($deliveryPlan->id, $pallet->id, (int) $data['revision'], $request->user());
+        $queued = $service->unconfirm($deliveryPlan->id, $pallet->id, (int) $data['revision'], $request->user());
 
         return redirect()->route('export.pallet-plans.edit', [$deliveryPlan, 'active' => $pallet->position])
-            ->with('success', 'Konfirmasi pallet dibatalkan. Isi dan lokasi dapat disunting kembali.');
+            ->with('success', $queued ? 'Konfirmasi pallet dibatalkan. Box masuk antrean pengembalian RD.' : 'Konfirmasi pallet dibatalkan. Isi dan lokasi dapat disunting kembali.');
+    }
+
+    public function revise(Request $request, ExportDeliveryPlan $deliveryPlan, ExportPlannedPallet $pallet, ExportPalletPlanningService $service)
+    {
+        $data = $request->validate(['revision' => 'required|integer|min:1']);
+        $service->unconfirm($deliveryPlan->id, $pallet->id, (int) $data['revision'], $request->user(), revise: true);
+
+        return redirect()->route('export.pallet-plans.edit', [$deliveryPlan, 'active' => $pallet->position])
+            ->with('success', 'Konfirmasi pallet dilepas. Sesuaikan isi pallet pada draft perencanaan.');
     }
 
     public function transition(Request $request, ExportDeliveryPlan $deliveryPlan, ExportPalletPlanningService $service)

@@ -30,9 +30,12 @@ class ExportPalletMoveService
 
     public function assertPickingIdle(ExportStockPallet $pallet): void
     {
+        if ($pallet->boxes()->whereHas('pendingReturn')->exists()) {
+            $this->fail('Pallet masih berisi box dari Antrean Pengembalian.');
+        }
         $incoming = $pallet->export_planned_pallet_id;
         if (ExportFulfillmentBox::whereNull('placed_at')
-            ->where(fn ($query) => $query->whereNotNull('picking_started_at')->orWhereNotNull('picking_verified_at'))
+            ->where(fn ($query) => $query->whereNotNull('picking_started_at')->orWhereNotNull('picking_verified_at')->orWhereNotNull('verification_token'))
             ->where(function ($query) use ($pallet, $incoming) {
                 $query->whereHas('stockBox', fn ($box) => $box->where('current_pallet_id', $pallet->id));
                 if ($incoming) {

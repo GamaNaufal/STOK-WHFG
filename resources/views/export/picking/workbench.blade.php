@@ -2,6 +2,8 @@
     $mandatoryRows = $rows->where('requires_scan', true);
     $verifiedCount = $mandatoryRows->where('picking_ready', true)->count();
     $remainingCount = $mandatoryRows->count() - $verifiedCount;
+    $canVerify = !$helper && $notice && auth()->user()->canAccessRoute('export.receiving.picking.verify');
+    $needsVerification = !$helper && $notice && !$verificationToken && !$verifiedCount && $rows->isNotEmpty();
 @endphp
 <div class="verification-grid">
 <div class="verification-controls">
@@ -18,17 +20,46 @@
     </div></section>
 @elseif($helper && $rows->isEmpty())
     <section class="card verification-card"><div class="card-body"><h2>Sesi Cari Box tidak aktif</h2><p class="verification-supporting mb-0">Buka antrean rekomendasi yang masih menunggu penempatan untuk mencari box.</p></div></section>
+@elseif($needsVerification)
+    <section class="card verification-card"><div class="card-body">
+        <h2>Verifikasi pallet</h2>
+        @if($canVerify && (!$notice->automatic_preparation || $rows->every(fn ($row) => $row->picking_started_at)))
+            <p>Mulai verifikasi sebelum mengambil box dari pallet sumber.</p>
+            <form method="POST" action="{{ route('export.receiving.picking.verify', $pickParameters) }}">
+                @csrf
+                <input type="hidden" name="fingerprint" value="{{ $startFingerprint }}">
+                <button class="btn btn-primary" type="submit">Verifikasi Pallet</button>
+            </form>
+        @else
+            <p>Buka tugasnya di Antrean Penempatan dan mulai persiapan pallet.</p>
+        @endif
+    </div></section>
 @elseif($helper || $mandatoryRows->isNotEmpty())
     <section class="card verification-card"><div class="card-body">
         <span class="verification-section-label">{{ $helper ? 'Pencarian box' : 'Pengambilan wajib' }}</span><h2>Scan ID Box</h2><p class="verification-supporting">{{ $helper ? 'Periksa apakah box sesuai daftar rekomendasi.' : 'Cocokkan ID Box dengan rekomendasi pallet tujuan sebelum dipindahkan.' }}</p>
         <form method="POST" action="{{ route($helper ? 'export.picking.seek' : 'export.receiving.picking.scan', $pickParameters) }}" data-export-pick-scan data-scan-feedback novalidate>
             @csrf<input type="hidden" name="request_token" value="{{ (string)\Illuminate\Support\Str::uuid() }}">
+            @if($verificationToken)<input type="hidden" name="verification_token" value="{{ $verificationToken }}">@endif
             <label class="form-label" for="export-pick-box">Scan ID Box (8 angka)</label><div class="verification-field"><input class="form-control export-picking-input" id="export-pick-box" name="box_number" inputmode="numeric" pattern="[0-9]{8}" maxlength="64" autocomplete="off" autofocus required aria-describedby="export-pick-hint"><button class="btn verification-submit" type="submit"><i class="bi bi-upc-scan" aria-hidden="true"></i> {{ $helper ? 'Cari box' : 'Verifikasi box' }}</button></div><p class="verification-field-hint" id="export-pick-hint">Scan label box yang utuh. ID Box pendek seperti 123 ditolak tanpa membuat approval.</p>
         </form>
     </div></section>
 @else
     <section class="card verification-card"><div class="card-body"><h2>Tanpa scan satuan</h2><p class="verification-supporting mb-0">Transaksi ini tidak memiliki pengambilan yang wajib di-scan. Lanjutkan konfirmasi penempatan setelah box benar-benar diletakkan di tujuan.</p></div></section>
 @endif
+    @if($canVerify && !$issue && ($verificationToken || $verifiedCount))
+        <button class="btn btn-outline-danger mt-3" type="button" data-bs-toggle="modal" data-bs-target="#export-cancel-verification">Batalkan Verifikasi</button>
+        <div class="modal fade" id="export-cancel-verification" tabindex="-1" aria-labelledby="export-cancel-verification-title" aria-hidden="true">
+            <div class="modal-dialog"><form method="POST" class="modal-content" action="{{ route('export.receiving.picking.cancel-verification', $pickParameters) }}">
+                @csrf
+                <input type="hidden" name="verification_token" value="{{ $verificationToken }}">
+                <input type="hidden" name="fingerprint" value="{{ $verificationFingerprint }}">
+                <input type="hidden" name="returned" value="1">
+                <div class="modal-header"><h2 class="modal-title fs-5" id="export-cancel-verification-title">Batalkan verifikasi Pallet {{ $pallet->position }}?</h2><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Tutup"></button></div>
+                <div class="modal-body"><p class="mb-0">Kembalikan semua box yang sudah diambil ke pallet asal sesuai daftar. Klik konfirmasi setelah semuanya kembali ke tempat semula. Progres verifikasi akan dihapus.</p></div>
+                <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Lanjutkan verifikasi</button><button class="btn btn-danger" type="submit">Box sudah dikembalikan</button></div>
+            </form></div>
+        </div>
+    @endif
     <section class="card verification-card"><div class="card-body"><span class="verification-section-label">Progres pengambilan wajib</span><div class="verification-metrics"><div class="verification-metric"><span>Sudah diverifikasi</span><strong>{{ $verifiedCount }} <small>box</small></strong></div><div class="verification-metric"><span>Belum diverifikasi</span><strong>{{ $remainingCount }} <small>box</small></strong></div></div><p class="verification-supporting mb-0">{{ $helper ? 'Mode pencarian tidak mengubah progres verifikasi wajib.' : 'Verifikasi bukan konfirmasi penempatan. Lanjutkan penempatan setelah pengambilan sesuai.' }}</p>@if($helper && $mandatoryRows->isNotEmpty())<div class="verification-actions"><a class="btn btn-primary" href="{{ route('export.receiving.picking.show', $pickParameters) }}">Buka verifikasi wajib</a></div>@endif</div></section>
 </div>
 <section class="card verification-card"><div class="verification-list-heading"><div><span class="verification-section-label">Daftar rekomendasi</span><h2>Box untuk diambil</h2></div><span class="verification-total">{{ $rows->count() }} box</span></div>

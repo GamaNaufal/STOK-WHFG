@@ -2,6 +2,45 @@
 
 Terakhir diverifikasi dari source code: 22 Desember 2026 (pembaruan inkremental).
 
+**Verifikasi dan pengembalian Perencanaan Pallet Ekspor, 22 Desember 2026**
+
+- Mulai Persiapan mencatat kesiapan pengambilan. Verifikasi Pallet membuka
+  sesi tersimpan per pallet dan tugas FIFO, termasuk pengambilan utuh yang
+  bebas scan satuan. Batal konfirmasi dan Revisi Pallet tetap bisa ditekan,
+  dengan pesan jika verifikasi masih aktif. Penempatan yang dikonfirmasi
+  menutup verifikasi untuk box terkait.
+- Batalkan Verifikasi memakai popup konfirmasi bahwa box yang sempat diambil
+  sudah kembali ke pallet asal. Server menghapus progres tanpa scan ulang,
+  membatalkan persiapan dan menolak formulir scan atau penempatan lama.
+  Issue salah scan tetap mengikuti approval dan konfirmasi pengembalian.
+- Revisi Pallet melepas konfirmasi dan membuka pallet di editor perencanaan
+  yang sama. Kebutuhan per part dan PCS/box tetap mengikuti RD. Box tertua
+  dipertahankan saat pengurangan. Konfirmasi ulang mengalokasikan kekurangan
+  melalui FIFO. Pallet lain tetap mengikuti konfirmasinya masing-masing.
+- Box fisik yang dikurangi masuk Antrean Pengembalian. Batal konfirmasi
+  mengantrekan seluruh box yang sudah ditempatkan pada pallet tersebut,
+  sedangkan reservasi box di sumber dilepas. Baris pengembalian tampil paling
+  atas di Antrean Penempatan dengan kolom RD dan pallet asal. Tugas dapat
+  ditempatkan per kelompok box ke pallet semula yang masih aktif, pallet
+  cadangan lain, atau lokasi kosong, dengan saran penempatan stok.
+- Lokasi fisik, tanggal FIFO dan kepemilikan box tetap tercatat selama antrean.
+  Alokasi dan pemindahan melalui jalur lain ditahan untuk box pengembalian.
+  Draft dan pembukaan revisi RD terkait bisa diteruskan setelah seluruh
+  penempatan pengembalian terkonfirmasi.
+- Migrasi `2026_12_22_000004_add_export_pallet_verification_and_returns`
+  menambah sesi verifikasi, status revisi dan tabel antrean pengembalian.
+  Picking lama yang sudah dimulai dan belum ditempatkan dianggap masih aktif
+  karena operator sebelumnya sudah dapat mengambil barang di tahap tersebut.
+  Migrasi terverifikasi pada SQLite dan telah diterapkan ke MySQL 8.4.3
+  lokal `stock` sebagai batch 20. Pemeriksaan setelah migrasi mengonfirmasi
+  kedua kolom baru dan tabel antrean. Tidak ada picking lama yang perlu
+  ditandai aktif pada database lokal tersebut.
+- Sembilan tes Antrean Penempatan lulus di SQLite, termasuk pembatalan
+  verifikasi, penambahan part sesuai FIFO, pengembalian, dan migrasi terisi.
+  Regresi 909 tes Laravel, build Vite, dan 192 tes frontend lulus. Chrome headless memeriksa editor,
+  pesan kedua tombol saat verifikasi aktif, popup pembatalan, serta formulir
+  dan urutan pengembalian pada lebar 1.366 dan 390 piksel.
+
 **Konfirmasi bertahap Perencanaan Pallet Ekspor, 22 Desember 2026**
 
 - Operator dapat mengonfirmasi satu pallet saat rencana masih draft. Pallet
@@ -22,9 +61,9 @@ Terakhir diverifikasi dari source code: 22 Desember 2026 (pembaruan inkremental)
 - Konfirmasi Semua aktif saat seluruh kebutuhan per part dan PCS/box tepat
   serta setiap pallet memiliki lokasi valid. Draft berikutnya mempertahankan
   ID, nomor pallet, klaim lokasi, dan komitmen pallet terkonfirmasi.
-- Batalkan konfirmasi memakai izin buka revisi dan melepas lokasi serta
-  reservasi box yang masih di sumber. Setelah pengambilan dimulai, Revisi isi
-  pallet memakai izin revisi pemenuhan dan tinjauan pengembalian fisik.
+- Batalkan konfirmasi memakai izin buka revisi. Revisi Pallet memakai izin
+  revisi pemenuhan dan mengembalikan operator ke editor perencanaan. Keduanya
+  mengikuti aturan verifikasi dan pengembalian di atas.
 - Revisi pembagian memakai total RD yang sama. Pengurangan tersedia kembali
   sebagai sisa alokasi, dengan panduan box dan tujuan untuk pengembalian
   fisik. Penambahan dibatasi sisa per part dan PCS/box, serta memakai FIFO.

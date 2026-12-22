@@ -57,7 +57,8 @@ class ExportDeliveryPlanDeletionService
             ])->all();
         $reason = $this->blockReason($delivery, $actor);
         $cancellation = null;
-        if (! $delivery->pendingRevision()->exists() && $boxes->isNotEmpty() && $delivery->status === 'draft' && $planning?->isFinalFor($delivery) && ! $planning->completed_at
+        if (! app(ExportPalletReturnService::class)->pending($delivery->id) && ! $delivery->pendingRevision()->exists()
+            && $boxes->isNotEmpty() && $delivery->status === 'draft' && $planning?->isFinalFor($delivery) && ! $planning->completed_at
             && $actor->canAccess('export_pallet_cancel') && $actor->canAccess('export_fulfillment_cancel')) {
             try {
                 $cancellation = app(ExportFulfillmentCompletionService::class)->cancellation($delivery);
@@ -85,6 +86,9 @@ class ExportDeliveryPlanDeletionService
 
     public function blockReason(ExportDeliveryPlan $delivery, User $actor): ?string
     {
+        if (app(ExportPalletReturnService::class)->pending($delivery->id)) {
+            return ExportPalletReturnService::PENDING;
+        }
         if ($delivery->pendingRevision()->exists()) {
             return 'Selesaikan atau batalkan usulan revisi sebelum menghapus rencana delivery.';
         }

@@ -31,6 +31,7 @@ class ExportFulfillmentCompletionService
 
     private function context(int $deliveryId, ?int $palletId, array $data): array
     {
+        if ($palletId === null) app(ExportPalletReturnService::class)->assertClear($deliveryId);
         $delivery = ExportDeliveryPlan::with('items')->lockForUpdate()->findOrFail($deliveryId);
         $plan = $delivery->palletPlan()->lockForUpdate()->firstOrFail();
         $pallet = $palletId ? $plan->pallets()->whereKey($palletId)->lockForUpdate()->firstOrFail() : null;
@@ -193,6 +194,8 @@ class ExportFulfillmentCompletionService
     {
         abort_unless($actor->canAccess('export_fulfillment_revise'), 403);
         $this->run('reduced', $deliveryId, $palletId, $data, $actor, function ($delivery, $plan, $pallet) use ($data, $actor) {
+            app(ExportPalletReturnService::class)->assertClear($delivery->id);
+            app(ExportPalletPlanningService::class)->assertPalletChangeAllowed($pallet, 'merevisi pallet');
             $preview = $this->reduction($pallet, $data['quantities'], $data['additions'] ?? [], (bool) ($data['planning'] ?? false));
             if (! $preview['planning'] && $preview['total'] === 0 && $plan->pallets()->count() === 1) {
                 abort_unless($actor->canDeleteExportDeliveryPlan(), 403, 'Hanya Admin Utama, Admin Warehouse, dan Supervisi yang dapat membatalkan seluruh rencana delivery.');

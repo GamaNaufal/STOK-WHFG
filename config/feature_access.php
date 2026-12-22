@@ -133,11 +133,13 @@ foreach (['stock-view', 'export.stock'] as $stockRoute) {
         $config['lookups'][$stockRoute.'.box-move-batch-'.$step] = ['stock_box_move_batch'];
     }
 }
-$config['lookups']['export.pallet-plans.edit'] = ['export_pallet_edit', 'export_pallet_finalize', 'export_pallet_reopen'];
+$config['lookups']['export.pallet-plans.edit'] = ['export_pallet_edit', 'export_pallet_finalize', 'export_pallet_reopen', 'export_fulfillment_revise'];
 $config['lookups']['export.pallet-plans.unconfirm'] = ['export_pallet_reopen'];
+$config['lookups']['export.pallet-plans.revise'] = ['export_fulfillment_revise'];
+$config['lookups']['export.fulfillment.returns.confirm'] = ['export_receiving_place'];
 $config['action_dispatch'] = [
     'delivery.status' => ['field' => 'status', 'choices' => ['approved' => 'delivery_approve', 'rejected' => 'delivery_reject', 'correction' => 'delivery_correction']],
-    'export.pallet-plans.update' => ['field' => 'action', 'choices' => ['draft' => 'export_pallet_edit', 'finalize' => 'export_pallet_finalize',
+    'export.pallet-plans.update' => ['field' => 'action', 'choices' => ['draft' => 'export_pallet_edit', 'revision_draft' => 'export_fulfillment_revise', 'finalize' => 'export_pallet_finalize',
         'confirm' => 'export_pallet_finalize', 'confirm_all' => 'export_pallet_finalize']],
     'export.pallet-plans.transition' => ['field' => 'action', 'choices' => ['reopen' => 'export_pallet_reopen', 'cancel' => 'export_pallet_cancel']],
 ];

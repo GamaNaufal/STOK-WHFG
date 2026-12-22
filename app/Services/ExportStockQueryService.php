@@ -15,7 +15,7 @@ use Illuminate\Validation\ValidationException;
 
 class ExportStockQueryService
 {
-    public const LIST_RELATIONS = ['currentPallet.plannedPallet', 'fulfillment.allocationNotice', 'fulfillment.plannedItem.pallet.palletPlan.deliveryPlan'];
+    public const LIST_RELATIONS = ['currentPallet.plannedPallet', 'fulfillment.allocationNotice', 'fulfillment.plannedItem.pallet.palletPlan.deliveryPlan', 'pendingReturn.delivery'];
 
     private const BOX_SORTS = ['box_number', 'part', 'pcs', 'received', 'location', 'status'];
     private const PALLET_SORTS = ['pallet', 'location', 'category', 'total_box', 'total_pcs'];

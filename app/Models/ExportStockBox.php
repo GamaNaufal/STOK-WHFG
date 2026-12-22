@@ -77,7 +77,7 @@ class ExportStockBox extends Model
 
     public function scopeEligible($query)
     {
-        return $query->whereIn('state', ['received', 'stored'])->where(fn ($q) => $q
+        return $query->whereDoesntHave('pendingReturn')->whereIn('state', ['received', 'stored'])->where(fn ($q) => $q
             ->where(fn ($r) => $r->whereNotNull('reactivated_until')->where('reactivated_until', '>', now()))
             ->orWhere(fn ($r) => $r->whereNull('reactivated_until')->where('first_received_at', '>', now()->subMonthsNoOverflow(12))));
     }
@@ -99,6 +99,9 @@ class ExportStockBox extends Model
 
     public function assertEligible(): void
     {
+        if ($this->pendingReturn()->exists()) {
+            throw \Illuminate\Validation\ValidationException::withMessages(['box' => 'ID Box '.$this->box_number.' masih menunggu konfirmasi penempatan pengembalian.']);
+        }
         if (! in_array($this->state, ['received', 'stored'], true) || $this->expiry_label === 'Expired' || $this->expired_status === 'handled') {
             throw \Illuminate\Validation\ValidationException::withMessages(['box' => 'ID Box '.$this->box_number.' tidak aktif atau expired. Lepaskan reservasi melalui revisi lalu proses QA/packing.']);
         }
@@ -119,6 +122,11 @@ class ExportStockBox extends Model
         return $this->hasOne(ExportFulfillmentBox::class);
     }
 
+    public function pendingReturn()
+    {
+        return $this->hasOne(ExportPalletReturn::class);
+    }
+
     public function scopeStockCategory($query, string $category)
     {
         $confirmed = fn ($pallet) => $pallet->whereNotNull('ready_at');
@@ -131,6 +139,9 @@ class ExportStockBox extends Model
 
     public function getStockCategoryLabelAttribute(): string
     {
+        $returnPending = $this->relationLoaded('pendingReturn') ? $this->pendingReturn !== null : $this->pendingReturn()->exists();
+        if ($returnPending) return 'Menunggu pengembalian';
+
         return $this->fulfillment?->plannedItem?->pallet?->ready_at ? 'Tersimpan' : 'Stok cadangan';
     }
 

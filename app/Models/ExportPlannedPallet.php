@@ -9,7 +9,7 @@ class ExportPlannedPallet extends Model
 {
     protected $guarded = ['id'];
     protected $casts = ['position' => 'integer', 'master_location_id' => 'integer',
-        'fulfillment_revision' => 'integer', 'ready_at' => 'datetime', 'confirmed_at' => 'datetime'];
+        'fulfillment_revision' => 'integer', 'ready_at' => 'datetime', 'confirmed_at' => 'datetime', 'revision_open' => 'boolean'];
     public function readyBy() { return $this->belongsTo(User::class, 'ready_by'); }
     public function palletPlan() { return $this->belongsTo(ExportPalletPlan::class, 'export_pallet_plan_id'); }
     public function items() { return $this->hasMany(ExportPlannedPalletItem::class)->orderBy('id'); }

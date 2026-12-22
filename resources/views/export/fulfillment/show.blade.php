@@ -65,7 +65,10 @@
                         @unless($pallet->ready_at)<button type="button" class="btn btn-primary" data-ready-url="{{ route('export.fulfillment.ready-form', [$delivery, $pallet]) }}">Konfirmasi Pallet {{ $pallet->position }} siap</button>@endunless
                     @else<span class="plan-help">Konfirmasi tersedia setelah seluruh kebutuhan pallet ditempatkan.</span>@endif
                     @if(!$delivery->pendingRevision && $confirmed && $pm['required'] > 0 && auth()->user()->canAccess('export_fulfillment_revise'))
-                        <a class="btn btn-outline-secondary" href="{{ route('export.fulfillment.revise', [$delivery, $pallet, 'planning' => 1]) }}">Revisi pallet {{ $pallet->position }}</a>
+                        <form method="POST" action="{{ route('export.pallet-plans.revise', [$delivery, $pallet]) }}">@csrf
+                            <input type="hidden" name="revision" value="{{ $delivery->palletPlan->revision }}">
+                            <button type="submit" class="btn btn-outline-secondary">Revisi pallet {{ $pallet->position }}</button>
+                        </form>
                     @endif
                 </div>
             </details>

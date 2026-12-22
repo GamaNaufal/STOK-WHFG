@@ -217,6 +217,7 @@ class ExportDeliveryPlanService
                 'created_by' => $id ? $plan->created_by : $actor->id, 'updated_by' => $actor->id,
             ];
             $palletPlan = $id ? $plan->palletPlan()->lockForUpdate()->first() : null;
+            if ($palletPlan) app(ExportPalletReturnService::class)->assertClear($plan->id);
             $adjustments = app(ExportDeliveryAdjustmentService::class);
             $impact = null;
             if ($palletPlan?->isFinalFor($plan)) {

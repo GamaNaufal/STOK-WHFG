@@ -332,6 +332,7 @@ class ExportCustomerReservationTest extends TestCase
         $picking = app(\App\Services\ExportPickingService::class);
         $rows = $picking->rows($pallet->id, $notice->id, recommendationsOnly: true);
         $picking->start($pallet->id, $notice->id, $picking->startFingerprint($rows), $this->admin);
+        $picking->beginVerification($pallet->id, $notice->id, $picking->startFingerprint($rows), $this->admin);
         $release = app(ExportStockReceivingService::class)->place($release->id, [
             'revision' => $release->fresh()->revision, 'request_token' => (string) Str::uuid(),
         ], $this->admin);
@@ -608,6 +609,7 @@ class ExportCustomerReservationTest extends TestCase
         $picking=app(\App\Services\ExportPickingService::class);
         $pickingRows=$picking->rows($pallet->id,$notice->id,recommendationsOnly:true);
         $picking->start($pallet->id,$notice->id,$picking->startFingerprint($pickingRows),$this->admin);
+        $picking->beginVerification($pallet->id, $notice->id, $picking->startFingerprint($pickingRows), $this->admin);
         foreach(ExportFulfillmentBox::with('stockBox')->get() as $f)app(ExportStockReceivingService::class)->place($f->export_stock_box_id,
             ['revision'=>$f->stockBox->revision,'request_token'=>(string)Str::uuid()],$this->admin);
         $this->post(route('export.fulfillment.ready',[$delivery,$pallet]),['revision'=>$plan->revision,'fulfillment_revision'=>$pallet->fulfillment_revision,

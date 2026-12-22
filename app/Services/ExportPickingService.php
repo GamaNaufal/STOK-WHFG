@@ -117,9 +117,63 @@ class ExportPickingService
                 }
                 ExportFulfillmentBox::whereKey($ids->all())->update(['picking_started_at' => now()]);
                 AuditService::record('export_picking', 'started', 'ExportPlannedPallet', $palletId, $actor->id,
-                    [], ['allocation_notice_id' => $noticeId, 'box_count' => $ids->count()], 'Picking ekspor dimulai.');
+                    [], ['allocation_notice_id' => $noticeId, 'box_count' => $ids->count()], 'Persiapan picking ekspor dimulai.');
             }
         });
+    }
+
+    public function beginVerification(int $palletId, int $noticeId, string $fingerprint, User $actor): void
+    {
+        abort_unless($actor->canAccess('export_picking_scan'), 403);
+        app(ExportInventoryService::class)->transaction(function () use ($palletId, $noticeId, $fingerprint, $actor) {
+            $pallet = ExportPlannedPallet::findOrFail($palletId);
+            $this->assertTarget($pallet);
+            $rows = $this->rows($palletId, $noticeId, recommendationsOnly: true);
+            if ($rows->isEmpty() || ! hash_equals($this->startFingerprint($rows), $fingerprint)) {
+                $this->fail('Daftar box atau posisi stok berubah. Muat ulang sebelum verifikasi.');
+            }
+            if ($this->block($actor, $palletId)) $this->fail('Selesaikan issue picking sebelum verifikasi.');
+            if ($rows->contains(fn ($row) => $row->allocationNotice->automatic_preparation && ! $row->picking_started_at)) {
+                $this->fail('Klik Mulai Persiapan sebelum memulai verifikasi pallet.');
+            }
+            if ($rows->whereNotNull('verification_token')->isNotEmpty()) return;
+            foreach ($rows as $row) {
+                $row->stockBox->assertEligible();
+                app(ExportCustomerStockPolicy::class)->assertCommitment($row);
+            }
+            ExportFulfillmentBox::whereKey($rows->pluck('id')->all())->update(['verification_token' => (string) Str::uuid()]);
+            AuditService::record('export_picking', 'verification_started', 'ExportPlannedPallet', $palletId, $actor->id,
+                [], ['allocation_notice_id' => $noticeId, 'box_count' => $rows->count()], 'Verifikasi pallet ekspor dimulai.');
+        });
+    }
+
+    public function cancelVerification(int $palletId, int $noticeId, ?string $token, string $fingerprint, User $actor): void
+    {
+        abort_unless($actor->canAccess('export_picking_scan'), 403);
+        app(ExportInventoryService::class)->transaction(function () use ($palletId, $noticeId, $token, $fingerprint, $actor) {
+            $pallet = ExportPlannedPallet::findOrFail($palletId);
+            $this->assertTarget($pallet);
+            $rows = $this->rows($palletId, $noticeId, recommendationsOnly: true);
+            $active = $rows->whereNotNull('verification_token')->first()?->verification_token;
+            if ($rows->isEmpty() || $active !== $token || ! hash_equals($this->verificationFingerprint($rows), $fingerprint)
+                || ($active === null && $rows->whereNotNull('picking_verified_at')->isEmpty())) {
+                $this->fail('Status verifikasi sudah berubah. Muat ulang sebelum membatalkan.');
+            }
+            if ($this->block($actor, $palletId)) $this->fail('Selesaikan issue picking dan konfirmasi pengembalian sebelum membatalkan verifikasi.');
+            ExportFulfillmentBox::whereKey($rows->pluck('id')->all())->update(['verification_token' => null,
+                'picking_started_at' => null, 'picking_verified_at' => null, 'picking_verified_by' => null, 'picking_verified_revision' => null]);
+            ExportStockBox::whereKey($rows->pluck('export_stock_box_id')->all())->increment('revision');
+            AuditService::record('export_picking', 'verification_cancelled', 'ExportPlannedPallet', $palletId, $actor->id,
+                [], ['allocation_notice_id' => $noticeId, 'box_numbers' => $rows->pluck('box_number')->all()],
+                'Operator mengonfirmasi box kembali ke pallet asal dan membatalkan verifikasi.');
+        });
+    }
+
+    public function verificationFingerprint(Collection $rows): string
+    {
+        return hash('sha256', json_encode([$this->startFingerprint($rows), $rows->map(fn ($row) => [
+            $row->id, $row->verification_token, $row->picking_verified_at?->toJSON(),
+        ])->values()->all()], JSON_THROW_ON_ERROR));
     }
 
     /** A source needs scans unless all of its physical boxes go to this pallet. */
@@ -169,6 +223,9 @@ class ExportPickingService
         }
         if ($f->allocationNotice?->automatic_preparation && ! $f->picking_started_at) {
             $this->fail('Klik Mulai Persiapan pada antrean delivery sebelum mengambil box.');
+        }
+        if ($f->allocationNotice?->automatic_preparation && ! $f->verification_token && ! $f->picking_verified_at) {
+            $this->fail('Klik Verifikasi Pallet sebelum mengambil dan menempatkan box.');
         }
         $f->setRelation('stockBox', $box);
         if ($this->verified($f)) {
@@ -235,6 +292,10 @@ class ExportPickingService
                 if ($noticeId !== null && (int) $replayNotice !== $noticeId) {
                     $this->fail('Token scan berasal dari transaksi rekomendasi lain atau sudah kedaluwarsa.');
                 }
+                if (! empty($data['verification_token']) && ! $this->rows($palletId, $noticeId)
+                    ->contains('verification_token', $data['verification_token'])) {
+                    $this->fail('Sesi verifikasi sudah ditutup. Buka daftar terbaru sebelum scan kembali.');
+                }
 
                 return ['success' => $replay->outcome !== 'wrong', 'blocked' => $replay->issue && ! $replay->issue->isClosed(), 'message' => 'Permintaan scan sebelumnya sudah tercatat.', 'replay' => true];
             }
@@ -244,6 +305,14 @@ class ExportPickingService
                 return ['success' => false, 'blocked' => true, 'message' => 'Proses diblokir oleh issue #'.$issue->id.'. Selesaikan approval dan konfirmasi pengembalian.'];
             }
             $rows = $this->rows($palletId, $noticeId);
+            $active = $rows->whereNotNull('verification_token')->first()?->verification_token;
+            if (($data['verification_token'] ?? null) !== $active
+                || ($noticeId !== null && $active === null && $rows->contains(fn ($row) => $row->allocationNotice?->automatic_preparation))) {
+                $this->fail('Sesi verifikasi berubah. Buka Verifikasi Pallet sebelum scan.');
+            }
+            if ($active !== null) {
+                $rows = $rows->where('verification_token', $active);
+            }
             $selected = $rows->firstWhere('box_number', $data['box_number']);
             if ($selected?->allocationNotice?->automatic_preparation && ! $selected->picking_started_at) {
                 $this->fail('Klik Mulai Persiapan pada antrean delivery sebelum scan verifikasi.');

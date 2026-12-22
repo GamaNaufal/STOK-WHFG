@@ -2,8 +2,8 @@
 
 namespace Tests\Feature;
 
-use App\Models\{ExportDeliveryPlan, ExportFulfillmentBox, ExportMasterLocation, ExportNotFullRequest, ExportStockBox, PartSetting, RoleFeatureAccess, User};
-use App\Services\{ExportDeliveryPlanService, ExportNotFullService, ExportPalletPlanningService, ExportPickingService, ExportStockReceivingService};
+use App\Models\{ExportDeliveryPlan, ExportFulfillmentBox, ExportMasterLocation, ExportNotFullRequest, ExportPalletReturn, ExportPlannedPallet, ExportStockBox, PartSetting, RoleFeatureAccess, User};
+use App\Services\{ExportDeliveryPlanService, ExportNotFullService, ExportPalletPlanningService, ExportPalletReturnService, ExportPickingService, ExportStockReceivingService};
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -64,6 +64,158 @@ class ExportDeliveryPlacementQueueTest extends TestCase
         app(ExportStockReceivingService::class)->placeMany($placements, $this->operator);
     }
 
+    private function verify(ExportPlannedPallet $pallet, int $noticeId): string
+    {
+        $picking = app(ExportPickingService::class);
+        $rows = $picking->rows($pallet->id, $noticeId, recommendationsOnly: true);
+        $url = route('export.receiving.picking.verify', ['pallet' => $pallet, 'notice' => $noticeId]);
+        $this->post($url, ['fingerprint' => $picking->startFingerprint($rows)])->assertRedirect();
+
+        return $picking->rows($pallet->id, $noticeId, recommendationsOnly: true)->first()->verification_token;
+    }
+
+    public function test_verification_can_be_cancelled_without_rescan_and_unlocks_both_planning_actions(): void
+    {
+        $part = PartSetting::create(['part_number' => 'P-VERIFY-CANCEL', 'qty_box' => 10]);
+        $rd = $this->delivery('RD-VERIFY-CANCEL', [[$part->id => 1]]);
+        $pallet = $rd->palletPlan->pallets->first();
+        $box = $this->receive($part);
+        $this->stock('VERIFY-SOURCE', $box, $this->receive($part));
+        $source = $box->fresh()->current_pallet_id;
+        $notice = $box->fresh()->fulfillment->allocation_notice_id;
+        $picking = app(ExportPickingService::class);
+        $planning = app(ExportPalletPlanningService::class);
+        $picking->start($pallet->id, $notice, $picking->startFingerprint($picking->rows($pallet->id, $notice)), $this->operator);
+        $this->post(route('export.pallet-plans.revise', [$rd, $pallet]), ['revision' => $rd->palletPlan->revision])
+            ->assertRedirect(route('export.pallet-plans.edit', [$rd, 'active' => 1]));
+        $this->assertNull($pallet->fresh()->confirmed_at);
+        $plan = $rd->palletPlan->fresh();
+        $planning->save($rd->id, ['revision' => $plan->revision, 'delivery_revision' => $rd->revision, 'action' => 'confirm',
+            'selected' => 1, 'pallets' => $planning->rows($plan)], $this->operator);
+        $picking->start($pallet->id, $notice, $picking->startFingerprint($picking->rows($pallet->id, $notice)), $this->operator);
+        $token = $this->verify($pallet, $notice);
+        $parameters = ['pallet' => $pallet, 'notice' => $notice];
+        $revision = ['revision' => $rd->palletPlan->fresh()->revision];
+        foreach (['unconfirm', 'revise'] as $action) {
+            $this->postJson(route('export.pallet-plans.'.$action, [$rd, $pallet]), $revision)
+                ->assertUnprocessable()->assertJsonValidationErrors('picking');
+        }
+        $scan = ['box_number' => $box->box_number, 'request_token' => (string) Str::uuid(), 'verification_token' => $token];
+        $this->postJson(route('export.receiving.picking.scan', $parameters), $scan)->assertOk();
+        $this->get(route('export.receiving.picking.show', $parameters))->assertOk()->assertSee('Box sudah dikembalikan');
+        $cancel = ['verification_token' => $token, 'fingerprint' => $picking->verificationFingerprint($picking->rows($pallet->id, $notice))];
+        $this->postJson(route('export.receiving.picking.cancel-verification', $parameters), $cancel)->assertUnprocessable();
+        $this->post(route('export.receiving.picking.cancel-verification', $parameters), $cancel + ['returned' => '1'])->assertRedirect();
+        $this->assertSame($source, $box->fresh()->current_pallet_id);
+        $this->assertNull($box->fresh()->fulfillment->picking_verified_at);
+        $this->postJson(route('export.receiving.picking.scan', $parameters), array_replace($scan, ['request_token' => (string) Str::uuid()]))
+            ->assertUnprocessable();
+        $this->postJson(route('export.pallet-plans.unconfirm', [$rd, $pallet]), $revision)->assertRedirect();
+        $this->assertNull($box->fresh()->fulfillment);
+        $this->assertDatabaseCount('export_pallet_returns', 0);
+    }
+
+    public function test_revision_keeps_oldest_box_and_blocks_draft_until_returns_are_placed(): void
+    {
+        $part = PartSetting::create(['part_number' => 'P-RETURN', 'qty_box' => 10]);
+        $rd = $this->delivery('RD-RETURN', [[$part->id => 2]]);
+        $plan = $rd->palletPlan;
+        $pallet = $plan->pallets->first();
+        $oldest = $this->receive($part);
+        $latest = $this->receive($part);
+        $this->stock('RETURN-SOURCE', $oldest, $latest);
+        $notice = $oldest->fresh()->fulfillment->allocation_notice_id;
+        $picking = app(ExportPickingService::class);
+        $picking->start($pallet->id, $notice, $picking->startFingerprint($picking->rows($pallet->id, $notice)), $this->operator);
+        $this->verify($pallet, $notice);
+        $placements = collect([$oldest, $latest])->map(fn ($box) => ['id' => $box->id, 'revision' => $box->fresh()->revision,
+            'request_token' => (string) Str::uuid()])->all();
+        $this->postJson(route('export.receiving.place-bulk'), ['return_notice' => $notice, 'return_pallet' => $pallet->id,
+            'placements_json' => json_encode($placements)])->assertRedirect();
+        $this->post(route('export.fulfillment.ready', [$rd, $pallet]), ['revision' => $plan->revision,
+            'fulfillment_revision' => $pallet->fresh()->fulfillment_revision, 'request_token' => (string) Str::uuid(),
+            'location_id' => $pallet->master_location_id, 'placement_confirmed' => 1])->assertSessionHasNoErrors();
+        $this->assertNotNull($pallet->fresh()->ready_at);
+        $current = $latest->fresh()->current_pallet_id;
+        $this->post(route('export.pallet-plans.revise', [$rd, $pallet]), ['revision' => $plan->revision])->assertRedirect();
+        $this->assertNull($pallet->fresh()->ready_at);
+        $this->get(route('export.pallet-plans.edit', [$rd, 'active' => 1]))->assertOk()->assertSee('Susunan pallet');
+
+        $planning = app(ExportPalletPlanningService::class);
+        $plan->refresh();
+        $rows = $planning->rows($plan);
+        $rows[0]['items'][0]['box_quantity'] = 1;
+        $update = route('export.pallet-plans.update', $rd);
+        $draft = ['action' => 'draft', 'revision' => $plan->revision, 'delivery_revision' => $rd->revision, 'pallets' => $rows];
+        $this->putJson($update, $draft)->assertRedirect();
+        $this->assertNotNull($oldest->fresh()->fulfillment->placed_at);
+        $this->assertSame($current, $latest->fresh()->current_pallet_id);
+        $return = ExportPalletReturn::with('box')->sole();
+        $this->assertSame($latest->id, (int) $return->export_stock_box_id);
+        $this->assertFalse(ExportStockBox::eligible()->whereKey($latest->id)->exists());
+        $this->assertSame(20, $rd->fresh()->total_pcs);
+        $this->get(route('export.fulfillment.placement-queue', ['delivery' => $rd->id]))->assertOk()->assertSeeInOrder(['Antrean Pengembalian', 'RD-RETURN', 'Mulai Penempatan']);
+        $this->get(route('export.fulfillment.returns.show', [$rd, 1]))->assertOk()->assertSee($latest->box_number);
+        $draft['revision'] = $plan->fresh()->revision;
+        $this->putJson($update, $draft)->assertUnprocessable()->assertJsonValidationErrors('returns');
+
+        $destination = ExportMasterLocation::create(['code' => 'RETURN-EMPTY']);
+        $url = route('export.fulfillment.returns.confirm', [$rd, 1]);
+        $confirmation = ['returns' => [$return->id], 'destination' => 'location:'.$destination->id,
+            'fingerprint' => app(ExportPalletReturnService::class)->fingerprint(collect([$return]))];
+        $this->postJson($url, $confirmation)->assertUnprocessable();
+        $this->post($url, $confirmation + ['placed' => 1])->assertRedirect();
+        $this->assertSame($destination->id, $latest->fresh()->currentPallet->master_location_id);
+        $this->assertDatabaseCount('export_pallet_returns', 0);
+        $this->putJson($update, array_replace($draft, ['action' => 'confirm', 'selected' => 1]))->assertRedirect();
+        $this->postJson(route('export.pallet-plans.unconfirm', [$rd, $pallet]), ['revision' => $plan->fresh()->revision])->assertRedirect();
+        $this->assertSame($oldest->id, (int) ExportPalletReturn::sole()->export_stock_box_id);
+        $this->assertSame($current, $oldest->fresh()->current_pallet_id);
+    }
+
+    public function test_editor_revision_allocates_an_added_rd_part_from_the_oldest_available_box(): void
+    {
+        $base = PartSetting::create(['part_number' => 'P-REV-BASE', 'qty_box' => 10]);
+        $added = PartSetting::create(['part_number' => 'P-REV-ADD', 'qty_box' => 20]);
+        $rd = $this->delivery('RD-REV-PART', [[$base->id => 1], [$added->id => 1]]);
+        [$first, $second] = $rd->palletPlan->pallets;
+        $plan = $rd->palletPlan;
+        $this->post(route('export.pallet-plans.unconfirm', [$rd, $second]), ['revision' => $plan->revision])->assertRedirect();
+        $this->post(route('export.pallet-plans.revise', [$rd, $first]), ['revision' => $plan->fresh()->revision])->assertRedirect();
+        $initial = $this->receive($base);
+        $older = $this->receive($added);
+        $newer = $this->receive($added);
+        $this->stock('REV-PART-SOURCE', $initial, $older, $newer);
+        $plan->refresh();
+        $rows = app(ExportPalletPlanningService::class)->rows($plan);
+        $rows[1]['items'] = [];
+        $rows[0]['items'][] = ['part_setting_id' => $added->id, 'pcs_per_box' => 20, 'box_quantity' => 1];
+        $this->putJson(route('export.pallet-plans.update', $rd), ['action' => 'confirm', 'selected' => 1,
+            'revision' => $plan->revision, 'delivery_revision' => $rd->revision, 'pallets' => $rows])->assertRedirect();
+        $this->assertSame($first->id, $older->fresh()->fulfillment->plannedItem->export_planned_pallet_id);
+        $this->assertNull($newer->fresh()->fulfillment);
+        $this->assertSame(30, $rd->fresh()->total_pcs);
+    }
+
+    public function test_migration_treats_previous_started_picking_as_active_until_return_is_confirmed(): void
+    {
+        $part = PartSetting::create(['part_number' => 'P-VERIFY-LEGACY', 'qty_box' => 10]);
+        $rd = $this->delivery('RD-VERIFY-LEGACY', [[$part->id => 1]]);
+        $pallet = $rd->palletPlan->pallets->first();
+        $box = $this->receive($part);
+        $this->stock('VERIFY-LEGACY-SOURCE', $box);
+        $notice = $box->fresh()->fulfillment->allocation_notice_id;
+        $picking = app(ExportPickingService::class);
+        $picking->start($pallet->id, $notice, $picking->startFingerprint($picking->rows($pallet->id, $notice)), $this->operator);
+        $migration = require database_path('migrations/2026_12_22_000004_add_export_pallet_verification_and_returns.php');
+        $migration->down();
+        $migration->up();
+
+        $this->assertNotNull($box->fresh()->fulfillment->verification_token);
+        $this->postJson(route('export.pallet-plans.unconfirm', [$rd, $pallet]), ['revision' => $rd->palletPlan->revision])
+            ->assertUnprocessable()->assertJsonValidationErrors('picking');
+    }
+
     public function test_one_of_twenty_two_pallets_can_be_confirmed_placed_and_revised_against_the_same_rd(): void
     {
         $part = PartSetting::create(['part_number' => 'P-STAGED', 'qty_box' => 10]);
@@ -112,6 +264,7 @@ class ExportDeliveryPlacementQueueTest extends TestCase
         $picking = app(ExportPickingService::class);
         $picks = $picking->rows($pallet->id, $notice->id, recommendationsOnly: true);
         $this->post(route('export.fulfillment.placement.start', [$notice, $pallet]), ['fingerprint' => $picking->startFingerprint($picks)])->assertRedirect();
+        $this->verify($pallet, $notice->id);
         $this->postJson($undo, ['revision' => $plan->revision])->assertUnprocessable();
         $placements = collect([$first, $second])->map(fn ($box) => ['id' => $box->id, 'revision' => $box->fresh()->revision,
             'request_token' => (string) Str::uuid()])->all();
@@ -229,7 +382,8 @@ class ExportDeliveryPlacementQueueTest extends TestCase
         $placement = ['return_notice' => $notice->id, 'return_pallet' => $pallet->id, 'placements_json' => json_encode($assignments)];
         $this->postJson(route('export.receiving.place-bulk'), $placement)->assertUnprocessable();
         $this->assertSame(0, $pallet->fulfillmentBoxes()->whereNotNull('placed_at')->count());
-        $this->postJson($scanUrl, $boxToScan)->assertOk()->assertJsonPath('success', true);
+        $this->postJson($scanUrl, $boxToScan + ['verification_token' => $this->verify($pallet, $notice->id)])
+            ->assertOk()->assertJsonPath('success', true);
         $this->postJson(route('export.receiving.place-bulk'), $placement)->assertRedirect();
         $this->assertSame(3, $pallet->fulfillmentBoxes()->whereNotNull('placed_at')->count());
         $this->assertDatabaseCount('export_stock_movements', 7);
@@ -258,6 +412,7 @@ class ExportDeliveryPlacementQueueTest extends TestCase
         $payload = ['fingerprint' => $fingerprint];
         $start = route('export.fulfillment.placement.start', [$notice, $pallet]);
         $this->post($start, $payload)->assertRedirect($detail);
+        $this->verify($pallet, $notice->id);
         $placements = $rows->map(fn ($row) => ['id' => $row->stockBox->id,
             'revision' => $row->stockBox->revision, 'request_token' => (string) Str::uuid()])->all();
         $this->postJson(route('export.receiving.place-bulk'), ['return_notice' => $notice->id, 'return_pallet' => $pallet->id,

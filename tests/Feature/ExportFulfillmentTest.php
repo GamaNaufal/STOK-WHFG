@@ -120,7 +120,7 @@ class ExportFulfillmentTest extends TestCase
         }
         $setting = RoleFeatureAccess::create(['role' => 'export_operator', 'permissions' => ['export_fulfillment']]);
         $this->actingAs($this->operator)->get(route('export.fulfillment.show', $delivery))->assertOk()
-            ->assertDontSee(route('export.pallet-plans.show', $delivery), false);
+            ->assertDontSee('href="'.route('export.pallet-plans.show', $delivery).'"', false);
         $this->get(route('dashboard'))->assertOk()->assertSee('Buka jadwal delivery');
         $setting->update(['permissions' => []]);
         $this->get(route('export.fulfillment.index'))->assertForbidden();

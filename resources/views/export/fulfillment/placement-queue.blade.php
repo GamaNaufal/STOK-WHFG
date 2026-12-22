@@ -21,6 +21,24 @@
     @if($errors->any())
         <div class="alert alert-danger" role="alert"><ul class="mb-0">@foreach($errors->all() as $message)<li>{{ $message }}</li>@endforeach</ul></div>
     @endif
+    @if($returnEntries->isNotEmpty())
+        <section class="plan-panel mb-3" aria-labelledby="return-queue-title">
+            <div class="plan-panel-heading"><div><h2 id="return-queue-title">Antrean Pengembalian</h2><p class="plan-help mb-0">Selesaikan pengembalian sebelum melanjutkan perencanaan RD terkait.</p></div></div>
+            <div class="plan-table-scroll" role="region" tabindex="0" aria-labelledby="return-queue-title">
+                <table class="table plan-table">
+                    <thead><tr><th scope="col">Rencana delivery</th><th scope="col">Pallet asal</th><th scope="col">Menunggu pengembalian</th><th scope="col">Aksi</th></tr></thead>
+                    <tbody>@foreach($returnEntries as $entry)
+                        <tr>
+                            <th scope="row">{{ $entry->delivery->plan_code }}<small class="fulfillment-customer">{{ $entry->delivery->customer_name }}</small></th>
+                            <td>Pallet {{ $entry->pallet_position }}</td>
+                            <td>{{ $entry->box_count }} box</td>
+                            <td><a class="btn btn-sm btn-primary" href="{{ route('export.fulfillment.returns.show', [$entry->delivery, $entry->pallet_position]) }}">{{ auth()->user()->canAccessRoute('export.fulfillment.returns.confirm') ? 'Mulai Penempatan' : 'Lihat Box' }}</a></td>
+                        </tr>
+                    @endforeach</tbody>
+                </table>
+            </div>
+        </section>
+    @endif
     @forelse($entries as $entry)
         @php($delivery = $entry['delivery'])
         <section class="plan-panel mb-3" aria-labelledby="placement-delivery-{{ $delivery->id }}">
@@ -85,7 +103,9 @@
             </div>
         </section>
     @empty
-        <div class="plan-panel plan-panel-body">Belum ada delivery dengan antrean atau progres penempatan yang aktif.</div>
+        @if($returnEntries->isEmpty())
+            <div class="plan-panel plan-panel-body">Belum ada delivery dengan antrean atau progres penempatan yang aktif.</div>
+        @endif
     @endforelse
     @if($deliveries->hasPages()){{ $deliveries->links('pagination::bootstrap-5') }}@endif
 </div>

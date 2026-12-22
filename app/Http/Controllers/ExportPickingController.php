@@ -31,8 +31,10 @@ class ExportPickingController extends Controller
         $transactionCode = $notice ? ExportReceivingTransactionService::code('recommendation', $notice->id, $pallet->id) : null;
         $showTransaction = $request->user()->canAccess('export_fulfillment') ? 'export.fulfillment.placement.show' : 'export.receiving.transactions.recommendation';
         $transactionUrl = $notice ? route($showTransaction, ['notice' => $notice->id, 'pallet' => $pallet->id]) : null;
+        $verificationToken = $rows->whereNotNull('verification_token')->first()?->verification_token;
 
-        return compact('pallet', 'rows', 'issue', 'helper', 'notice', 'pickParameters', 'transactionCode', 'transactionUrl');
+        return compact('pallet', 'rows', 'issue', 'helper', 'notice', 'pickParameters', 'transactionCode', 'transactionUrl', 'verificationToken')
+            + ['startFingerprint' => $service->startFingerprint($rows), 'verificationFingerprint' => $service->verificationFingerprint($rows)];
     }
 
     private function notice(Request $request, ExportPlannedPallet $pallet): ?ExportStockAllocationNotice
@@ -77,11 +79,33 @@ class ExportPickingController extends Controller
 
     public function scan(Request $request, ExportPlannedPallet $pallet, ExportPickingService $service)
     {
-        $data = $this->number($request) + $request->validate(['request_token' => 'required|uuid']);
+        $data = $this->number($request) + $request->validate(['request_token' => 'required|uuid', 'verification_token' => 'nullable|uuid']);
         $result = $service->scan($pallet->id, $data, $request->user(), $this->notice($request, $pallet)?->id);
         $result['html'] = view('export.picking.workbench', $this->data($pallet, $service, $request, false))->render();
 
         return response()->json($result, $result['blocked'] ? 423 : 200)->header('Cache-Control', 'private, no-store');
+    }
+
+    public function beginVerification(Request $request, ExportPlannedPallet $pallet, ExportPickingService $service)
+    {
+        $data = $request->validate(['fingerprint' => 'required|string|size:64']);
+        $notice = $this->notice($request, $pallet);
+        abort_unless($notice, 404);
+        $service->beginVerification($pallet->id, $notice->id, $data['fingerprint'], $request->user());
+
+        return redirect()->route('export.receiving.picking.show', ['pallet' => $pallet, 'notice' => $notice->id]);
+    }
+
+    public function cancelVerification(Request $request, ExportPlannedPallet $pallet, ExportPickingService $service)
+    {
+        $data = $request->validate(['fingerprint' => 'required|string|size:64', 'verification_token' => 'nullable|uuid',
+            'returned' => 'accepted']);
+        $notice = $this->notice($request, $pallet);
+        abort_unless($notice, 404);
+        $service->cancelVerification($pallet->id, $notice->id, $data['verification_token'] ?? null, $data['fingerprint'], $request->user());
+        $route = $request->user()->canAccess('export_fulfillment') ? 'export.fulfillment.placement.show' : 'export.receiving.transactions.recommendation';
+
+        return redirect()->route($route, [$notice, $pallet])->with('success', 'Verifikasi dibatalkan. Box dikonfirmasi kembali ke pallet asal.');
     }
 
     public function confirmReturn(Request $request, ExportPickingIssue $issue, ExportPickingIssueService $service)

@@ -39,10 +39,25 @@
     @if($group['waiting']->isNotEmpty())<p class="alert alert-info mx-3">{{ $group['waiting']->count() }} box menunggu Oke pada tinjauan stok FIFO.@if(auth()->user()->canAccess('export_pallet_plans')) <a href="{{ route('export.pallet-plans.show', $group['delivery']) }}">Buka tinjauan perencanaan</a>.@endif</p>@endif
     @if($group['picking_issue'])
         <div class="alert alert-danger mx-3"><strong>Pengambilan diblokir oleh issue ekspor #{{ $group['picking_issue']->id }}.</strong><p>Approval admin dan konfirmasi penempatan pengembalian harus diselesaikan dahulu.</p><a class="btn btn-outline-primary" href="{{ route('export.receiving.picking.show', array_filter(['pallet'=>$group['picking_issue']->export_planned_pallet_id, 'notice'=>data_get($group['picking_issue']->context, 'allocation_notice_id')])) }}">Lihat arahan pengembalian</a></div>
+    @elseif($group['verification_needed'] && empty($receipt['picking_start_needed']) && !empty($receipt['notice_id']))
+        <div class="alert alert-warning mx-3">
+            <p>Mulai verifikasi sebelum mengambil box dari pallet sumber.</p>
+            @if(auth()->user()->canAccessRoute('export.receiving.picking.verify'))
+                @php($pickingService = app(\App\Services\ExportPickingService::class))
+                <form method="POST" action="{{ route('export.receiving.picking.verify', $pickParameters) }}">
+                    @csrf
+                    <input type="hidden" name="fingerprint" value="{{ $pickingService->startFingerprint($pickingService->rows($group['planned']->id, $receipt['notice_id'], recommendationsOnly: true)) }}">
+                    <button class="btn btn-primary" type="submit">Verifikasi Pallet</button>
+                </form>
+            @endif
+        </div>
     @elseif($group['picking_remaining'] > 0 && (empty($receipt['automatic_preparation']) || empty($receipt['picking_start_needed'])))
         <div class="alert alert-warning mx-3"><strong>{{ $group['picking_remaining'] }} box wajib diverifikasi.</strong><p>Scan ID Box rekomendasi sebelum konfirmasi penempatan.</p><a class="btn btn-primary" href="{{ route('export.receiving.picking.show', $pickParameters) }}">Verifikasi pengambilan</a></div>
     @endif
-    @if($group['actionable']->isNotEmpty() && !$group['picking_issue'] && $group['picking_remaining'] === 0 && empty($receipt['picking_start_needed']) && auth()->user()->canAccessRoute('export.receiving.place-bulk'))
+    @if($group['actionable']->isNotEmpty() && !$group['picking_issue'] && !$group['verification_needed'] && $group['picking_remaining'] === 0 && empty($receipt['picking_start_needed']) && auth()->user()->canAccessRoute('export.receiving.place-bulk'))
+        @if($group['actionable']->contains(fn ($box) => $box->fulfillment?->verification_token))
+            <p class="mx-3"><a href="{{ route('export.receiving.picking.show', $pickParameters) }}">Lihat verifikasi atau batalkan</a></p>
+        @endif
         <form method="POST" action="{{ route('export.receiving.place-bulk') }}" class="plan-panel-body receiving-group-form" data-placement-form>
             @csrf
             @if(!empty($receipt['in_schedule']))<input type="hidden" name="delivery_schedule" value="1">@endif

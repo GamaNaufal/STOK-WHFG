@@ -95,9 +95,12 @@ Route::middleware(['auth', 'active', 'features', \App\Http\Middleware\CheckStock
         Route::put('pallet-plans/{deliveryPlan}', [\App\Http\Controllers\ExportPalletPlanController::class, 'update'])->name('pallet-plans.update');
         Route::post('pallet-plans/{deliveryPlan}/transition', [\App\Http\Controllers\ExportPalletPlanController::class, 'transition'])->name('pallet-plans.transition');
         Route::post('pallet-plans/{deliveryPlan}/pallets/{pallet}/unconfirm', [\App\Http\Controllers\ExportPalletPlanController::class, 'unconfirm'])->whereNumber('pallet')->name('pallet-plans.unconfirm');
+        Route::post('pallet-plans/{deliveryPlan}/pallets/{pallet}/revise', [\App\Http\Controllers\ExportPalletPlanController::class, 'revise'])->whereNumber('pallet')->name('pallet-plans.revise');
         Route::post('pallet-plans/{deliveryPlan}/stock-allocation/{notice}/acknowledge', [\App\Http\Controllers\ExportPalletPlanController::class, 'acknowledgeStock'])->whereNumber('notice')->name('pallet-plans.acknowledge-stock');
         Route::get('fulfillment', [\App\Http\Controllers\ExportFulfillmentController::class, 'index'])->name('fulfillment.index');
         Route::get('fulfillment/placement-queue', [\App\Http\Controllers\ExportFulfillmentController::class, 'placementQueue'])->name('fulfillment.placement-queue');
+        Route::get('fulfillment/returns/{deliveryPlan}/{position}', [\App\Http\Controllers\ExportFulfillmentController::class, 'returnForm'])->whereNumber(['deliveryPlan', 'position'])->name('fulfillment.returns.show');
+        Route::post('fulfillment/returns/{deliveryPlan}/{position}', [\App\Http\Controllers\ExportFulfillmentController::class, 'confirmReturn'])->whereNumber(['deliveryPlan', 'position'])->name('fulfillment.returns.confirm');
         Route::get('fulfillment/placement-queue/{notice}/pallets/{pallet}', [\App\Http\Controllers\ExportReceivingTransactionController::class, 'recommendation'])->whereNumber(['notice', 'pallet'])->name('fulfillment.placement.show');
         Route::post('fulfillment/placement-queue/{notice}/pallets/{pallet}/start', [\App\Http\Controllers\ExportReceivingTransactionController::class, 'startPicking'])->whereNumber(['notice', 'pallet'])->name('fulfillment.placement.start');
         Route::get('fulfillment/placement-queue/{notice}/pallets/{pallet}/print', [\App\Http\Controllers\ExportReceivingTransactionController::class, 'printRecommendation'])->whereNumber(['notice', 'pallet'])->name('fulfillment.placement.print');
@@ -128,6 +131,8 @@ Route::middleware(['auth', 'active', 'features', \App\Http\Middleware\CheckStock
         Route::post('picking-verification/{pallet}/seek', [\App\Http\Controllers\ExportPickingController::class, 'seek'])->whereNumber('pallet')->name('picking.seek');
         Route::get('receiving/picking/{pallet}', [\App\Http\Controllers\ExportPickingController::class, 'show'])->whereNumber('pallet')->name('receiving.picking.show');
         Route::post('receiving/picking/{pallet}/scan', [\App\Http\Controllers\ExportPickingController::class, 'scan'])->whereNumber('pallet')->name('receiving.picking.scan');
+        Route::post('receiving/picking/{pallet}/verify', [\App\Http\Controllers\ExportPickingController::class, 'beginVerification'])->whereNumber('pallet')->name('receiving.picking.verify');
+        Route::post('receiving/picking/{pallet}/cancel-verification', [\App\Http\Controllers\ExportPickingController::class, 'cancelVerification'])->whereNumber('pallet')->name('receiving.picking.cancel-verification');
         Route::post('receiving/picking/issues/{issue}/return', [\App\Http\Controllers\ExportPickingController::class, 'confirmReturn'])->whereNumber('issue')->name('receiving.picking.return');
         Route::get('stock/export-excel', [\App\Http\Controllers\ExportStockController::class, 'export'])->name('stock.export');
         Route::get('stock/pallets/{pallet}/boxes', [\App\Http\Controllers\ExportStockController::class, 'palletBoxes'])->where('pallet', '[0-9]+|unplaced')->name('stock.pallet-boxes');

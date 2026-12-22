@@ -7,6 +7,7 @@ use App\Models\ExportFulfillmentBox;
 use App\Models\ExportMasterLocation;
 use App\Models\ExportPalletLocationReservation;
 use App\Models\ExportPalletPlan;
+use App\Models\ExportPlannedPallet;
 use App\Models\ExportStockBox;
 use App\Models\ExportStockMovement;
 use App\Models\ExportStockPallet;
@@ -132,9 +133,9 @@ class ExportStockReceivingService
         });
     }
 
-    private function placeValidated(int $boxId, array $data, User $actor, array $reusableLocations, bool $allowExpiredReturn, ?string $activityReference = null, array &$stockedParts = [], bool $receiptOnly = false, bool $batchMove = false): ExportStockBox
+    private function placeValidated(int $boxId, array $data, User $actor, array $reusableLocations, bool $allowExpiredReturn, ?string $activityReference = null, array &$stockedParts = [], bool $receiptOnly = false, bool $batchMove = false, bool $queuedReturn = false): ExportStockBox
     {
-        return app(ExportInventoryService::class)->transaction(function () use ($boxId, $data, $actor, $reusableLocations, $allowExpiredReturn, $activityReference, &$stockedParts, $receiptOnly, $batchMove) {
+        return app(ExportInventoryService::class)->transaction(function () use ($boxId, $data, $actor, $reusableLocations, $allowExpiredReturn, $activityReference, &$stockedParts, $receiptOnly, $batchMove, $queuedReturn) {
             $locationId = ! empty($data['location_id']) ? (int) $data['location_id'] : null;
             $palletId = ! empty($data['pallet_id']) ? (int) $data['pallet_id'] : null;
             $boxLimit = (int) ($data['box_limit'] ?? 0) ?: null;
@@ -173,6 +174,9 @@ class ExportStockReceivingService
                 }
             }
             $box = ExportStockBox::whereKey($boxId)->lockForUpdate()->firstOrFail();
+            if (! $queuedReturn && $box->pendingReturn()->exists()) {
+                $this->fail('box', 'Selesaikan box dari Antrean Pengembalian di Delivery Schedule Ekspor.');
+            }
             if (! $allowExpiredReturn) {
                 $box->assertEligible();
             }
@@ -271,12 +275,19 @@ class ExportStockReceivingService
                 'stored_at' => $moment, 'stored_by' => $actor->id]);
             $location->update(['is_occupied' => true]);
             if ($commitment) {
-                $commitment->update(['merge_pending_verification' => false, 'placed_at' => $moment, 'placed_by' => $actor->id, 'placed_location_id' => $location->id]);
+                $commitment->update(['merge_pending_verification' => false, 'verification_token' => null,
+                    'placed_at' => $moment, 'placed_by' => $actor->id, 'placed_location_id' => $location->id]);
             }
             if ($source && $source->id !== $target->id && ! $source->boxes()->exists()) {
                 $sourceLocation = $locations->get($source->master_location_id);
+                $sourcePlannedId = $source->export_planned_pallet_id;
                 $source->update(['master_location_id' => null, 'export_planned_pallet_id' => null, 'retired_at' => $moment]);
                 $sourceLocation->update(['is_occupied' => false]);
+                if ($queuedReturn && $sourcePlannedId && ! ExportPlannedPallet::whereKey($sourcePlannedId)
+                    ->where(fn ($pallet) => $pallet->whereNotNull('confirmed_at')->orWhere('revision_open', true))->exists()) {
+                    ExportPalletLocationReservation::where('master_location_id', $sourceLocation->id)
+                        ->where('export_planned_pallet_id', $sourcePlannedId)->delete();
+                }
             }
             app(ExportPickingService::class)->requireForSource($target->id);
             $audit = $box->only(['current_pallet_id', 'state', 'revision']) + [
@@ -302,6 +313,22 @@ class ExportStockReceivingService
 
             return $box->fresh();
         });
+    }
+
+    /** Called inside the return confirmation transaction. */
+    public function placeReturnedBoxes(\Illuminate\Support\Collection $rows, array $destination, User $actor): void
+    {
+        $reusable = [];
+        $reference = (string) Str::uuid();
+        foreach ($rows as $row) {
+            $box = $this->placeValidated($row->export_stock_box_id,
+                $destination + ['revision' => $row->box->revision, 'request_token' => (string) Str::uuid()],
+                $actor, $reusable, true, $reference, queuedReturn: true);
+            if (isset($destination['location_id'])) {
+                $reusable[$destination['location_id']] = $box->current_pallet_id;
+            }
+            $row->delete();
+        }
     }
 
     /** Move physically stored spare boxes after the admin review is revalidated under the inventory mutex. */

@@ -145,6 +145,8 @@ class BoxNumberReuseTest extends TestCase
         $notice = $old->fresh()->fulfillment->allocationNotice;
         $picking = app(\App\Services\ExportPickingService::class);
         $picking->start($pallet->id, $notice->id, $picking->startFingerprint($picking->rows($pallet->id, $notice->id)), $this->actor);
+        $picking->beginVerification($pallet->id, $notice->id,
+            $picking->startFingerprint($picking->rows($pallet->id, $notice->id)), $this->actor);
         $service->place($old->id, ['revision' => $old->fresh()->revision, 'request_token' => (string) Str::uuid()], $this->actor);
         $completion = app(ExportFulfillmentCompletionService::class);
         $completion->ready($delivery->id, $pallet->id, ['revision' => 1, 'fulfillment_revision' => $pallet->fresh()->fulfillment_revision,

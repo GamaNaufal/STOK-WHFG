@@ -7,21 +7,39 @@ use App\Models\ExportDeliveryPlan;
 use App\Models\ExportFulfillmentBox;
 use App\Services\ExportFulfillmentService;
 use App\Services\ExportDeliveryPlacementQueue;
+use App\Services\ExportPalletReturnService;
 use Carbon\CarbonInterface;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
 
 class ExportFulfillmentController extends Controller
 {
-    public function placementQueue(Request $request, ExportDeliveryPlacementQueue $queue)
+    public function placementQueue(Request $request, ExportDeliveryPlacementQueue $queue, ExportPalletReturnService $returns)
     {
         $data = $request->validate(['delivery' => 'nullable|integer|min:1']);
         $deliveryId = isset($data['delivery']) ? (int) $data['delivery'] : null;
         $deliveries = $queue->deliveries($deliveryId);
         $entries = $queue->entries($deliveries->getCollection());
+        $returnEntries = $returns->entries($deliveryId);
 
-        return response()->view('export.fulfillment.placement-queue', compact('deliveries', 'entries', 'deliveryId'))
+        return response()->view('export.fulfillment.placement-queue', compact('deliveries', 'entries', 'deliveryId', 'returnEntries'))
             ->header('Cache-Control', 'private, no-store');
+    }
+
+    public function returnForm(ExportDeliveryPlan $deliveryPlan, int $position, ExportPalletReturnService $returns)
+    {
+        return response()->view('export.fulfillment.return-placement', $returns->workbench($deliveryPlan->id, $position)
+            + ['delivery' => $deliveryPlan, 'position' => $position, 'returns' => $returns])->header('Cache-Control', 'private, no-store');
+    }
+
+    public function confirmReturn(Request $request, ExportDeliveryPlan $deliveryPlan, int $position, ExportPalletReturnService $returns)
+    {
+        $data = $request->validate(['returns' => 'required|array|list', 'returns.*' => 'integer|min:1|distinct',
+            'fingerprint' => 'required|string|size:64', 'destination' => ['required', 'regex:/^(location|pallet):[1-9][0-9]*$/D'],
+            'placed' => 'accepted']);
+        $returns->confirm($deliveryPlan->id, $position, $data, $request->user());
+
+        return back()->with('success', 'Penempatan box pengembalian dikonfirmasi.');
     }
 
     public function index(Request $request, ExportFulfillmentService $service)

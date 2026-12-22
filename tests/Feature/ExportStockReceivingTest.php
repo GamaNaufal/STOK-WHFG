@@ -54,6 +54,8 @@ class ExportStockReceivingTest extends TestCase
         $picking = app(\App\Services\ExportPickingService::class);
         $palletId = $f->plannedItem->export_planned_pallet_id;
         $picking->start($palletId, $f->allocation_notice_id, $picking->startFingerprint($picking->rows($palletId, $f->allocation_notice_id)), $this->operator);
+        $picking->beginVerification($palletId, $f->allocation_notice_id,
+            $picking->startFingerprint($picking->rows($palletId, $f->allocation_notice_id)), $this->operator);
     }
 
     private function plan(string $code = 'EX-PLAN', string $deadline = '2026-11-20', int $pallets = 2)

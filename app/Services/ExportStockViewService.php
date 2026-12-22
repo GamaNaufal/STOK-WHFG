@@ -10,7 +10,7 @@ use Illuminate\Support\Collection;
 
 class ExportStockViewService
 {
-    public const RELATIONS = ['currentPallet.plannedPallet', 'fulfillment.allocationNotice', 'fulfillment.plannedItem.pallet.palletPlan.deliveryPlan'];
+    public const RELATIONS = ['currentPallet.plannedPallet', 'fulfillment.allocationNotice', 'fulfillment.plannedItem.pallet.palletPlan.deliveryPlan', 'pendingReturn.delivery'];
 
     public function pendingQuery(): Builder
     {
@@ -58,11 +58,15 @@ class ExportStockViewService
                 $incoming = $pending->filter(fn ($box) => ! $target || (int) $box->current_pallet_id !== (int) $target->id)->count();
                 $requiresPicking = $actionable->filter(fn ($b) => $b->current_pallet_id && $b->fulfillment?->requires_scan);
                 $needsPicking = $requiresPicking->filter(fn ($b) => ! $b->fulfillment->picking_ready);
+                $verificationNeeded = $actionable->contains(fn ($box) => $box->current_pallet_id
+                    && $box->fulfillment?->allocationNotice?->automatic_preparation
+                    && ! $box->fulfillment->verification_token && ! $box->fulfillment->picking_verified_at);
                 $pickingIssue = $pickIssues->first(fn ($issue) => (int) $issue->reported_by === auth()->id() || ($planned && (int) $issue->export_planned_pallet_id === $planned->id) || $rows->contains('box_number', $issue->box_number));
 
                 return ['key' => $key, 'part_number' => $planned ? null : $rows->first()->part_number,
                     'physical_pallet_id' => $target?->id, 'planned' => $planned, 'delivery' => $planned?->palletPlan->deliveryPlan,
                     'picking_required' => $requiresPicking->count(), 'picking_remaining' => $needsPicking->count(), 'picking_issue' => $pickingIssue,
+                    'verification_needed' => $verificationNeeded,
                     'load' => $planned ? ['current' => $current, 'incoming' => $incoming, 'total' => $current + $incoming] : null,
                     'boxes' => $rows->values(), 'pending' => $pending, 'waiting' => $waiting, 'qa' => $qa, 'actionable' => $actionable, 'redirected' => $redirected,
                     'placements' => $actionable->map(fn ($box) => ['id' => $box->id, 'revision' => $box->revision,

@@ -40,6 +40,12 @@ class ExportFulfillmentBox extends Model
         'merge_pending_verification' => 'boolean', 'picking_required' => 'boolean', 'picking_verified_at' => 'datetime', 'picking_verified_revision' => 'integer',
     ];
 
+    public function scopeVerificationActive(Builder $query): Builder
+    {
+        return $query->whereNull('placed_at')->where(fn ($pending) =>
+            $pending->whereNotNull('verification_token')->orWhereNotNull('picking_verified_at'));
+    }
+
     public function scopeRequiresPickingScan(Builder $query): Builder
     {
         return $query->whereNotNull('export_fulfillment_boxes.allocation_notice_id')

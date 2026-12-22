@@ -6,9 +6,12 @@
 @endsection
 @section('content')
 @php
+    $onlyRevision = !auth()->user()->canAccess('export_pallet_edit') && auth()->user()->canAccess('export_fulfillment_revise');
     $palletBootstrap = ['catalog' => $catalog, 'locations' => $locations, 'rows' => old('pallets', $rows) ?: [['items' => []]],
         'positions' => collect($rows)->pluck('position', 'id'), 'confirmation' => $confirmation, 'printLinks' => $palletPrintLinks,
-        'active' => request()->integer('active'), 'selected' => (int) old('selected', 0)];
+        'active' => request()->integer('active'), 'selected' => (int) old('selected', 0), 'pendingReturns' => $pendingReturns,
+        'revisionLocations' => collect($rows)->whereIn('id', $revisionRows)->pluck('master_location_id', 'id'),
+        'onlyRevision' => $onlyRevision];
 @endphp
 <div class="delivery-plan-page" id="pallet-planning-editor">
     @include('export.pallet-plans.header')
@@ -16,9 +19,10 @@
         <div class="plan-inline-actions mb-2">@include('export.pallet-plans.print-all')</div>
         <p class="plan-help mb-3">Hanya pallet yang sudah dikonfirmasi yang dicetak. Total mengikuti draft tersimpan.</p>
     @endif
-    @if($confirmation && auth()->user()->canAccess('export_fulfillment'))
+    @if(($confirmation || $pendingReturns) && auth()->user()->canAccess('export_fulfillment'))
         <p><a href="{{ route('export.fulfillment.placement-queue', ['delivery' => $delivery->id]) }}">Lihat Antrean Penempatan</a></p>
     @endif
+    @if($pendingReturns)<p class="alert alert-warning" role="status">{{ \App\Services\ExportPalletReturnService::PENDING }}</p>@endif
     @if($planning?->status === 'cancelled')<p class="alert alert-info py-2">Reservasi sebelumnya sudah dilepas. Periksa lokasi sebelum menggunakan pembagian ini kembali.</p>@endif
     @if(!$locations)<p class="alert alert-info py-2">Belum ada lokasi ekspor. Lengkapi Master Lokasi Ekspor untuk finalisasi. Draft tetap dapat disimpan.</p>@endif
     <form method="POST" action="{{ route('export.pallet-plans.update', $delivery) }}" id="pallet-planning-form" novalidate>
@@ -71,14 +75,14 @@
                             data-bs-toggle="modal" data-bs-target="#pallet-print-modal" hidden>Cetak pallet</a>
                     @endif
                     <button type="button" class="btn btn-sm btn-outline-secondary" id="pallet-unconfirm" hidden>Batalkan konfirmasi</button>
-                    <a class="btn btn-sm btn-outline-secondary" id="pallet-revise" hidden>Revisi isi pallet</a>
+                    <button type="button" class="btn btn-sm btn-outline-secondary" id="pallet-revise" hidden>Revisi Pallet</button>
                 </div>
                 <div id="planned-pallets" class="pallet-editor-scroll"></div>
             </section>
         </div>
         <div class="plan-save-bar pallet-save-bar" id="pallet-save-bar">
             <div><strong><span id="pallet-confirmed-count">{{ count($confirmation) }}</span> dari <span id="pallet-total-count">{{ count($rows) ?: 1 }}</span> pallet dikonfirmasi · <span id="pallet-total-boxes">0</span> box dialokasikan</strong><p id="pallet-save-help"></p><p id="pallet-editor-status" role="status" aria-live="polite"></p></div>
-            <div class="plan-inline-actions"><button class="btn btn-outline-primary" type="submit" name="action" value="draft" id="pallet-save-draft" data-permission="export_pallet_edit">Simpan draft</button><button class="btn btn-primary" type="submit" name="action" value="confirm_all" id="pallet-finalize" data-permission="export_pallet_finalize" disabled>Konfirmasi Semua</button></div>
+            <div class="plan-inline-actions"><button class="btn btn-outline-primary" type="submit" name="action" value="{{ $onlyRevision ? 'revision_draft' : 'draft' }}" id="pallet-save-draft" data-permission="{{ $onlyRevision ? 'export_fulfillment_revise' : 'export_pallet_edit' }}">Simpan draft</button><button class="btn btn-primary" type="submit" name="action" value="confirm_all" id="pallet-finalize" data-permission="export_pallet_finalize" disabled>Konfirmasi Semua</button></div>
         </div>
     </form>
     <form method="POST" id="pallet-unconfirm-form">@csrf<input type="hidden" name="revision" value="{{ $planning?->revision ?? 0 }}"></form>

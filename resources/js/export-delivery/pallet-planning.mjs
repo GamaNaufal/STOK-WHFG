@@ -16,7 +16,7 @@ export function analyzePallets(rows,catalog,locations) {
         const errors=[],finalErrors=[];let boxes=0;
         const location=row.master_location_id ? places.get(String(row.master_location_id)):null;
         if(row.master_location_id){
-            if(!location || (location.blocked && !row.confirmed))errors.push('Lokasi tidak tersedia. Pilih lokasi ekspor lain.');
+            if(!location || (location.blocked && !row.confirmed && Number(row.master_location_id) !== Number(row.retained_location_id)))errors.push('Lokasi tidak tersedia. Pilih lokasi ekspor lain.');
             if(used.has(String(row.master_location_id)))errors.push('Lokasi sudah dipilih pallet lain.');
             used.add(String(row.master_location_id));
         }else finalErrors.push('Lokasi belum ditentukan.');

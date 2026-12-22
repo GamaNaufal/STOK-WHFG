@@ -27,6 +27,7 @@ if (page) {
     const collect = () => [...container.children].map(card => ({
         id: card.dataset.id ? Number(card.dataset.id) : null,
         confirmed: Object.hasOwn(initial.confirmation, card.dataset.id),
+        retained_location_id: initial.revisionLocations?.[card.dataset.id] ?? null,
         master_location_id: card.querySelector('.pallet-location').value ? Number(card.querySelector('.pallet-location').value) : null,
         items: itemRows(card).map(row => ({
             part_setting_id: parts.get(row.querySelector('.pallet-part').value)?.part_setting_id ?? '',
@@ -64,7 +65,8 @@ if (page) {
         container.append(fragment);
         const options = () => initial.locations.map(location => {
             const used = [...container.children].some(other => other !== card && other.querySelector('.pallet-location').value === String(location.id));
-            return {value: location.id, label: location.code, disabled: Boolean(location.blocked || used),
+            const retained = Number(initial.revisionLocations?.[row.id]) === Number(location.id);
+            return {value: location.id, label: location.code, disabled: Boolean((location.blocked && !retained) || used),
                 detail: used ? 'Dipakai pallet lain dalam susunan ini' : location.blocked ? 'Tidak tersedia · terisi atau direservasi rencana lain' : location.reserved ? 'Direservasi untuk rencana ini' : 'Tersedia'};
         });
         attachSuggestions(searchInput, {options,
@@ -76,6 +78,9 @@ if (page) {
             card.querySelector('.pallet-remove').hidden = true;
             card.querySelector('.pallet-card-footer').hidden = true;
             card.querySelectorAll('.pallet-remove-part, .pallet-fill-remaining').forEach(button => { button.hidden = true; });
+        }
+        if (initial.pendingReturns || (initial.onlyRevision && !Object.hasOwn(initial.revisionLocations, row.id))) {
+            card.querySelectorAll('input, select, button').forEach(control => { control.disabled = true; });
         }
     };
     const filterParts = () => {
@@ -101,7 +106,8 @@ if (page) {
         while (navigation.options.length < rows.length) navigation.add(new Option('', navigation.options.length));
         let nextPosition = maxPosition;
         [...container.children].forEach((card, i) => {
-            const locked = rows[i].confirmed;
+            const locked = rows[i].confirmed || initial.pendingReturns
+                || (initial.onlyRevision && !Object.hasOwn(initial.revisionLocations, rows[i].id));
             const position = initial.positions[rows[i].id] ?? ++nextPosition;
             card.dataset.position = position;
             card.hidden = i !== activeIndex;
@@ -170,7 +176,8 @@ if (page) {
             const inActive = activeParts.has(String(part.key ?? part.part_setting_id));
             row.classList.toggle('is-active-part', inActive);
             const pick = row.querySelector('.allocation-pick');
-            pick.disabled = activeRow.confirmed || submitting || part.required === 0 || (!inActive && part.remaining <= 0);
+            pick.disabled = activeRow.confirmed || initial.pendingReturns || submitting || part.required === 0
+                || (initial.onlyRevision && !Object.hasOwn(initial.revisionLocations, activeRow.id)) || (!inActive && part.remaining <= 0);
             pick.title = inActive ? 'Fokus ke jumlah box pada pallet aktif' : 'Tambahkan ke pallet ' + activeCard.dataset.position;
         });
         filterParts();
@@ -179,14 +186,13 @@ if (page) {
         byId('pallet-confirmed-count').textContent = format(rows.filter(row => row.confirmed).length);
         byId('pallet-total-count').textContent = format(rows.length);
         byId('pallet-total-boxes').textContent = format(analysis.totalBoxes);
-        draft.disabled = submitting || !analysis.draftValid;
-        finalize.disabled = submitting || !analysis.finalValid;
+        draft.disabled = initial.pendingReturns || submitting || !analysis.draftValid;
+        finalize.disabled = initial.pendingReturns || submitting || !analysis.finalValid;
         confirm.hidden = activeRow.confirmed || confirm.dataset.accessDenied === 'true';
-        confirm.disabled = confirm.hidden || submitting || !analysis.pallets[activeIndex].canConfirm;
+        confirm.disabled = confirm.hidden || initial.pendingReturns || submitting || !analysis.pallets[activeIndex].canConfirm;
         confirm.setAttribute('aria-label', 'Konfirmasi Pallet ' + activeCard.dataset.position + ' siap');
         unconfirm.hidden = !activeConfirmation?.unconfirm;
         revise.hidden = !activeConfirmation?.revise;
-        if (activeConfirmation?.revise) revise.href = activeConfirmation.revise;
         if (print) {
             const printLink = initial.printLinks[activeRow.id];
             print.hidden = !printLink;
@@ -198,8 +204,10 @@ if (page) {
         }
         byId('pallet-confirmation-status').textContent = activeRow.confirmed
             ? 'Pallet ' + activeCard.dataset.position + ' dikonfirmasi'
-            : (analysis.pallets[activeIndex].canConfirm ? 'Pallet ' + activeCard.dataset.position + ' siap dikonfirmasi' : '');
-        byId('pallet-add').disabled = rows.length >= 500 || submitting;
+            : (Object.hasOwn(initial.revisionLocations ?? {}, activeRow.id) ? 'Pallet ' + activeCard.dataset.position + ' sedang direvisi'
+                : (analysis.pallets[activeIndex].canConfirm ? 'Pallet ' + activeCard.dataset.position + ' siap dikonfirmasi' : ''));
+        byId('pallet-add').disabled = initial.onlyRevision || initial.pendingReturns || rows.length >= 500 || submitting;
+        byId('pallet-add-count').disabled = initial.onlyRevision || initial.pendingReturns;
         byId('pallet-save-help').textContent = analysis.finalValid ? 'Seluruh alokasi sesuai.' : !analysis.draftValid ? 'Periksa isian part, jumlah box, atau lokasi sebelum menyimpan draft.' : 'Lengkapi lokasi dan alokasi RD untuk mengonfirmasi semua pallet.';
         return analysis;
     };
@@ -313,23 +321,37 @@ if (page) {
         submitting = true;
         // Keep submitter enabled so native submission includes the action.
     });
-    unconfirm.addEventListener('click', () => {
+    const palletAction = revising => {
         const card = container.children[activeIndex];
-        const action = initial.confirmation[card.dataset.id]?.unconfirm;
+        const confirmation = initial.confirmation[card.dataset.id];
+        const action = confirmation?.[revising ? 'revise' : 'unconfirm'];
         if (!action || submitting) return;
+        if ((revising && initial.pendingReturns) || confirmation.verifying) {
+            status.textContent = (revising && initial.pendingReturns)
+                ? 'Selesaikan seluruh box di antrean pengembalian RD ini sebelum melanjutkan perencanaan.'
+                : 'Tidak dapat ' + (revising ? 'merevisi pallet' : 'membatalkan konfirmasi') + ' karena verifikasi box sedang berjalan. Selesaikan penempatan atau batalkan verifikasi.';
+            return;
+        }
+        const submit = () => {
+            const actionForm = byId('pallet-unconfirm-form');
+            actionForm.action = action;
+            submitting = true;
+            actionForm.requestSubmit();
+        };
+        if (revising && !dirty) {
+            submit();
+            return;
+        }
         WarehouseAlert.confirm({
-            title: 'Batalkan konfirmasi Pallet ' + card.dataset.position + '?',
-            message: 'Reservasi lokasi dan box yang belum diambil akan dilepas.'
+            title: (revising ? 'Revisi Pallet ' : 'Batalkan konfirmasi Pallet ') + card.dataset.position + '?',
+            message: (revising ? 'Konfirmasi pallet dilepas untuk membuka editor.' : 'Box yang sudah ditempatkan akan masuk antrean pengembalian.')
                 + (dirty ? ' Perubahan yang belum disimpan di editor akan dibuang.' : ''),
-            confirmText: 'Batalkan konfirmasi',
-            onConfirm: () => {
-                const undo = byId('pallet-unconfirm-form');
-                undo.action = action;
-                submitting = true;
-                undo.requestSubmit();
-            },
+            confirmText: revising ? 'Revisi Pallet' : 'Batalkan konfirmasi',
+            onConfirm: submit,
         });
-    });
+    };
+    unconfirm.addEventListener('click', () => palletAction(false));
+    revise.addEventListener('click', () => palletAction(true));
     window.addEventListener('beforeunload', event => {
         if (dirty && !submitting) { event.preventDefault(); event.returnValue = ''; }
     });

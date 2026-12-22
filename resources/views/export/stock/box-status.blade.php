@@ -8,7 +8,9 @@
 @endif
 <span class="fulfillment-status {{ $stored ? 'fulfillment-status-complete' : ($reservation ? 'fulfillment-status-partial' : '') }}">{{ $box->stock_category_label }}</span>
 <small class="fulfillment-customer">Customer pemilik · {{ $box->customer_owner_label }}</small>
-@if($reservation)
+@if($box->pendingReturn)
+    <small class="fulfillment-customer">Antrean Pengembalian · {{ $box->pendingReturn->delivery->plan_code }}</small>
+@elseif($reservation)
     <small class="fulfillment-customer">
         {{ $stored ? 'Rencana delivery' : 'Memiliki reservasi' }} · {{ $target?->palletPlan?->deliveryPlan?->plan_code ?? 'Rencana delivery' }}
         · Pallet {{ $target?->position }} · Lokasi {{ $target?->location_code ?? 'belum ditentukan' }}
