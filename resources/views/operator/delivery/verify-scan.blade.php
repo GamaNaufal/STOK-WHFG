@@ -3,7 +3,7 @@
 @section('title', 'Picking Verification Scan')
 
 @section('styles')
-<link rel="stylesheet" href="{{ asset('css/pages/delivery-verification.css') }}">
+<link rel="stylesheet" href="{{ asset('css/pages/delivery-verification.css') }}?v={{ filemtime(public_path('css/pages/delivery-verification.css')) }}">
 @endsection
 
 @section('content')
@@ -13,7 +13,7 @@
     $done = collect($verifiedBoxIds)->count();
     $remaining = max(0, $total - $done);
 @endphp
-<div id="deliveryVerificationPage" class="delivery-verification-page">
+<div id="deliveryVerificationPage" class="delivery-verification-page" data-local-delivery-scan>
     <header class="verification-header">
         <div class="verification-heading">
             <span class="verification-eyebrow">Picking / Pemeriksaan box</span>
@@ -38,7 +38,7 @@
                     <span class="verification-section-label">Langkah 1 / Verifikasi</span>
                     <h2 id="verificationScanTitle">Scan ID Box</h2>
                     <p class="verification-supporting">Pindai atau ketik ID Box pada picklist, lalu tekan Enter. Jika ID tidak sesuai, periksa box dan scan ulang, progres tidak bertambah. Box expired, termasuk yang masa aktif hasil packing habis, juga ditolak tanpa memblokir sesi.</p>
-                    <div id="verificationBlockedNotice" class="verification-blocked" role="status" @if(! $isVerificationBlocked) hidden @endif>
+                    <div id="verificationBlockedNotice" class="verification-blocked" role="status" tabindex="-1" @if($isVerificationBlocked) autofocus @else hidden @endif>
                         <i class="bi bi-exclamation-triangle" aria-hidden="true"></i>
                         <div>
                             <strong>Sesi diblokir</strong>
@@ -163,6 +163,7 @@
     let requestQueue = Promise.resolve();
 
     function showBlockedState() {
+        const focusedControl = document.activeElement;
         isSessionBlocked = true;
         scanInput.disabled = true;
         btnScan.disabled = true;
@@ -170,6 +171,7 @@
         btnToFinal.setAttribute('aria-disabled', 'true');
         if (btnCancelVerification.dataset.canCancelBlocked !== '1') btnCancelVerification.disabled = true;
         verificationBlockedNotice.hidden = false;
+        if (focusedControl?.disabled || focusedControl === btnToFinal) verificationBlockedNotice.focus();
     }
 
     function showMessage(message, type = 'success') {
@@ -212,7 +214,7 @@
         if (window.verificationSessionClosing || isSessionBlocked || scanInput.dataset.clipboardRejected === '1') return;
         const boxNumber = scanInput.value.trim();
         scanInput.value = '';
-        scanInput.focus();
+        scanInput.focus({ preventScroll: true });
 
         requestQueue = requestQueue.finally(() => processScanRequest(boxNumber));
     }

@@ -1,15 +1,21 @@
 export function createOpnameQueue({send, acknowledge, state}) {
     const pending = [];
     let running = false, paused = false, error = '';
-    const publish = () => state({pending: pending.map(item => item.box_number), running, paused, error});
+    const publish = () => state({
+        pending: pending.flatMap(({payload}) => payload.scans ? payload.scans.map(scan => scan.box_number) : [payload.box_number]),
+        running, paused, error,
+    });
     const drain = async () => {
         if (running || paused) return;
         running = true;
         publish();
         try {
             while (pending.length && !paused) {
-                const result = await send(pending[0]);
-                acknowledge(result);
+                const {payload, paste, lastInPaste} = pending[0];
+                const result = await send(payload);
+                const pasteResult = paste ? {total: paste.total, ng: paste.ng + result.batch_ng, done: lastInPaste} : null;
+                acknowledge(result, pasteResult);
+                if (paste) paste.ng = pasteResult.ng;
                 pending.shift();
                 error = '';
                 publish();
@@ -22,8 +28,21 @@ export function createOpnameQueue({send, acknowledge, state}) {
             publish();
         }
     };
+    const enqueueJobs = jobs => {
+        pending.push(...jobs);
+        publish();
+        return drain();
+    };
     return {
-        enqueue(item) { pending.push(item); publish(); return drain(); },
+        enqueue(payload) { return enqueueJobs([{payload}]); },
+        enqueuePaste(scans, batchSize) {
+            const paste = {total: scans.length, ng: 0};
+            const jobs = [];
+            for (let start = 0; start < scans.length; start += batchSize) {
+                jobs.push({payload: {scans: scans.slice(start, start + batchSize)}, paste, lastInPaste: start + batchSize >= scans.length});
+            }
+            return enqueueJobs(jobs);
+        },
         retry() { paused = false; error = ''; return drain(); },
         size() { return pending.length; },
     };

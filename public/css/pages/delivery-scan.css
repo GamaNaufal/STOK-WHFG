@@ -1,4 +1,4 @@
-#deliveryScanPage { max-width: 88rem; margin: 0 auto; padding: .5rem 0 2rem; }
+#deliveryScanPage { max-width: 88rem; margin: 0 auto; padding: .5rem 0 2rem; cursor: default; }
 #deliveryScanPage .delivery-scan-header {
     display: flex;
     align-items: flex-end;
@@ -48,12 +48,14 @@
 #deliveryScanPage .delivery-scan-supporting { margin: .5rem 0 1.25rem; color: var(--ui-muted, #595d65); font-size: .875rem; line-height: 1.5; }
 #deliveryScanPage .delivery-scan-blocked { display: flex; align-items: flex-start; gap: .625rem; margin-bottom: 1.25rem; padding: .875rem 1rem; border: 1px solid #e9d7a5; border-radius: .625rem; background: #fff9e9; color: #785400; font-size: .875rem; }
 #deliveryScanPage .delivery-scan-blocked[hidden] { display: none; }
+#deliveryScanPage .delivery-scan-blocked:focus-visible { outline: 3px solid var(--ui-accent, #0b7072); outline-offset: 2px; }
 #deliveryScanPage .delivery-scan-blocked i { flex: 0 0 auto; }
 #deliveryScanPage .delivery-scan-blocked p { margin: .25rem 0; line-height: 1.5; }
 #deliveryScanPage .delivery-scan-blocked a { display: inline-flex; align-items: center; min-height: 44px; color: #075e60; font-weight: 650; }
 #deliveryScanPage .delivery-scan-field { margin-bottom: 1rem; }
 #deliveryScanPage .delivery-scan-field .form-label { margin-bottom: .375rem; font-size: .875rem; }
 #deliveryScanPage #scanInput { min-height: 48px; font-size: 1rem; font-variant-numeric: tabular-nums; letter-spacing: .04em; }
+#deliveryScanPage #scanInput:enabled { cursor: text; }
 #deliveryScanPage #scanInput:focus { border-color: var(--ui-accent, #0b7072); box-shadow: 0 0 0 3px rgb(11 112 114 / 16%); }
 #deliveryScanPage .delivery-scan-field-hint { display: block; margin-top: .375rem; color: var(--ui-muted, #595d65); font-size: .75rem; }
 #deliveryScanPage .delivery-scan-submit,

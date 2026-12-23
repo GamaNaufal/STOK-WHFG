@@ -41,3 +41,39 @@ test('a network failure retains the same token for retry and keeps newly scanned
     assert.equal(saved.length, 2);
     assert.equal(states.at(-1).error, '');
 });
+
+test('an early NG stays with its pasted list across later batches and a retry', async () => {
+    const sent = [], states = [], acknowledged = [];
+    const queue = createOpnameQueue({
+        send: async payload => {
+            sent.push(payload);
+            if (sent.length === 2) throw new Error('Offline');
+            return {outcome: 'ok', batch_ng: sent.length === 1 ? 1 : 0};
+        },
+        acknowledge: (result, paste) => acknowledged.push(paste),
+        state: state => states.push(state),
+    });
+    const batch = {scans: [
+        {box_number: '00000001', request_token: 'one'},
+        {box_number: '00000002', request_token: 'two'},
+    ]};
+    const nextBatch = {scans: [{box_number: '00000003', request_token: 'three'}]};
+    const manual = {box_number: '00000004', request_token: 'four'};
+    const cleanBatch = {scans: [{box_number: '00000005', request_token: 'five'}]};
+
+    await queue.enqueuePaste([...batch.scans, ...nextBatch.scans], 2);
+    await queue.enqueue(manual);
+    await queue.enqueuePaste(cleanBatch.scans, 2);
+    assert.deepEqual(states.at(-1).pending, ['00000003', '00000004', '00000005']);
+    assert.equal(states.at(-1).paused, true);
+    assert.deepEqual(acknowledged, [{total: 3, ng: 1, done: false}]);
+    await queue.retry();
+    assert.deepEqual(sent, [batch, nextBatch, nextBatch, manual, cleanBatch]);
+    assert.deepEqual(acknowledged, [
+        {total: 3, ng: 1, done: false},
+        {total: 3, ng: 1, done: true},
+        null,
+        {total: 1, ng: 0, done: true},
+    ]);
+    assert.equal(queue.size(), 0);
+});

@@ -3,14 +3,14 @@
 @section('title', 'Scan Box Pengambilan')
 
 @section('styles')
-<link rel="stylesheet" href="{{ asset('css/pages/delivery-scan.css') }}">
+<link rel="stylesheet" href="{{ asset('css/pages/delivery-scan.css') }}?v={{ filemtime(public_path('css/pages/delivery-scan.css')) }}">
 @endsection
 
 @section('content')
 @php
     $isScanBlocked = $session->status === 'blocked';
 @endphp
-<div id="deliveryScanPage" class="delivery-scan-page">
+<div id="deliveryScanPage" class="delivery-scan-page" data-local-delivery-scan>
     <header class="delivery-scan-header">
         <div class="delivery-scan-heading">
             <span class="delivery-scan-eyebrow">Picking / Scan final delivery</span>
@@ -43,7 +43,7 @@
                     <span class="delivery-scan-section-label">Pemindaian</span>
                     <h2 id="deliveryScanInputTitle">Scan ID Box</h2>
                     <p class="delivery-scan-supporting">Gunakan scanner atau ketik ID Box, lalu tekan Enter. Scan yang tidak sesuai akan memblokir sesi sampai disetujui admin.</p>
-                    <div id="scanBlockedNotice" class="delivery-scan-blocked" role="status" @if(! $isScanBlocked) hidden @endif>
+                    <div id="scanBlockedNotice" class="delivery-scan-blocked" role="status" tabindex="-1" @if($isScanBlocked) autofocus @else hidden @endif>
                         <i class="bi bi-exclamation-triangle" aria-hidden="true"></i>
                         <div>
                             <strong>Sesi diblokir</strong>
@@ -160,6 +160,7 @@
     let scanQueue = Promise.resolve();
 
     function showBlockedState() {
+        const focusedControl = document.activeElement;
         isSessionBlocked = true;
         sessionStatus.textContent = 'BLOCKED';
         scanInput.disabled = true;
@@ -167,6 +168,7 @@
         btnComplete.disabled = true;
         if (btnCancelScan.dataset.canCancelBlocked !== '1') btnCancelScan.disabled = true;
         scanBlockedNotice.hidden = false;
+        if (focusedControl?.disabled) scanBlockedNotice.focus();
     }
 
     function markRowScanned(boxId) {
@@ -208,7 +210,7 @@
         const boxNumber = scanInput.value.trim();
         // Untuk barcode scanner hardware: setelah Enter/submit, bersihkan input
         scanInput.value = '';
-        scanInput.focus();
+        scanInput.focus({ preventScroll: true });
 
         scanQueue = scanQueue.then(() => {
             if (!isSessionBlocked) return processScan(boxNumber);

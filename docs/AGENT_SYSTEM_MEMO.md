@@ -2,6 +2,26 @@
 
 Terakhir diverifikasi dari source code: 23 Desember 2026 (pembaruan inkremental).
 
+**Tempel Daftar ID pada Stock Opname, 23 Desember 2026**
+
+- Sesi aktif Lokal dan Ekspor menyediakan **Tempel Daftar ID** bagi pengguna
+  dengan izin scan. Operator dapat menempel kolom ID Box dari Excel atau
+  daftar yang dipisahkan baris, spasi, tab, koma, atau titik koma. Nol di depan
+  dipertahankan. **Catat Daftar ID** memasukkan daftar ke antrean scan sesi.
+- Browser membagi daftar menjadi kelompok hingga 50 ID per permintaan dan
+  mengirimnya berurutan bersama scan satuan. Tiap kelompok tersimpan dalam
+  satu transaksi dengan token per ID yang dipakai kembali saat retry. Hasil
+  OK, NG dan duplikat serta petugas dicatat per ID seperti scan satuan.
+- Setelah seluruh daftar tersimpan, panel menampilkan jumlah ID dan hasil NG.
+  Suara diputar satu kali per daftar. Satu ID NG di kelompok mana pun memicu
+  suara NG, dan daftar tanpa hasil NG memicu suara OK. Duplikat tetap dihitung
+  sesuai hasil scan biasa. Retry mempertahankan hasil kelompok sebelumnya.
+- Verifikasi mencakup 22 tes Stock Opname di SQLite, 193 tes frontend dan
+  build Vite. Chrome headless dengan halaman hasil render dan respons
+  sintetis memeriksa 53 ID, keyboard, validasi, dan fokus scanner pada
+  lebar 1.366 dan 390 piksel. Simulasi pemanggilan audio memeriksa daftar
+  103 ID dengan satu NG dan retry, serta daftar 51 ID tanpa NG.
+
 **Pengajuan manual Box Not Full Ekspor, 23 Desember 2026**
 
 - Form Ekspor mengikuti Box Not Full Lokal. Admin Warehouse atau Admin Utama
@@ -247,6 +267,12 @@ Terakhir diverifikasi dari source code: 23 Desember 2026 (pembaruan inkremental)
   Scan final yang salah tetap memblokir sesi sesuai alur approval admin.
 - Chrome menguji kedua halaman pada lebar 1.366 dan 390 piksel. Regresi
   lulus 190 tes frontend dan 64 tes Laravel terkait.
+- Pembaruan 23 Desember 2026 menjaga fokus ID Box ketika operator mengklik
+  area noninteraktif dengan mouse. Navigasi Tab, kontrol halaman, dan seleksi
+  teks tetap dapat digunakan. Ketika kontrol yang sedang difokuskan menjadi
+  nonaktif akibat blokir, fokus berpindah ke pemberitahuan sesi diblokir.
+  Chrome headless memeriksa klik tabel, Tab, dan status blocked pada lebar
+  1.366 dan 390 piksel. Regresi lulus 197 tes frontend dan 14 tes verifikasi Lokal.
 
 **Unduhan Excel Stock Opname Lokal dan Ekspor, 18 Desember 2026**
 

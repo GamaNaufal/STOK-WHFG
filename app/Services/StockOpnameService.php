@@ -9,6 +9,8 @@ use Illuminate\Validation\ValidationException;
 
 class StockOpnameService
 {
+    public const SCAN_BATCH_SIZE = 50;
+
     public function __construct(private StockOpnameInventory $inventory) {}
 
     private function fail(string $message): never
@@ -116,47 +118,64 @@ class StockOpnameService
 
     public function scan(int $sessionId, string $input, string $token, User $actor): StockOpnameScan
     {
-        return DB::transaction(function () use ($sessionId, $input, $token, $actor) {
+        return $this->scanBatch($sessionId, [['box_number' => $input, 'request_token' => $token]], $actor)[0];
+    }
+
+    /**
+     * @param list<array{box_number: string, request_token: string}> $entries
+     * @return list<StockOpnameScan>
+     */
+    public function scanBatch(int $sessionId, array $entries, User $actor): array
+    {
+        return DB::transaction(function () use ($sessionId, $entries, $actor) {
             $session = StockOpnameSession::lockForUpdate()->findOrFail($sessionId);
-            if ($replay = StockOpnameScan::where('request_token', $token)->first()) {
-                if ($replay->stock_opname_session_id !== $session->id || $replay->scanned_by !== $actor->id || $replay->input !== $input) {
-                    $this->fail('Token scan sudah dipakai untuk scan yang berbeda.');
-                }
-                return $replay;
-            }
-            if ($session->status !== 'active') $this->fail('Sesi sudah selesai. Scan baru tidak dapat dicatat.');
-            $snapshot = null;
-            $outcome = 'ng';
-            $reason = 'ID Box harus tepat 8 angka.';
-            if (preg_match('/^[0-9]{8}$/D', $input)) {
-                $box = $this->inventory->catalogue($session->scope)->where('box_number', $input)->orderByDesc('identity_cycle')->first();
-                if ($box) {
-                    $snapshot = $this->inventory->snapshot($box, $session->scope);
-                    if ($snapshot['present']) {
-                        $item = $this->updateItem($session, $input, $snapshot);
-                        $outcome = $item->first_scanned_at ? 'duplicate' : 'ok';
-                        $reason = $outcome === 'duplicate' ? 'Sudah terscan. Jumlah box tidak ditambah.'
-                            : ($item->initial_snapshot === null ? 'Sesuai. Box masuk selama sesi opname.' : 'Sesuai dengan stok '.$session->scope_label.'.');
-                        if (!$item->first_scanned_at) $item->update(['first_scanned_at' => now(), 'first_scanned_by' => $actor->id]);
-                    } else {
-                        $reason = $snapshot['reason'];
-                        if ($session->items()->where('box_number', $input)->exists()) $this->updateItem($session, $input, $snapshot);
-                    }
-                } else {
-                    $origin = DB::table('box_identities')->where('box_number', $input)->value('origin_scope');
-                    $reason = $origin && $origin !== $session->scope
-                        ? 'ID Box terdaftar pada lingkup '.($origin === 'export' ? 'Ekspor' : 'Lokal').'.'
-                        : ($origin ? 'ID Box memiliki histori tetapi sudah tidak ada dalam stok gudang.' : 'ID Box tidak ditemukan dalam sistem.');
-                    $item = $session->items()->where('box_number', $input)->first();
-                    if ($item) {
-                        $snapshot = array_replace($item->current_snapshot, ['present' => false, 'reason' => $reason]);
-                        $this->updateItem($session, $input, $snapshot);
-                    }
-                }
-            }
-            return $session->scans()->create(['request_token' => $token, 'input' => $input, 'outcome' => $outcome,
-                'reason' => $reason, 'snapshot' => $snapshot, 'scanned_by' => $actor->id, 'scanned_at' => now()]);
+
+            return array_map(fn (array $entry) => $this->recordScan(
+                $session, $entry['box_number'], $entry['request_token'], $actor,
+            ), $entries);
         }, 3);
+    }
+
+    private function recordScan(StockOpnameSession $session, string $input, string $token, User $actor): StockOpnameScan
+    {
+        if ($replay = StockOpnameScan::where('request_token', $token)->first()) {
+            if ($replay->stock_opname_session_id !== $session->id || $replay->scanned_by !== $actor->id || $replay->input !== $input) {
+                $this->fail('Token scan sudah dipakai untuk scan yang berbeda.');
+            }
+            return $replay;
+        }
+        if ($session->status !== 'active') $this->fail('Sesi sudah selesai. Scan baru tidak dapat dicatat.');
+        $snapshot = null;
+        $outcome = 'ng';
+        $reason = 'ID Box harus tepat 8 angka.';
+        if (preg_match('/^[0-9]{8}$/D', $input)) {
+            $box = $this->inventory->catalogue($session->scope)->where('box_number', $input)->orderByDesc('identity_cycle')->first();
+            if ($box) {
+                $snapshot = $this->inventory->snapshot($box, $session->scope);
+                if ($snapshot['present']) {
+                    $item = $this->updateItem($session, $input, $snapshot);
+                    $outcome = $item->first_scanned_at ? 'duplicate' : 'ok';
+                    $reason = $outcome === 'duplicate' ? 'Sudah terscan. Jumlah box tidak ditambah.'
+                        : ($item->initial_snapshot === null ? 'Sesuai. Box masuk selama sesi opname.' : 'Sesuai dengan stok '.$session->scope_label.'.');
+                    if (!$item->first_scanned_at) $item->update(['first_scanned_at' => now(), 'first_scanned_by' => $actor->id]);
+                } else {
+                    $reason = $snapshot['reason'];
+                    if ($session->items()->where('box_number', $input)->exists()) $this->updateItem($session, $input, $snapshot);
+                }
+            } else {
+                $origin = DB::table('box_identities')->where('box_number', $input)->value('origin_scope');
+                $reason = $origin && $origin !== $session->scope
+                    ? 'ID Box terdaftar pada lingkup '.($origin === 'export' ? 'Ekspor' : 'Lokal').'.'
+                    : ($origin ? 'ID Box memiliki histori tetapi sudah tidak ada dalam stok gudang.' : 'ID Box tidak ditemukan dalam sistem.');
+                $item = $session->items()->where('box_number', $input)->first();
+                if ($item) {
+                    $snapshot = array_replace($item->current_snapshot, ['present' => false, 'reason' => $reason]);
+                    $this->updateItem($session, $input, $snapshot);
+                }
+            }
+        }
+        return $session->scans()->create(['request_token' => $token, 'input' => $input, 'outcome' => $outcome,
+            'reason' => $reason, 'snapshot' => $snapshot, 'scanned_by' => $actor->id, 'scanned_at' => now()]);
     }
 
     public function reconcile(StockOpnameSession $session): void

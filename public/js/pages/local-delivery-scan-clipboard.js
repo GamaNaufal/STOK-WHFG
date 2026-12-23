@@ -4,6 +4,13 @@
     if (!input || !status) return;
 
     const clipboardInsertions = new Set(['insertFromPaste', 'insertFromPasteAsQuotation', 'insertFromDrop', 'insertFromYank']);
+    const controls = 'a[href], button, input, textarea, select, label, summary, [contenteditable], [role="button"], [role="link"]';
+
+    input.closest('[data-local-delivery-scan]')?.addEventListener('click', (event) => {
+        if (input.disabled || event.pointerType !== 'mouse' || event.detail !== 1 || event.target.closest(controls)) return;
+        if (window.getSelection()?.isCollapsed === false) return;
+        input.focus({ preventScroll: true });
+    });
 
     function rejectClipboard(event) {
         event.preventDefault();

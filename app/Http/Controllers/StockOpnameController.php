@@ -158,9 +158,22 @@ class StockOpnameController extends Controller
     public function scan(Request $request, StockOpnameSession $opname, StockOpnameService $service)
     {
         $context = $this->context($request, $opname);
-        $data = $request->validate(['box_number' => 'required|string|max:256', 'request_token' => 'required|uuid']);
+        $rules = ['box_number' => 'required|string|max:256', 'request_token' => 'required|uuid'];
+        $batch = $request->expectsJson() && $request->has('scans');
+        $data = $request->validate($batch ? [
+            'scans' => 'required|array|list|max:'.StockOpnameService::SCAN_BATCH_SIZE,
+            'scans.*.box_number' => $rules['box_number'],
+            'scans.*.request_token' => $rules['request_token'].'|distinct',
+        ] : $rules);
         $this->filters($request);
-        $scan = $service->scan($opname->id, trim($data['box_number']), $data['request_token'], $request->user());
+        $batchResult = [];
+        if ($batch) {
+            $scans = $service->scanBatch($opname->id, $data['scans'], $request->user());
+            $scan = end($scans);
+            $batchResult['batch_ng'] = count(array_filter($scans, fn ($entry) => $entry->outcome === 'ng'));
+        } else {
+            $scan = $service->scan($opname->id, trim($data['box_number']), $data['request_token'], $request->user());
+        }
         if (!$request->expectsJson()) return redirect()->route($context['base'].'.show', $opname)
             ->with('success', $scan->input.' · '.$scan->reason);
         $details = $this->details($request, $opname->fresh(), $service);
@@ -168,7 +181,7 @@ class StockOpnameController extends Controller
             'outcome' => $scan->outcome, 'box_number' => $scan->input, 'message' => $scan->reason,
             'snapshot' => app(StockOpnamePartNumbers::class)->present($scan->snapshot), 'summary' => $details['summary'],
             'html' => view('stock-opname.results', $context + $details)->render(),
-        ])->header('Cache-Control', 'private, no-store');
+        ] + $batchResult)->header('Cache-Control', 'private, no-store');
     }
 
     public function refresh(Request $request, StockOpnameSession $opname, StockOpnameService $service)

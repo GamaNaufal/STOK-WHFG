@@ -6,12 +6,14 @@ import vm from 'node:vm';
 const flush = () => new Promise(setImmediate);
 const clipboardScript = readFileSync(new URL('../../public/js/pages/local-delivery-scan-clipboard.js', import.meta.url), 'utf8');
 
-function setup(view) {
+function setup(view, serverBlocked = view === 'scan') {
     const source = readFileSync(new URL(`../../resources/views/operator/delivery/${view}.blade.php`, import.meta.url), 'utf8');
     const script = source.match(/<script>([\s\S]*?)<\/script>/)?.[1];
     const elements = new Map();
     const requests = [];
     const pageEvents = {};
+    let activeElement = null;
+    const selection = { isCollapsed: true };
     const element = (id) => {
         if (!elements.has(id)) {
             const classes = new Set();
@@ -25,16 +27,18 @@ function setup(view) {
                 },
                 addEventListener(name, callback) { this[name] = callback; },
                 setAttribute(name, value) { this[name] = value; },
-                focus() {},
+                closest(selector) { return selector === '[data-local-delivery-scan]' ? element('scanPage') : null; },
+                focus() { activeElement = this; },
             });
         }
         return elements.get(id);
     };
     const context = vm.createContext({
         Promise,
-        window: { ScanFeedback: { success() {}, error() {} } },
+        window: { ScanFeedback: { success() {}, error() {} }, getSelection: () => selection },
         document: {
             getElementById: element,
+            get activeElement() { return activeElement; },
             querySelectorAll() { return []; },
             addEventListener(name, callback) { pageEvents[name] = callback; },
         },
@@ -42,7 +46,7 @@ function setup(view) {
             requests.push(JSON.parse(options.body));
             return {
                 status: 422,
-                json: async () => view === 'scan'
+                json: async () => serverBlocked
                     ? { success: false, message: 'Sesi diblokir.', session_status: 'blocked' }
                     : { success: false, message: 'Box tidak sesuai.', session_status: null },
             };
@@ -53,7 +57,7 @@ function setup(view) {
     assert.match(source, /local-delivery-scan-clipboard\.js/);
     vm.runInContext(clipboardScript, context);
     vm.runInContext(script, context);
-    return { element, requests, pageEvents };
+    return { element, requests, pageEvents, selection, get activeElement() { return activeElement; } };
 }
 
 function dispatch(handler, fields = {}) {
@@ -63,6 +67,50 @@ function dispatch(handler, fields = {}) {
 }
 
 for (const view of ['verify-scan', 'scan']) {
+    test(`${view}: mouse click in the scan area returns focus only during active scanning`, () => {
+        const app = setup(view);
+        const click = app.element('scanPage').click;
+        const input = app.element('scanInput');
+        const table = app.element('requiredBoxes');
+        const button = app.element('btnScan');
+
+        table.focus();
+        dispatch(click, { target: table, pointerType: 'mouse', detail: 1 });
+        assert.equal(app.activeElement, input);
+
+        button.focus();
+        dispatch(click, { target: { closest: () => button }, pointerType: 'mouse', detail: 1 });
+        assert.equal(app.activeElement, button);
+
+        table.focus();
+        dispatch(click, { target: table, pointerType: 'touch', detail: 1 });
+        dispatch(click, { target: table, pointerType: 'mouse', detail: 0 });
+        assert.equal(app.activeElement, table);
+
+        app.selection.isCollapsed = false;
+        dispatch(click, { target: table, pointerType: 'mouse', detail: 1 });
+        assert.equal(app.activeElement, table);
+
+        app.selection.isCollapsed = true;
+        input.disabled = true;
+        dispatch(click, { target: table, pointerType: 'mouse', detail: 1 });
+        assert.equal(app.activeElement, table);
+        assert.deepEqual(app.requests, []);
+    });
+
+    test(`${view}: a blocked session focuses its notice when scanning loses focus`, async () => {
+        const app = setup(view, true);
+        const input = app.element('scanInput');
+        const notice = app.element(view === 'scan' ? 'scanBlockedNotice' : 'verificationBlockedNotice');
+        input.focus();
+        input.value = '87654321';
+        dispatch(input.keydown, { key: 'Enter' });
+        await flush();
+        assert.equal(input.disabled, true);
+        assert.equal(notice.hidden, false);
+        assert.equal(app.activeElement, notice);
+    });
+
     test(`${view}: clipboard actions are blocked and Enter waits for a new scan`, async () => {
         const app = setup(view);
         const input = app.element('scanInput');

@@ -80,6 +80,46 @@ class StockOpnameTest extends TestCase
         }
     }
 
+    public function test_pasted_lists_use_normal_scan_outcomes_and_retry_tokens_in_both_scopes(): void
+    {
+        $local = $this->local('00000001');
+        $export = $this->export('00000002');
+
+        foreach (['domestic' => ['stock-opname', $local, $export], 'export' => ['export.stock-opname', $export, $local]] as $scope => [$base, $sameScope, $otherScope]) {
+            $session = $this->start($scope);
+            $url = route($base.'.scan', $session);
+            $this->get(route($base.'.show', $session))->assertOk()->assertSee('Tempel Daftar ID');
+            $entries = array_map(fn ($number) => ['box_number' => $number, 'request_token' => (string) Str::uuid()],
+                [$sameScope->box_number, $otherScope->box_number, 'salah', $sameScope->box_number]);
+
+            for ($attempt = 0; $attempt < 2; $attempt++) {
+                $this->postJson($url, ['scans' => $entries, 'tab' => 'ng'])->assertOk()
+                    ->assertJsonPath('outcome', 'duplicate')->assertJsonPath('batch_ng', 2)->assertJsonPath('summary.scans', 4)
+                    ->assertJsonPath('summary.found', 1)->assertJsonPath('summary.ng', 2);
+            }
+            $this->assertSame(['ok', 'ng', 'ng', 'duplicate'], $session->scans()->orderBy('id')->pluck('outcome')->all());
+            $this->assertSame(array_column($entries, 'box_number'), $session->scans()->orderBy('id')->pluck('input')->all());
+
+            $conflict = ['box_number' => 'ID berbeda', 'request_token' => $entries[0]['request_token']];
+            $this->postJson($url, ['scans' => [
+                ['box_number' => $sameScope->box_number, 'request_token' => (string) Str::uuid()], $conflict,
+            ]])->assertUnprocessable();
+            $this->assertSame(4, $session->scans()->count());
+
+            $this->postJson($url, ['scans' => [
+                ['box_number' => $sameScope->box_number, 'request_token' => (string) Str::uuid()],
+            ]])->assertOk()->assertJsonPath('outcome', 'duplicate')->assertJsonPath('batch_ng', 0)
+                ->assertJsonPath('summary.ng', 2);
+
+            $this->actingAs(User::factory()->create(['role' => 'supervisi']));
+            $this->get(route($base.'.show', $session))->assertOk()->assertDontSee('Tempel Daftar ID');
+            $this->postJson($url, ['scans' => $entries])->assertForbidden();
+            $this->actingAs($this->admin);
+            $this->post(route($base.'.finish', $session), ['confirmed' => 1])->assertRedirect();
+            $this->get(route($base.'.show', $session))->assertOk()->assertDontSee('Tempel Daftar ID');
+        }
+    }
+
     public function test_excel_contains_every_scan_and_the_final_reconciliation_with_original_snapshots(): void
     {
         $found = $this->local('00000001', ['part_number' => '00123']);

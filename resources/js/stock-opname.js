@@ -81,30 +81,39 @@ if (page) {
                 });
                 const data = await read(response);
                 if (!['ok', 'ng', 'duplicate'].includes(data.outcome)) throw new Error('Hasil scan belum dapat dipastikan. Kirim ulang dengan tombol coba lagi.');
+                if (payload.scans && (!Number.isInteger(data.batch_ng) || data.batch_ng < 0 || data.batch_ng > payload.scans.length)) {
+                    throw new Error('Hasil daftar ID belum dapat dipastikan. Kirim ulang dengan tombol coba lagi.');
+                }
                 return {...data, viewVersion: version};
             },
-            acknowledge: data => {
-                feedback.dataset.outcome = data.outcome;
-                feedback.querySelector('[data-opname-outcome]').textContent = {ok: 'OK', ng: 'NG', duplicate: 'Duplikat'}[data.outcome];
-                feedback.querySelector('[data-opname-message]').textContent = data.box_number+' · '+data.message;
-                feedback.querySelector('[data-opname-snapshot]').textContent = data.snapshot
-                    ? (data.snapshot.document_part_number ?? data.snapshot.part_number)+' · '+data.snapshot.pcs_quantity+' PCS · '+data.snapshot.pallet+' · '+data.snapshot.location : '';
-                window.ScanFeedback?.[data.outcome === 'ng' ? 'error' : 'success']();
+            acknowledge: (data, paste) => {
                 if (data.viewVersion === viewVersion && !results.contains(document.activeElement)) results.innerHTML = data.html;
                 updateSummary(data.summary);
+                if (paste && !paste.done) return;
+
+                const outcome = paste ? (paste.ng > 0 ? 'ng' : 'ok') : data.outcome;
+                feedback.dataset.outcome = outcome;
+                feedback.querySelector('[data-opname-outcome]').textContent = {ok: 'OK', ng: 'NG', duplicate: 'Duplikat'}[outcome];
+                feedback.querySelector('[data-opname-message]').textContent = paste
+                    ? `${paste.total} ID diperiksa, ${paste.ng} NG.`
+                    : data.box_number+' · '+data.message;
+                feedback.querySelector('[data-opname-snapshot]').textContent = !paste && data.snapshot
+                    ? (data.snapshot.document_part_number ?? data.snapshot.part_number)+' · '+data.snapshot.pcs_quantity+' PCS · '+data.snapshot.pallet+' · '+data.snapshot.location : '';
+                window.ScanFeedback?.[outcome === 'ng' ? 'error' : 'success']();
             },
             state: ({pending, paused, error}) => {
-                queueStatus.textContent = paused ? error+' Belum tersimpan: '+pending.join(', ')
+                queueStatus.textContent = paused ? error+' '+pending.length+' scan menunggu dikirim ulang, mulai dari '+pending[0]+'.'
                     : pending.length ? pending.length+' scan menunggu tersimpan…' : 'Semua scan sudah tersimpan.';
                 retry.hidden = !paused;
             },
         });
+        const scanRequest = number => ({box_number: number, request_token: scanToken()});
         form.addEventListener('submit', event => {
             event.preventDefault();
             const number = input.value.trim();
             if (!number) return;
             try {
-                const request = {box_number: number, request_token: scanToken()};
+                const request = scanRequest(number);
                 input.value = '';
                 input.focus();
                 queue.enqueue(request);
@@ -112,6 +121,46 @@ if (page) {
                 queueStatus.textContent = error.message;
             }
         });
+        const pasteToggle = page.querySelector('[data-opname-paste-toggle]');
+        const pasteForm = page.querySelector('[data-opname-paste]');
+        const batchSize = Number(pasteForm.dataset.batchSize);
+        const pasteInput = pasteForm.elements.namedItem('box_numbers');
+        const pasteError = pasteForm.querySelector('[data-opname-paste-error]');
+        const setPasteOpen = open => {
+            pasteForm.hidden = !open;
+            pasteToggle.setAttribute('aria-expanded', String(open));
+        };
+        pasteToggle.addEventListener('click', () => {
+            setPasteOpen(pasteForm.hidden);
+            if (!pasteForm.hidden) pasteInput.focus();
+        });
+        pasteInput.addEventListener('input', () => {
+            pasteError.hidden = true;
+            pasteInput.removeAttribute('aria-invalid');
+        });
+        pasteForm.addEventListener('submit', event => {
+            event.preventDefault();
+            const numbers = pasteInput.value.split(/[\s,;]+/u).filter(Boolean);
+            if (!numbers.length || numbers.some(number => number.length > input.maxLength)) {
+                pasteError.textContent = !numbers.length ? 'Masukkan minimal satu ID Box.'
+                    : 'Ada entri yang lebih dari '+input.maxLength+' karakter. Periksa pemisah pada daftar.';
+                pasteError.hidden = false;
+                pasteInput.setAttribute('aria-invalid', 'true');
+                pasteInput.focus();
+                return;
+            }
+            try {
+                queue.enqueuePaste(numbers.map(scanRequest), batchSize);
+                pasteInput.value = '';
+                pasteError.hidden = true;
+                setPasteOpen(false);
+                input.focus();
+            } catch (error) {
+                pasteError.textContent = error.message;
+                pasteError.hidden = false;
+            }
+        });
+        pasteToggle.hidden = false;
         retry.addEventListener('click', () => { queue.retry(); input.focus(); });
         page.querySelectorAll('[data-opname-action]').forEach(action => {
             action.addEventListener('submit', event => {

@@ -12,6 +12,7 @@
 .opname-workspace { display: grid; grid-template-columns: minmax(18rem,.7fr) minmax(0,1.3fr); gap: 1rem; align-items: start; }
 .opname-scan-field { display: flex; gap: .5rem; }
 .opname-scan-field input { min-width: 0; font-size: 1.25rem; letter-spacing: .04em; }
+.opname-paste { margin-top: .75rem; }
 .opname-feedback { display: flex; flex-direction: column; gap: .5rem; min-height: 10rem; margin-top: 1rem; padding: 1rem; border-radius: .75rem; border: 2px solid var(--ui-border,#dfe1e5); background: var(--ui-canvas,#f7f8fa); }
 .opname-feedback strong { font-size: 2rem; line-height: 1.1; letter-spacing: -.02em; }
 .opname-feedback span { font-size: .875rem; line-height: 1.5; overflow-wrap: anywhere; }

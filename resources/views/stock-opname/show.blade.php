@@ -30,19 +30,32 @@
             <section class="plan-panel opname-scan-panel">
                 <div class="plan-panel-heading"><h2>Scan ID Box · {{ $scopeLabel }}</h2></div>
                 <div class="plan-panel-body">
-                    <form method="POST" action="{{ route($base.'.scan', $opname) }}" data-opname-scan data-scan-feedback>
-                        @csrf
-                        <input type="hidden" name="request_token" value="{{ (string) \Illuminate\Support\Str::uuid() }}">
-                        <label class="form-label" for="opname-box">ID Box (8 angka)</label>
-                        <div class="opname-scan-field"><input id="opname-box" class="form-control" name="box_number" inputmode="numeric" maxlength="256" autocomplete="off" autofocus required aria-describedby="opname-scan-hint"><button type="submit" class="btn btn-primary"><i class="bi bi-upc-scan" aria-hidden="true"></i> Scan</button></div>
-                        <p id="opname-scan-hint" class="plan-help">Tekan Enter atau gunakan scanner. Scan NG tetap dicatat dan Anda dapat melanjutkan box berikutnya.</p>
-                    </form>
-                    <div class="opname-feedback" data-opname-feedback role="status" aria-live="polite">
-                        <strong data-opname-outcome>Siap scan</strong><span data-opname-message>Hasil setiap scan akan tersimpan pada sesi ini.</span>
-                        <small data-opname-snapshot></small>
-                    </div>
-                    <p class="opname-queue-status" data-opname-queue role="status">Semua scan sudah tersimpan.</p>
-                    <button type="button" class="btn btn-outline-primary" data-opname-retry hidden>Coba kirim lagi</button>
+                    @if(auth()->user()->canAccessRoute($base.'.scan'))
+                        <form method="POST" action="{{ route($base.'.scan', $opname) }}" data-opname-scan data-scan-feedback>
+                            @csrf
+                            <input type="hidden" name="request_token" value="{{ (string) \Illuminate\Support\Str::uuid() }}">
+                            <label class="form-label" for="opname-box">ID Box (8 angka)</label>
+                            <div class="opname-scan-field"><input id="opname-box" class="form-control" name="box_number" inputmode="numeric" maxlength="256" autocomplete="off" autofocus required aria-describedby="opname-scan-hint"><button type="submit" class="btn btn-primary"><i class="bi bi-upc-scan" aria-hidden="true"></i> Scan</button></div>
+                            <p id="opname-scan-hint" class="plan-help">Tekan Enter atau gunakan scanner. Scan NG tetap dicatat dan Anda dapat melanjutkan box berikutnya.</p>
+                        </form>
+                        <button type="button" class="btn btn-outline-secondary" data-opname-paste-toggle hidden
+                                aria-expanded="false" aria-controls="opname-paste">Tempel Daftar ID</button>
+                        <form id="opname-paste" class="opname-paste" data-opname-paste data-scan-feedback
+                              data-batch-size="{{ \App\Services\StockOpnameService::SCAN_BATCH_SIZE }}" hidden>
+                            <label for="opname-paste-ids" class="form-label">Daftar ID Box</label>
+                            <textarea id="opname-paste-ids" class="form-control" name="box_numbers" rows="4" spellcheck="false"
+                                      aria-describedby="opname-paste-help opname-paste-error" required></textarea>
+                            <p id="opname-paste-help" class="form-text">Tempel kolom ID Box dari Excel atau pisahkan ID dengan koma. Pastikan nol di depan ikut ditempel.</p>
+                            <p id="opname-paste-error" class="text-danger small" role="alert" data-opname-paste-error hidden></p>
+                            <button type="submit" class="btn btn-primary">Catat Daftar ID</button>
+                        </form>
+                        <div class="opname-feedback" data-opname-feedback role="status" aria-live="polite">
+                            <strong data-opname-outcome>Siap scan</strong><span data-opname-message>Hasil setiap scan akan tersimpan pada sesi ini.</span>
+                            <small data-opname-snapshot></small>
+                        </div>
+                        <p class="opname-queue-status" data-opname-queue role="status">Semua scan sudah tersimpan.</p>
+                        <button type="button" class="btn btn-outline-primary" data-opname-retry hidden>Coba kirim lagi</button>
+                    @endif
                     <form method="POST" action="{{ route($base.'.refresh', $opname) }}" class="mt-3" data-opname-action>
                         @csrf<button type="submit" class="btn btn-outline-primary w-100">Perbarui perbandingan stok</button>
                     </form>
