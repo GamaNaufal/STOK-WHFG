@@ -193,7 +193,7 @@
                     </div>
                     <div class="mb-3">
                         <label for="editPartNumber" class="form-label">Part Number</label>
-                        <select id="editPartNumber" name="part_number" class="form-select" required>
+                        <select data-search-select id="editPartNumber" name="part_number" class="form-select" required>
                             <option value="">Pilih Part Number</option>
                             @foreach($masterPartNumbers as $masterPartNumber)
                                 <option value="{{ $masterPartNumber }}">{{ $masterPartNumber }}</option>
@@ -238,7 +238,7 @@
                 <div id="boxHistoryLoading" role="status" class="text-center text-muted py-3">Memuat riwayat...</div>
                 <div id="boxHistoryUseField" class="mb-3" hidden>
                     <label class="form-label" for="boxHistoryUse">Pilih riwayat penggunaan ID Box</label>
-                    <select id="boxHistoryUse" class="form-select" aria-describedby="boxHistoryUseHelp"></select>
+                    <select data-search-select id="boxHistoryUse" class="form-select" aria-describedby="boxHistoryUseHelp"></select>
                     <small id="boxHistoryUseHelp" class="text-muted">Setiap penggunaan memiliki penerimaan dan transaksi terpisah.</small>
                 </div>
                 <div class="table-responsive" tabindex="0" role="region" aria-label="Tabel rincian, geser untuk melihat kolom lainnya">

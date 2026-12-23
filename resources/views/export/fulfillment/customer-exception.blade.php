@@ -22,7 +22,7 @@
                 <input type="hidden" name="item_id" value="{{ $item->id }}">
                 <label for="exception-source" class="form-label">Pilih Sumber Stok</label>
                 <div class="d-flex flex-wrap gap-2">
-                    <select id="exception-source" name="source_customer_id" class="form-select flex-grow-1 w-auto">
+                    <select data-search-select id="exception-source" name="source_customer_id" class="form-select flex-grow-1 w-auto">
                         <option value="{{ $generalSource }}" @selected($sourceId === null)>Stok Umum</option>
                         @foreach($sources as $source)
                             <option value="{{ $source->id }}" @selected($sourceId === $source->id)>{{ $source->code }} · {{ $source->name }}</option>

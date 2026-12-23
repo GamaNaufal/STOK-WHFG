@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\DeliveryAnnouncement;
 use App\Models\DeliveryAnnouncementTarget;
 use App\Models\DeliveryOrder;
 use App\Models\ExportDeliveryPlan;
@@ -38,6 +39,31 @@ class DeliveryAnnouncementDisplay
 
         return DeliveryAnnouncementTarget::where('scope', $scope)->whereIn('delivery_id', $ids)
             ->whereIn('state', ['active', 'completed'])->with('announcement')->orderBy('id')->get()->groupBy('delivery_id');
+    }
+
+    public function approvalPreviews(Collection $orders): Collection
+    {
+        if ($orders->isEmpty()) {
+            return collect();
+        }
+
+        $customers = $orders->mapWithKeys(fn (DeliveryOrder $order) => [
+            $order->id => DeliveryAnnouncementService::normalize($order->customer_name),
+        ]);
+        $parts = $orders->mapWithKeys(fn (DeliveryOrder $order) => [
+            $order->id => $order->items->pluck('part_number')->map(DeliveryAnnouncementService::normalize(...))->all(),
+        ]);
+        $rulesByCustomer = DeliveryAnnouncement::with('targets')
+            ->where('enabled', true)
+            ->whereIn('customer_key', $customers->unique()->values())
+            ->whereIn('part_key', $parts->flatten()->unique()->values())
+            ->orderBy('id')->get()
+            ->filter(fn (DeliveryAnnouncement $rule) => $rule->usage()['remaining'] > 0)
+            ->groupBy('customer_key');
+
+        return $customers->map(fn (string $customer, int $orderId) => $rulesByCustomer->get($customer, collect())
+            ->whereInStrict('part_key', $parts[$orderId])
+            ->map(fn (DeliveryAnnouncement $rule) => ['part' => $rule->part_number, 'message' => $rule->message]));
     }
 
     /**

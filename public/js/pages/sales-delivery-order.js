@@ -17,8 +17,6 @@ document.addEventListener('DOMContentLoaded', () => {
     let nextIndex = Number.parseInt(container.dataset.nextIndex || '0', 10);
     let submitting = false;
 
-    // Select2 hides its native select, so validation is handled on the visible form.
-    // The server remains authoritative when JavaScript is unavailable.
     form.noValidate = true;
 
     function rows() {
@@ -46,27 +44,6 @@ document.addEventListener('DOMContentLoaded', () => {
         field.setAttribute('aria-invalid', 'false');
         const serverError = field.closest('.sales-order-field')?.querySelector('.sales-order-inline-error');
         if (serverError) serverError.hidden = true;
-    }
-
-    function initPartSelects(context) {
-        if (!window.jQuery?.fn?.select2) return;
-        context.querySelectorAll('.part-select').forEach((select) => {
-            if (select.dataset.enhanced) return;
-            window.jQuery(select).select2({
-                width: '100%',
-                placeholder: 'Pilih No Part',
-                allowClear: true,
-                minimumResultsForSearch: 0,
-            });
-            select.dataset.enhanced = 'true';
-            window.jQuery(select).on('change.salesOrder', () => {
-                clearFieldError(select);
-                showFormError('');
-                showItemsError(duplicateParts()
-                    ? 'Nomor part yang sama dipilih lebih dari sekali. Gabungkan PCS dalam satu item.' : '');
-                updateSummary();
-            });
-        });
     }
 
     function updateSummary() {
@@ -126,7 +103,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (!select.value) {
                 select.classList.add('is-invalid');
                 select.setAttribute('aria-invalid', 'true');
-                if (select.dataset.enhanced) window.jQuery(select).select2('open');
+                if (window.WarehouseDataSelect) window.WarehouseDataSelect.focus(select);
                 else select.focus();
                 return 'Pilih nomor part untuk setiap item.';
             }
@@ -154,10 +131,9 @@ document.addEventListener('DOMContentLoaded', () => {
         row.querySelector('label[for="sales-quantity-template"]').htmlFor = quantity.id;
         nextIndex += 1;
         container.appendChild(row);
-        initPartSelects(row);
         showItemsError('');
         updateSummary();
-        if (select.dataset.enhanced) window.jQuery(select).select2('open');
+        if (window.WarehouseDataSelect) window.WarehouseDataSelect.focus(select);
         else select.focus();
     });
 
@@ -165,10 +141,6 @@ document.addEventListener('DOMContentLoaded', () => {
         const button = event.target.closest('.remove-item');
         if (!button || rows().length <= 1) return;
         const row = button.closest('[data-item-row]');
-        const select = row.querySelector('.part-select');
-        if (select.dataset.enhanced) {
-            window.jQuery(select).off('change.salesOrder').select2('destroy');
-        }
         row.remove();
         duplicateParts();
         showItemsError('');
@@ -234,7 +206,6 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     });
 
-    initPartSelects(container);
     updateSummary();
     duplicateParts();
 });

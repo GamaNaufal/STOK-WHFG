@@ -37,7 +37,8 @@ if (page) {
         })).filter(item => item.part_setting_id || item.box_quantity !== ''),
     }));
     const focusField = field => {
-        field.focus({preventScroll: true});
+        if (window.WarehouseDataSelect) window.WarehouseDataSelect.focus(field, {preventScroll: true});
+        else field.focus({preventScroll: true});
         (field.closest('.pallet-item') ?? field).scrollIntoView({block: 'nearest', inline: 'nearest', behavior: 'instant'});
     };
     const addPart = (card, item = {}) => {
@@ -246,7 +247,9 @@ if (page) {
                 return;
             }
             entry ??= addPart(card);
-            entry.querySelector('.pallet-part').value = button.dataset.partId;
+            const field = entry.querySelector('.pallet-part');
+            field.value = button.dataset.partId;
+            window.WarehouseDataSelect?.refresh(field);
             dirty = true;
             refresh();
         }

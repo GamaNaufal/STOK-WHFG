@@ -12,7 +12,7 @@
 
         @if($customerReady)
         <section class="plan-panel mb-3 customer-receipt-context" aria-labelledby="receipt-customer-title"><div class="plan-panel-heading"><h2 id="receipt-customer-title">Pemilik stok untuk scan berikutnya</h2></div><div class="plan-panel-body">
-            <label class="form-label" for="receiving-customer">Customer pemilik stok</label><select class="form-select" id="receiving-customer" aria-describedby="receiving-customer-help"><option value="">Umum, tidak dikhususkan untuk customer</option>@foreach($masterCustomers as $masterCustomer)<option value="{{ $masterCustomer->id }}">{{ $masterCustomer->code }} · {{ $masterCustomer->name }}</option>@endforeach</select>
+            <label class="form-label" for="receiving-customer">Customer pemilik stok</label><select data-search-select class="form-select" id="receiving-customer" aria-describedby="receiving-customer-help"><option value="">Umum, tidak dikhususkan untuk customer</option>@foreach($masterCustomers as $masterCustomer)<option value="{{ $masterCustomer->id }}">{{ $masterCustomer->code }} · {{ $masterCustomer->name }}</option>@endforeach</select>
             <p class="plan-help mb-0" id="receiving-customer-help">Pilihan berlaku untuk box yang ditambahkan berikutnya. Box dalam daftar tetap memakai pilihan saat discan.</p>
         </div></section>
         @endif

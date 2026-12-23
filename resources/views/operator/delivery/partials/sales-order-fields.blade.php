@@ -79,7 +79,7 @@
                 <div class="sales-order-item-fields">
                     <div class="sales-order-field">
                         <label for="sales-part-{{ $index }}" class="form-label">Nomor part</label>
-                        <select id="sales-part-{{ $index }}" name="items[{{ $index }}][part_number]"
+                        <select data-search-select id="sales-part-{{ $index }}" name="items[{{ $index }}][part_number]"
                             class="form-select part-select {{ $partError ? 'is-invalid' : '' }}" required
                             aria-invalid="{{ $partError ? 'true' : 'false' }}">
                             <option value="">Pilih No Part</option>
@@ -117,7 +117,7 @@
         <div class="sales-order-item-fields">
             <div class="sales-order-field">
                 <label class="form-label" for="sales-part-template">Nomor part</label>
-                <select id="sales-part-template" name="items[0][part_number]" class="form-select part-select" required>
+                <select data-search-select id="sales-part-template" name="items[0][part_number]" class="form-select part-select" required>
                     <option value="">Pilih No Part</option>
                     @foreach($partNumbers as $partNumber)
                         <option value="{{ $partNumber }}">{{ $partNumber }}</option>

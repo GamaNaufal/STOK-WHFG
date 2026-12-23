@@ -26,7 +26,7 @@
             <div class="row g-3 align-items-end">
                 <div class="col-lg-8 col-xl-6">
                     <label class="form-label fw-semibold" for="deliveryOrderSelect">Delivery Order</label>
-                    <select class="form-select" id="deliveryOrderSelect" aria-describedby="deliveryAssignOrderHint">
+                    <select data-search-select class="form-select" id="deliveryOrderSelect" aria-describedby="deliveryAssignOrderHint">
                         <option value="">-- Pilih Delivery Order --</option>
                         @foreach($deliveryOrders as $order)
                             <option value="{{ $order->id }}">
@@ -108,7 +108,7 @@
                 </div>
                 <div class="col-lg-3">
                     <label class="form-label fw-semibold" for="deliveryAssignNewBoxPart">No Part</label>
-                    <select class="form-select" id="deliveryAssignNewBoxPart" disabled>
+                    <select data-search-select class="form-select" id="deliveryAssignNewBoxPart" disabled>
                         <option value="">Pilih delivery order terlebih dahulu</option>
                     </select>
                 </div>
@@ -211,5 +211,5 @@
         locationSearchUrl: '/api/locations/search'
     };
 </script>
-<script src="{{ asset('js/pages/delivery-assign.js') }}"></script>
+<script src="{{ asset('js/pages/delivery-assign.js') }}?v={{ filemtime(public_path('js/pages/delivery-assign.js')) }}"></script>
 @endsection

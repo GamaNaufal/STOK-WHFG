@@ -733,7 +733,7 @@
                 </div>
                 <div class="col-md-2">
                     <label class="form-label">User ID</label>
-                    <select name="audit_user" class="form-select">
+                    <select data-search-select name="audit_user" class="form-select">
                         <option value="">All</option>
                         @foreach($auditUsers as $user)
                             <option value="{{ $user->id }}" {{ request('audit_user') == $user->id ? 'selected' : '' }}>{{ $user->name }}</option>

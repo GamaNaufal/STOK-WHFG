@@ -72,6 +72,10 @@ export function initSparePlacements({documentRef = globalThis.document, windowRe
     const confirmAll = documentRef.querySelector('[data-spare-confirm-all]');
     if (confirmAll) confirmAll.hidden = false;
     const fmt = value => Number(value).toLocaleString('id-ID');
+    const focusDestination = field => {
+        if (windowRef.WarehouseDataSelect) windowRef.WarehouseDataSelect.focus(field);
+        else field.focus();
+    };
     let serial = 0;
     const optionFor = (block, destination) => [...block.querySelector('[data-spare-single-select]').options].find(option => option.value === destination);
     const textFor = (block, destination) => {
@@ -278,11 +282,11 @@ export function initSparePlacements({documentRef = globalThis.document, windowRe
                 add(state.count, previous.destination);
                 add(state.overflow);
                 setSplit(true);
-                rows.lastElementChild.querySelector('[data-spare-target]').focus();
+                focusDestination(rows.lastElementChild.querySelector('[data-spare-target]'));
             } else {
                 single.value = previous.destination;
                 setSplit(false);
-                single.focus();
+                focusDestination(single);
             }
             restoreNotices.delete(block);
             updateDraft();
@@ -293,7 +297,7 @@ export function initSparePlacements({documentRef = globalThis.document, windowRe
             setSplit(false);
             restoreNotices.delete(block);
             updateDraft();
-            single.focus();
+            focusDestination(single);
         });
         toggle.addEventListener('click', () => {
             const split = block.dataset.split !== 'true';

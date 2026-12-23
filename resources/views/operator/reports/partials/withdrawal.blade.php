@@ -74,7 +74,7 @@
             </div>
             <div class="withdrawal-report-field">
                 <label for="withdrawal-report-operator" class="form-label">Operator</label>
-                <select id="withdrawal-report-operator" class="form-select" name="user_id">
+                <select data-search-select id="withdrawal-report-operator" class="form-select" name="user_id">
                     <option value="">Semua operator</option>
                     @foreach($users as $user)
                         <option value="{{ $user->id }}" {{ $filters['user_id'] == $user->id ? 'selected' : '' }}>

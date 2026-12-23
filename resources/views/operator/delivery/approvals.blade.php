@@ -427,6 +427,8 @@
                         </div>
                         @endif
 
+                        <x-delivery-announcement-notes :instructions="$announcementPreviews[$order->id]" preview />
+
                         <section class="ppc-stock-section" aria-labelledby="ppc-stock-title-{{ $order->id }}">
                             <div class="ppc-stock-section-heading">
                                 <h3 id="ppc-stock-title-{{ $order->id }}">Kebutuhan &amp; stok</h3>

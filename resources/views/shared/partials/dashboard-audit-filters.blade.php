@@ -44,7 +44,7 @@
             </div>
             <div>
                 <label for="dashboard-audit-user" class="form-label">Petugas</label>
-                <select id="dashboard-audit-user" name="audit_user" class="form-select">
+                <select data-search-select id="dashboard-audit-user" name="audit_user" class="form-select">
                     <option value="">Semua petugas</option>
                     @foreach($auditUsers as $user)
                         <option value="{{ $user->id }}" {{ request('audit_user') == $user->id ? 'selected' : '' }}>{{ $user->name }}</option>

@@ -13,6 +13,7 @@ use App\Models\NotFullBoxRequest;
 use App\Models\PalletItem;
 use App\Models\PartSetting;
 use App\Models\StockWithdrawal;
+use App\Services\DeliveryAnnouncementDisplay;
 use App\Services\DeliveryAnnouncementService;
 use App\Services\DeliveryPickingPlanner;
 use App\Services\StockFreeze;
@@ -533,7 +534,7 @@ class DeliveryOrderController extends Controller
     }
 
     // PPC Page: Pending Approvals
-    public function pendingApprovals()
+    public function pendingApprovals(DeliveryAnnouncementDisplay $announcements)
     {
         $user = Auth::user();
         if (! $user->canAccess('delivery_approval')) {
@@ -594,7 +595,9 @@ class DeliveryOrderController extends Controller
             ->limit(15)
             ->get();
 
-        return view('operator.delivery.approvals', compact('pendingOrders', 'historyOrders'));
+        $announcementPreviews = $announcements->approvalPreviews($pendingOrders);
+
+        return view('operator.delivery.approvals', compact('pendingOrders', 'historyOrders', 'announcementPreviews'));
     }
 
     // Fetch order items for fulfill modal

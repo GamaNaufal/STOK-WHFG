@@ -84,11 +84,6 @@
             field.classList.toggle('not-full-invalid', !!message);
             field.classList.toggle('is-invalid', !!message);
             field.setAttribute('aria-invalid', String(!!message));
-            if (field === part) {
-                const selection = field.parentElement.querySelector('.select2-selection');
-                selection?.setAttribute('aria-invalid', String(!!message));
-                selection?.setAttribute('aria-describedby', feedback.id);
-            }
             return !message;
         }
 
@@ -116,13 +111,6 @@
             field.addEventListener('change', () => validate(field));
         });
         part.addEventListener('change', updateCapacity);
-        if (window.jQuery?.fn?.select2) {
-            window.jQuery(part).select2({ width: '100%', placeholder: 'Pilih No Part', allowClear: true,
-                language: { noResults: () => 'Part number tidak ditemukan.', removeAllItems: () => 'Hapus pilihan' } })
-                .on('change', () => { updateCapacity(); validate(part); })
-                .on('select2:open', () => window.jQuery('.select2-search__field').attr('aria-label', 'Cari part number'));
-            part.parentElement.querySelector('.select2-selection')?.setAttribute('aria-labelledby', 'partNumberLabel select2-partNumberSelect-container');
-        }
         updateCapacity();
         requestForm.addEventListener('submit', event => {
             event.preventDefault();
@@ -131,7 +119,7 @@
             errorSummary.classList.toggle('d-none', invalid.length === 0);
             if (invalid.length) {
                 errorSummary.textContent = 'Request belum dikirim. Periksa field yang ditandai.';
-                if (invalid[0] === part && window.jQuery?.fn?.select2) window.jQuery(part).select2('open');
+                if (window.WarehouseDataSelect) window.WarehouseDataSelect.focus(invalid[0]);
                 else invalid[0].focus();
                 return;
             }

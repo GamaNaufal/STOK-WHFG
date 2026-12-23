@@ -128,7 +128,7 @@
                 <div class="plan-panel-body plan-fields">
                     <div>
                         <label class="form-label" for="plan-revision-pallet">Pallet untuk Kebutuhan Tambahan</label>
-                        <select id="plan-revision-pallet" name="additional_pallet_id" class="form-select">
+                        <select data-search-select id="plan-revision-pallet" name="additional_pallet_id" class="form-select">
                             <option value="">Ikuti Pembagian Pallet</option>
                             @foreach($finalPallets as $pallet)
                                 <option value="{{ $pallet->id }}" @selected((string) old('additional_pallet_id') === (string) $pallet->id)>Pallet {{ $pallet->position }} · {{ $pallet->location_code }}</option>

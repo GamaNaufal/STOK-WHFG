@@ -1457,7 +1457,7 @@
                         <p>Box dari pallet <strong>${sourcePallets}</strong> akan dikembalikan ke <strong>satu pallet baru</strong>.</p>
                     </div>
                     <label for="redo-consolidated-location" class="delivery-redo-label">Lokasi kosong tujuan</label>
-                    <select id="redo-consolidated-location" class="form-select" aria-describedby="redo-consolidated-help" required>
+                    <select data-search-select id="redo-consolidated-location" class="form-select" aria-describedby="redo-consolidated-help" required>
                         <option value="">Pilih lokasi kosong...</option>${options}
                     </select>
                     <p id="redo-consolidated-help" class="delivery-redo-hint">Pilih satu lokasi untuk seluruh box. Lokasi diperiksa ulang saat Redo dijalankan.</p>
@@ -1471,7 +1471,11 @@
                 width: '640px',
                 customClass: { popup: 'delivery-redo-dialog' },
                 focusConfirm: false,
-                didOpen: () => document.getElementById('redo-consolidated-location')?.focus(),
+                didOpen: () => {
+                    const location = document.getElementById('redo-consolidated-location');
+                    if (window.WarehouseDataSelect) window.WarehouseDataSelect.focus(location);
+                    else location?.focus();
+                },
                 preConfirm: () => {
                     const code = (document.getElementById('redo-consolidated-location')?.value || '').trim().toUpperCase();
                     if (!code) {

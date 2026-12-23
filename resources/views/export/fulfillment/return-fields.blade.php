@@ -1,6 +1,6 @@
 @if($returns->isNotEmpty())
     <label class="form-label" for="return-destination">Tujuan pengembalian stok cadangan</label>
-    <select id="return-destination" name="destination" class="form-select" required>
+    <select data-search-select id="return-destination" name="destination" class="form-select" required>
         <option value="">Pilih pallet existing atau lokasi kosong</option>
         <optgroup label="Lokasi kosong">
             @foreach($locations as $location)

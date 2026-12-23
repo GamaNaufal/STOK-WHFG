@@ -26,7 +26,7 @@
             <div><h2 id="stock-readiness-title">Stok dan Kesiapan Customer</h2><p>Pilih customer untuk melihat reservasi stok dan stok yang terikat delivery-nya.</p></div>
             <div class="stock-customer-select">
                 <label class="form-label" for="stock-customer">Customer</label>
-                <select class="form-select" id="stock-customer" name="customer" form="export-stock-filters" aria-controls="stock-customer-readiness export-stock-results">
+                <select data-search-select class="form-select" id="stock-customer" name="customer" form="export-stock-filters" aria-controls="stock-customer-readiness export-stock-results">
                     <option value="">Semua customer</option>
                     @foreach($customers as $key => $name)
                         <option value="{{ $key }}" @selected((string) $key === $customer)>{{ $name }}</option>
@@ -96,7 +96,7 @@
                 <div class="stock-select-field stock-location-field">
                     <label class="visually-hidden" for="stock-location">Lokasi fisik</label>
                     <i class="bi bi-geo-alt" aria-hidden="true"></i>
-                    <select class="form-select" id="stock-location" name="location_id" aria-controls="export-stock-results">
+                    <select data-search-select class="form-select" id="stock-location" name="location_id" aria-controls="export-stock-results">
                         <option value="">Semua lokasi</option>
                         @foreach($filterLocations as $location)<option value="{{ $location->id }}" @selected($filters['location_id']===$location->id)>{{ $location->code }}</option>@endforeach
                     </select>

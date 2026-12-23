@@ -23,7 +23,7 @@
             <label class="form-label" for="history-export-use">Pilih riwayat penggunaan ID Box</label>
             <p class="plan-help" id="history-export-use-help">Nomor ini pernah digunakan kembali. Setiap pilihan memiliki penerimaan dan transaksi yang terpisah.</p>
             <div class="receiving-field-action">
-                <select class="form-select" name="box_id" id="history-export-use" aria-describedby="history-export-use-help">
+                <select data-search-select class="form-select" name="box_id" id="history-export-use" aria-describedby="history-export-use-help">
                     @foreach($uses as $use)
                         <option value="{{ $use->id }}" @selected($use->id === $box->id)>Penggunaan {{ $use->identity_cycle }} · {{ $use->part_number }} · {{ $use->pcs_quantity }} PCS · {{ $use->created_at?->format('d/m/Y H:i') }}{{ $use->trashed() ? ' · Diarsipkan' : '' }}</option>
                     @endforeach

@@ -1,5 +1,3 @@
-<script src="{{ asset('vendor/jquery-3.7.1/dist/jquery.min.js') }}"></script>
-<script src="{{ asset('vendor/select2-4.1.0-rc.0/dist/js/select2.min.js') }}"></script>
 <script>
     const bootstrapDataEl = document.getElementById('stockViewBootstrap');
     let bootstrapData = {};
@@ -42,7 +40,6 @@
     let currentPalletDetailData = null;
     let pendingHighlightBoxId = null;
     let hasAutoOpenedDirectBox = false;
-    let editPartSelectEnhanced = false;
     let pendingDeleteAction = null;
     let deleting = false;
     let editing = false;
@@ -545,35 +542,6 @@
         if (editBoxModalEl.classList.contains('show')) alertEl.focus();
     }
 
-    function initEditPartSelect() {
-        const selectEl = document.getElementById('editPartNumber');
-        if (!selectEl || !window.jQuery || !window.jQuery.fn || !window.jQuery.fn.select2) {
-            return;
-        }
-
-        if (!editPartSelectEnhanced) {
-            window.jQuery(selectEl).select2({
-                width: '100%',
-                placeholder: 'Pilih Part Number',
-                minimumResultsForSearch: 0,
-                language: { noResults: () => 'Part number tidak ditemukan.' },
-                dropdownParent: window.jQuery('#editBoxModal')
-            });
-            window.jQuery(selectEl).on('select2:open', () => {
-                window.jQuery('#editBoxModal .select2-search__field')
-                    .attr('aria-label', 'Cari part number')
-                    .off('keydown.stockEdit')
-                    .on('keydown.stockEdit', event => {
-                        if (event.key === 'Escape') {
-                            event.stopPropagation();
-                            window.jQuery(selectEl).select2('close');
-                        }
-                    });
-            });
-            editPartSelectEnhanced = true;
-        }
-    }
-
     const hasSearchUi = searchInput && searchDropdown && searchForm;
 
     function loadSearchSuggestions(searchTerm) {
@@ -893,7 +861,6 @@
     function openEditBoxModal(dataset) {
         if (!editBoxModal) return;
         hideEditBoxInlineAlert();
-        initEditPartSelect();
 
         const initialStoredAt = parseDisplayDateToInputValue(dataset.storedAt || '');
         document.getElementById('editBoxId').value = dataset.boxId || '';
@@ -903,17 +870,11 @@
         if (partSelect) {
             const incomingPartNumber = (dataset.partNumber || '').trim();
             partSelect.value = incomingPartNumber;
-            if (editPartSelectEnhanced && window.jQuery) {
-                window.jQuery(partSelect).val(incomingPartNumber).trigger('change.select2');
-            }
-
             if (incomingPartNumber && !masterParts.includes(incomingPartNumber)) {
                 partSelect.value = '';
-                if (editPartSelectEnhanced && window.jQuery) {
-                    window.jQuery(partSelect).val('').trigger('change.select2');
-                }
                 showEditBoxInlineAlert('Part lama tidak ditemukan di master part. Silakan pilih part yang valid dari daftar.', 'warning');
             }
+            window.WarehouseDataSelect?.refresh(partSelect);
         }
 
         document.getElementById('editPcsQuantity').value = dataset.pcsQuantity || '';
@@ -1192,7 +1153,6 @@
         if (hasSearchUi && searchInput.value) {
             loadSearchSuggestions(searchInput.value);
         }
-        initEditPartSelect();
 
         const shouldAutoOpenDirectBox = (
             viewMode === 'part'

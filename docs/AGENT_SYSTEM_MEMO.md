@@ -1560,6 +1560,11 @@ Pengumuman delivery Lokal dan Ekspor, 5 November 2026
   Pemilih Nonaktif menampilkan pengumuman yang dinonaktifkan, termasuk pada
   halaman berikutnya. Pengumuman yang masih aktif dengan kuota habis atau
   teralokasi tetap memakai label kuota yang sesuai di tampilan Aktif.
+- Sejak 23 Desember 2026, antrean persetujuan PPC menampilkan Keterangan
+  khusus pada request Sales yang masih `pending`. Pratinjau mencocokkan
+  customer dan part, serta hanya menampilkan pengumuman aktif dengan sisa
+  kuota. Pratinjau bersifat baca saja. Alokasi dan riwayat penayangan
+  operasional tetap mengikuti proses delivery yang sudah ada.
 - Migration 2026_11_05_000005 dijalankan di MySQL development lokal.
   Regresi 623 tes Laravel lulus. Tes fitur pengumuman dan verifikasi
   Chrome mencakup kuota bersama, picking Lokal, penyelesaian Ekspor,

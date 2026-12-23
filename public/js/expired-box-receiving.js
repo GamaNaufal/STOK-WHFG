@@ -93,7 +93,12 @@
     const add = () => {
         if (submitting) return;
         const number = input.value.trim();
-        if (!group.value) { inform('Pilih kelompok part dan PCS terlebih dahulu.', 'ng'); group.focus(); return; }
+        if (!group.value) {
+            inform('Pilih kelompok part dan PCS terlebih dahulu.', 'ng');
+            if (window.WarehouseDataSelect) window.WarehouseDataSelect.focus(group);
+            else group.focus();
+            return;
+        }
         if (!/^[0-9]{8}$/.test(number)) { inform('NG · ID Box harus tepat 8 angka.', 'ng'); input.select(); return; }
         if (rows().some(row => row.dataset.stagedBox === number)) { inform(`${number} sudah ada di daftar scan.`, 'ng'); input.select(); return; }
         if (rows().length >= Math.min(remaining(), 50)) { inform('Jumlah scan sudah mencapai sisa kelompok ini. Periksa daftar atau muat ulang transaksi.', 'ng'); input.select(); return; }

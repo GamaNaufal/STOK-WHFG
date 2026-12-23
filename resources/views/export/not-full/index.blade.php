@@ -28,7 +28,7 @@
                     <input type="hidden" name="scope" value="export">
                     <div class="col-md-8">
                         <label for="nf-delivery" class="form-label">Rencana delivery (RD)</label>
-                        <select name="delivery_id" id="nf-delivery" class="form-select" required @disabled($deliveries->isEmpty())>
+                        <select data-search-select name="delivery_id" id="nf-delivery" class="form-select" required @disabled($deliveries->isEmpty())>
                             <option value="">Pilih RD</option>
                             @foreach($deliveries as $option)
                                 <option value="{{ $option->id }}" @selected($delivery?->id === $option->id)>

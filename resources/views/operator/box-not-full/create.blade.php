@@ -3,7 +3,6 @@
 @section('title', 'Box Not Full - Warehouse FG Yamato')
 
 @section('styles')
-    <link href="{{ asset('vendor/select2-4.1.0-rc.0/dist/css/select2.min.css') }}" rel="stylesheet" />
     <link rel="stylesheet" href="{{ asset('css/not-full.css') }}">
     <link rel="stylesheet" href="{{ asset('css/pages/warehouse-scope-switch.css') }}?v={{ filemtime(public_path('css/pages/warehouse-scope-switch.css')) }}">
 @endsection
@@ -52,7 +51,7 @@
                             </div>
                             <div class="col-md-6">
                                 <label id="partNumberLabel" for="partNumberSelect" class="form-label fw-bold">No Part</label>
-                                <select name="part_number" id="partNumberSelect" class="form-select" required>
+                                <select data-search-select name="part_number" id="partNumberSelect" class="form-select" required>
                                     <option value="">Pilih No Part</option>
                                     @foreach($partNumbers as $part)
                                         <option value="{{ $part->part_number }}" data-fixed="{{ $part->qty_box }}" {{ old('part_number') === $part->part_number ? 'selected' : '' }}>
@@ -72,7 +71,7 @@
                             </div>
                             <div class="col-md-6">
                                 <label for="deliveryOrder" class="form-label fw-bold">Delivery Wajib</label>
-                                <select id="deliveryOrder" name="delivery_order_id" class="form-select" required>
+                                <select data-search-select id="deliveryOrder" name="delivery_order_id" class="form-select" required>
                                     <option value="">Pilih jadwal delivery</option>
                                     @foreach($deliveryOrders as $order)
                                         <option value="{{ $order->id }}" {{ (string) old('delivery_order_id') === (string) $order->id ? 'selected' : '' }}>
@@ -119,7 +118,7 @@
                         <div class="row g-3" id="palletTargetSection">
                             <div class="col-md-12">
                                 <label for="targetPalletId" class="form-label fw-bold">Pilih Pallet</label>
-                                <select id="targetPalletId" name="target_pallet_id" class="form-select" required>
+                                <select data-search-select id="targetPalletId" name="target_pallet_id" class="form-select" required>
                                     <option value="">Pilih pallet</option>
                                     @foreach($pallets as $pallet)
                                         <option value="{{ $pallet->id }}" {{ (string) old('target_pallet_id') === (string) $pallet->id ? 'selected' : '' }}>
@@ -136,7 +135,7 @@
                         <div class="row g-3" id="locationTargetSection" style="display:none;">
                             <div class="col-md-12">
                                 <label for="targetLocationId" class="form-label fw-bold">Pilih Lokasi</label>
-                                <select id="targetLocationId" name="target_location_id" class="form-select">
+                                <select data-search-select id="targetLocationId" name="target_location_id" class="form-select">
                                     <option value="">Pilih lokasi kosong</option>
                                     @foreach($locations as $location)
                                         <option value="{{ $location->id }}" {{ (string) old('target_location_id') === (string) $location->id ? 'selected' : '' }}>
@@ -205,7 +204,5 @@
 @endsection
 
 @section('scripts')
-    <script src="{{ asset('vendor/jquery-3.7.1/dist/jquery.min.js') }}"></script>
-    <script src="{{ asset('vendor/select2-4.1.0-rc.0/dist/js/select2.min.js') }}"></script>
 <script src="{{ asset('js/pages/not-full.js') }}?v={{ filemtime(public_path('js/pages/not-full.js')) }}"></script>
 @endsection

@@ -45,7 +45,7 @@
                         @if($requiresReturn && $canMove)
                             <div class="my-3">
                                 <label for="legacy-review-destination" class="form-label">Tujuan Pengembalian, Jika Melepas Box</label>
-                                <select id="legacy-review-destination" class="form-select" name="destination">
+                                <select data-search-select id="legacy-review-destination" class="form-select" name="destination">
                                     <option value="">Pilih tujuan</option>
                                     @foreach($pallets->whereNull('export_planned_pallet_id') as $pallet)
                                         <option value="pallet:{{ $pallet->id }}" @selected(old('destination') === 'pallet:'.$pallet->id)>{{ $pallet->number }} · {{ $pallet->location_code }}</option>

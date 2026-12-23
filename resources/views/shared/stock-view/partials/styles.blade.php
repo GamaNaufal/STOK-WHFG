@@ -96,22 +96,4 @@
         font-size: 0.95rem;
     }
 
-    .select2-container {
-        width: 100% !important;
-    }
-
-    .select2-container--default .select2-selection--single {
-        height: calc(1.5em + .75rem + 2px);
-        border: 1px solid #ced4da;
-        border-radius: .375rem;
-    }
-
-    .select2-container--default .select2-selection--single .select2-selection__rendered {
-        line-height: calc(1.5em + .75rem);
-        padding-left: .75rem;
-    }
-
-    .select2-container--default .select2-selection--single .select2-selection__arrow {
-        height: calc(1.5em + .75rem + 2px);
-    }
 </style>

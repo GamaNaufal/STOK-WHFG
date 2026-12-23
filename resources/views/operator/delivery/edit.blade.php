@@ -3,7 +3,6 @@
 @section('title', 'Koreksi Delivery Order')
 
 @section('styles')
-<link href="{{ asset('vendor/select2-4.1.0-rc.0/dist/css/select2.min.css') }}" rel="stylesheet">
 <link rel="stylesheet" href="{{ asset('css/pages/sales-delivery-order.css') }}">
 @endsection
 
@@ -64,7 +63,5 @@
 @endsection
 
 @section('scripts')
-<script src="{{ asset('vendor/jquery-3.7.1/dist/jquery.min.js') }}"></script>
-<script src="{{ asset('vendor/select2-4.1.0-rc.0/dist/js/select2.min.js') }}"></script>
-<script src="{{ asset('js/pages/sales-delivery-order.js') }}"></script>
+<script src="{{ asset('js/pages/sales-delivery-order.js') }}?v={{ filemtime(public_path('js/pages/sales-delivery-order.js')) }}"></script>
 @endsection

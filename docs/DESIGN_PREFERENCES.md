@@ -40,6 +40,15 @@ Aturan khusus halaman harus memakai token ini atau menjelaskan pengecualiannya.
 Verifikasi perubahan dengan data kosong/berisi, keyboard, desktop, viewport
 ponsel, dan tes regresi relevan. Bedakan simulasi browser dari perangkat nyata.
 
+## Pemilihan data — 23 Desember 2026
+
+Field pemilihan data seperti lokasi, pallet, customer, part, delivery, dan
+petugas memakai input pencarian dengan rekomendasi. Saat dibuka tanpa ketikan,
+seluruh pilihan yang tersedia untuk field ditampilkan. Ketikan menyaring
+hasil, dan pilihan dikonfirmasi dengan klik, sentuh, atau keyboard. Opsi yang
+dikunci aturan bisnis tetap ditandai dan tidak dapat dipilih. Filter kategori
+singkat seperti Status dan Urutan mempertahankan kontrol sebelumnya.
+
 ## Dashboard analitik — 3 November 2026
 
 Pengguna meminta dashboard Admin Utama/Supervisi lebih hidup dan interaktif.

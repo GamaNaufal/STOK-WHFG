@@ -1,7 +1,6 @@
 @extends('shared.layouts.app')
 
 @section('styles')
-    <link href="{{ asset('vendor/select2-4.1.0-rc.0/dist/css/select2.min.css') }}" rel="stylesheet" />
     <style>
         .delivery-page {
             background: linear-gradient(135deg, #f5f7fa 0%, #e8eef5 100%);
@@ -236,22 +235,6 @@
             margin-bottom: 0.5rem;
         }
         
-        .select2-container--default .select2-selection--single {
-            border: 1.5px solid #e5e9f0;
-            border-radius: 8px;
-            height: auto;
-            padding: 0.375rem 0;
-        }
-        
-        .select2-container--default .select2-selection--single .select2-selection__rendered {
-            padding: 0.5rem 1rem;
-            color: #374151;
-        }
-        
-        .select2-dropdown {
-            border-radius: 8px;
-            border: 1.5px solid #e5e9f0;
-        }
     </style>
     <link rel="stylesheet" href="{{ asset('css/pages/sales-delivery-order.css') }}">
 @endsection
@@ -409,7 +392,5 @@
 @endsection
 
 @section('scripts')
-    <script src="{{ asset('vendor/jquery-3.7.1/dist/jquery.min.js') }}"></script>
-    <script src="{{ asset('vendor/select2-4.1.0-rc.0/dist/js/select2.min.js') }}"></script>
-    <script src="{{ asset('js/pages/sales-delivery-order.js') }}"></script>
+    <script src="{{ asset('js/pages/sales-delivery-order.js') }}?v={{ filemtime(public_path('js/pages/sales-delivery-order.js')) }}"></script>
 @endsection

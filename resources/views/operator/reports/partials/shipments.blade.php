@@ -42,7 +42,7 @@
                 <div><label class="form-label" for="shipment-{{ $key }}">{{ $label }}</label><input class="form-control" id="shipment-{{ $key }}" name="{{ $key }}" type="{{ str_ends_with($key,'date')?'date':'search' }}" value="{{ $filters[$key] }}" maxlength="{{ $key==='customer_name'?150:100 }}" autocomplete="off"></div>
             @endforeach
             <div><label class="form-label" for="shipment-status">Status</label><select class="form-select" id="shipment-status" name="status"><option value="">Semua status</option>@foreach($statuses as $value=>$label)<option value="{{ $value }}" @selected($filters['status']===$value)>{{ $label }}</option>@endforeach</select></div>
-            <div><label class="form-label" for="shipment-operator">Operator tercatat</label><select class="form-select" id="shipment-operator" name="user_id"><option value="">Semua operator</option>@foreach($users as $user)<option value="{{ $user->id }}" @selected((string)$filters['user_id']===(string)$user->id)>{{ $user->name }}</option>@endforeach</select></div>
+            <div><label class="form-label" for="shipment-operator">Operator tercatat</label><select data-search-select class="form-select" id="shipment-operator" name="user_id"><option value="">Semua operator</option>@foreach($users as $user)<option value="{{ $user->id }}" @selected((string)$filters['user_id']===(string)$user->id)>{{ $user->name }}</option>@endforeach</select></div>
             <div class="plan-inline-actions"><button type="submit" class="btn btn-primary">Terapkan</button><a data-report-reset class="btn btn-outline-secondary" href="{{ route('reports.withdrawal', ['scope'=>$filters['scope']]) }}">Atur ulang</a></div>
         </form>
     </section>

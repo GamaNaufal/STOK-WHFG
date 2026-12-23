@@ -67,7 +67,7 @@
             </div>
             <div class="stock-input-report-field">
                 <label for="stock-input-report-location" class="form-label">Lokasi gudang</label>
-                <select id="stock-input-report-location" class="form-select" name="warehouse_location">
+                <select data-search-select id="stock-input-report-location" class="form-select" name="warehouse_location">
                     <option value="">Semua lokasi</option>
                     @foreach($locations as $location)
                         <option value="{{ $location }}" {{ $filters['warehouse_location'] === $location ? 'selected' : '' }}>

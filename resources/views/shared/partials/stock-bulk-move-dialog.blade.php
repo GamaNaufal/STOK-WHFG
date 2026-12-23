@@ -9,7 +9,7 @@
     </form>
     <form data-bulk-move-review class="mt-3">
         <label for="stock-bulk-move-target" class="form-label">Pallet tujuan</label>
-        <select class="form-select" id="stock-bulk-move-target" data-bulk-move-target required></select>
+        <select data-search-select class="form-select" id="stock-bulk-move-target" data-bulk-move-target required></select>
         <p class="form-text mb-2" role="status" data-bulk-move-search-status></p>
         <button type="submit" class="btn btn-primary" data-bulk-move-preview disabled>Tinjau Pemindahan</button>
     </form>

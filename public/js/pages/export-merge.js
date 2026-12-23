@@ -5,7 +5,6 @@
         const checks = [...form.querySelectorAll('.merge-source-check')];
         const rows = [...form.querySelectorAll('[data-merge-source]')];
         const search = document.getElementById('merge-search');
-        const locationSearch = document.getElementById('merge-location-search');
         const select = document.getElementById('merge-location');
         const options = [...select.options];
         const update = () => {
@@ -21,7 +20,6 @@
             options.forEach(option => {
                 const available = option.dataset.available === '1' || selected.has(option.dataset.source);
                 option.disabled = !available;
-                option.hidden = !(option.dataset.code || '').includes(locationSearch.value.trim().toLowerCase());
                 if (option.selected && !available) select.selectedIndex = -1;
             });
         };
@@ -31,7 +29,6 @@
             document.getElementById('merge-no-match').hidden = !rows.length || rows.some(row => !row.hidden);
         });
         checks.forEach(check => check.addEventListener('change', update));
-        locationSearch.addEventListener('input', update);
         update();
     }
     document.querySelectorAll('[data-merge-confirm]').forEach(confirmForm => {

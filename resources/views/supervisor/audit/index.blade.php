@@ -153,7 +153,7 @@
             </div>
             <div class="audit-filter-field">
                 <label for="audit-user" class="form-label">Petugas</label>
-                <select id="audit-user" class="form-select" name="user_id">
+                <select data-search-select id="audit-user" class="form-select" name="user_id">
                     <option value="">Semua petugas</option>
                     @foreach($users as $user)
                         <option value="{{ $user->id }}" {{ $filters['user_id'] == $user->id ? 'selected' : '' }}>

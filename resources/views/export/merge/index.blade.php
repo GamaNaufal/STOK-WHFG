@@ -36,8 +36,8 @@
             </tbody></table></div>
         </section>
         <section class="plan-panel"><div class="plan-panel-heading"><h2>2. Tentukan hasil merge</h2></div><div class="plan-panel-body">
-            <div class="row g-4"><div class="col-lg-5"><label for="merge-location-search" class="form-label">Cari lokasi tujuan</label><input type="search" id="merge-location-search" class="form-control mb-2" placeholder="Ketik kode lokasi…" aria-controls="merge-location"><label for="merge-location" class="form-label">Lokasi tujuan</label><select id="merge-location" class="form-select" name="location_id" required size="6">
-                @foreach($locations as $location)<option value="{{ $location->id }}" data-code="{{ mb_strtolower($location->code) }}" data-source="{{ $location->stockPallet?->id }}" data-available="{{ !$location->is_occupied && !$location->reservation ? '1':'0' }}" @selected((string)old('location_id')===(string)$location->id)>{{ $location->code }} · {{ !$location->is_occupied && !$location->reservation ? 'Kosong' : 'Terisi / direservasi' }}</option>@endforeach
+            <div class="row g-4"><div class="col-lg-5"><label for="merge-location" class="form-label">Lokasi tujuan</label><select data-search-select id="merge-location" class="form-select" name="location_id" required size="6">
+                @foreach($locations as $location)<option value="{{ $location->id }}" data-source="{{ $location->stockPallet?->id }}" data-available="{{ !$location->is_occupied && !$location->reservation ? '1':'0' }}" @selected((string)old('location_id')===(string)$location->id)>{{ $location->code }} · {{ !$location->is_occupied && !$location->reservation ? 'Kosong' : 'Terisi / direservasi' }}</option>@endforeach
             </select><p class="plan-help mt-2">Pilih lokasi salah satu pallet sumber atau lokasi ekspor kosong. Lokasi lain tidak dapat dipilih.</p></div>
             <div class="col-lg-7" id="merge-box-limit-field" hidden>
                 <label class="form-label" for="merge-box-limit">Maksimal box pallet hasil <span class="text-muted fw-normal">(opsional)</span></label>

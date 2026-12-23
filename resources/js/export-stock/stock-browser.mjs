@@ -117,6 +117,7 @@ export function initStockBrowser({documentRef = globalThis.document, windowRef =
             let value = params.get(name) ?? (name === 'mode' ? 'box' : '');
             if (name === 'status' && ['pending', 'reserved'].includes(value)) value = 'spare';
             field.value = value;
+            windowRef.WarehouseDataSelect?.refresh(field);
         }
         syncPartFilter();
     };

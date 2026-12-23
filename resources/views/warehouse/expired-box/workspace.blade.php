@@ -21,7 +21,7 @@
     <input type="hidden" name="tab" value="{{ $tab }}">
     <label class="visually-hidden" for="expired-search">Cari nomor part, ID Box, pallet, lokasi atau transaksi</label>
     <input id="expired-search" name="search" class="form-control" type="search" value="{{ $search }}" placeholder="Cari nomor part, ID Box, pallet, lokasi atau transaksi" autocomplete="off">
-    @if(in_array($tab, ['expired', 'warning']))<label class="visually-hidden" for="expired-location">Lokasi</label><select id="expired-location" class="form-select" name="location_id"><option value="">Semua lokasi</option>@foreach($locations as $location)<option value="{{ $location->id }}" @selected((string) request('location_id') === (string) $location->id)>{{ $location->code }}</option>@endforeach</select>@endif
+    @if(in_array($tab, ['expired', 'warning']))<label class="visually-hidden" for="expired-location">Lokasi</label><select data-search-select id="expired-location" class="form-select" name="location_id"><option value="">Semua lokasi</option>@foreach($locations as $location)<option value="{{ $location->id }}" @selected((string) request('location_id') === (string) $location->id)>{{ $location->code }}</option>@endforeach</select>@endif
     <noscript><button type="submit" class="btn btn-outline-primary">Terapkan</button></noscript>
 </form>
 <p class="expired-workspace-feedback" data-expired-feedback role="status" aria-live="polite"></p>

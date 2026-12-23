@@ -4,7 +4,7 @@
     <div class="col-12"><strong>{{ $delivery->plan_code }} · {{ $delivery->customer_name }}</strong></div>
     <div class="col-md-6">
         <label for="nf-pallet" class="form-label">Pallet tujuan</label>
-        <select id="nf-pallet" name="pallet_id" class="form-select" required>
+        <select data-search-select id="nf-pallet" name="pallet_id" class="form-select" required>
             <option value="">Pilih pallet terkonfirmasi</option>
             @foreach($pallets as $pallet)
                 <option value="{{ $pallet->id }}" @selected((string) old('pallet_id') === (string) $pallet->id)>

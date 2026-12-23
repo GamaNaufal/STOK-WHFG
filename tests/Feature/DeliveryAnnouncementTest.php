@@ -48,10 +48,17 @@ class DeliveryAnnouncementTest extends TestCase
         return DeliveryAnnouncement::latest('id')->firstOrFail();
     }
 
-    private function local(string $customer = 'eUrOnAk', ?string $part = null): DeliveryOrder
+    private function pendingLocal(string $customer = 'eUrOnAk', ?string $part = null): DeliveryOrder
     {
         $order = DeliveryOrder::create(['sales_user_id' => User::factory()->create(['role' => 'sales'])->id, 'customer_name' => $customer, 'delivery_date' => now()->addDays(3), 'status' => 'pending']);
         $order->items()->create(['part_number' => $part ?? $this->part->part_number, 'quantity' => 30, 'fulfilled_quantity' => 0]);
+
+        return $order;
+    }
+
+    private function local(string $customer = 'eUrOnAk', ?string $part = null): DeliveryOrder
+    {
+        $order = $this->pendingLocal($customer, $part);
         $this->actingAs(User::factory()->create(['role' => 'ppc']))->post(route('delivery.status', $order), [
             'status' => 'approved', 'notes' => 'Persetujuan test',
         ])->assertRedirect()->assertSessionHasNoErrors();
@@ -90,6 +97,41 @@ class DeliveryAnnouncementTest extends TestCase
         $picking->start($palletId, $commitment->allocation_notice_id, $picking->startFingerprint($rows), $this->exporter);
         $picking->beginVerification($palletId, $commitment->allocation_notice_id, $picking->startFingerprint($rows), $this->exporter);
         return $service->place($box->id, ['revision' => $box->revision, 'request_token' => (string) Str::uuid()], $this->exporter);
+    }
+
+    public function test_ppc_sees_matching_announcements_only_while_quota_is_available(): void
+    {
+        $deliveryRule = $this->rule('delivery', 1);
+        $boxRule = $this->rule('box', 1);
+        $boxRule->update(['message' => 'Beri label pada box terpilih']);
+        $deliveryRule->replicate()->fill(['enabled' => false, 'message' => 'Instruksi nonaktif'])->save();
+
+        $order = $this->pendingLocal();
+        $this->pendingLocal(part: strtolower($this->part->part_number));
+        $this->pendingLocal('OTHER');
+        $this->pendingLocal(part: 'STICKER-B');
+
+        $this->actingAs(User::factory()->create(['role' => 'ppc']));
+        $queue = route('delivery.approvals');
+        $response = $this->get($queue)->assertOk()
+            ->assertSee('Kuota belum dialokasikan untuk order ini.')
+            ->assertDontSee('Instruksi nonaktif');
+        $this->assertSame(2, substr_count($response->getContent(), $deliveryRule->message));
+        $this->assertSame(2, substr_count($response->getContent(), $boxRule->message));
+        $this->assertDatabaseCount('delivery_announcement_targets', 0);
+        $this->assertDatabaseCount('delivery_announcement_impressions', 0);
+
+        $this->post(route('delivery.status', $order), ['status' => 'approved', 'notes' => 'Persetujuan test'])
+            ->assertRedirect()->assertSessionHasNoErrors();
+        $this->assertSame(['used' => 1, 'reserved' => 0, 'remaining' => 0], $deliveryRule->fresh('targets')->usage());
+        $response = $this->get($queue)->assertOk()->assertDontSee($deliveryRule->message);
+        $this->assertSame(1, substr_count($response->getContent(), $boxRule->message));
+
+        Box::create(['box_number' => '71001004', 'part_number' => $this->part->part_number,
+            'pcs_quantity' => 10, 'qr_code' => '71001004', 'user_id' => $this->admin->id, 'assigned_delivery_order_id' => $order->id]);
+        app(DeliveryAnnouncementService::class)->sync($order->refresh());
+        $this->assertSame(['used' => 0, 'reserved' => 1, 'remaining' => 0], $boxRule->fresh('targets')->usage());
+        $this->get($queue)->assertOk()->assertDontSee('Keterangan khusus')->assertDontSee($boxRule->message);
     }
 
     public function test_approval_and_finalization_share_delivery_quota_and_cancellation_refunds_it(): void

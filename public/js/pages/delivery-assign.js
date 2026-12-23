@@ -149,6 +149,7 @@
         }
 
         deliveryOrderSelect.value = String(draft.orderId);
+        window.WarehouseDataSelect?.refresh(deliveryOrderSelect);
         gateState.lastDeliveryOrderId = deliveryOrderSelect.value;
 
         const mode = draft.palletMode === "existing" ? "existing" : "new";
@@ -1144,7 +1145,10 @@
         if (selectedLocationId) selectedLocationId.value = "";
         if (selectedLocationCode) selectedLocationCode.value = "";
         if (newBoxNumberInput) newBoxNumberInput.value = "";
-        if (newBoxPartSelect) newBoxPartSelect.value = "";
+        if (newBoxPartSelect) {
+            newBoxPartSelect.value = "";
+            window.WarehouseDataSelect?.refresh(newBoxPartSelect);
+        }
         if (newBoxQtyInput) newBoxQtyInput.value = "";
         updateSummary();
         renderSelectedList();
@@ -1267,6 +1271,7 @@
         }
         if (newBoxPartSelect) {
             newBoxPartSelect.value = "";
+            window.WarehouseDataSelect?.refresh(newBoxPartSelect);
         }
         if (newBoxQtyInput) {
             newBoxQtyInput.value = "";
@@ -1773,6 +1778,7 @@
             if (hasSelections()) {
                 confirmDeliveryOrderChange(applyChange, () => {
                     deliveryOrderSelect.value = previousValue;
+                    window.WarehouseDataSelect?.refresh(deliveryOrderSelect);
                 });
                 return;
             }
