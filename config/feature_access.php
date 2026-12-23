@@ -121,18 +121,16 @@ $children['export_stock_export']['legacy_sources'] = ['export_stock_input', 'exp
 $children['dashboard_details']['requires'] = [];
 $children['dashboard_details']['legacy_always_roles'] = ['supervisi'];
 $children['dashboard_details']['roles'] = ['supervisi'];
+// Batch moves are granted explicitly, including for roles with legacy stock access.
+foreach (['stock_box_move_batch', 'export_stock_box_move_batch'] as $permission) {
+    $children[$permission]['roles'] = [];
+    unset($children[$permission]['legacy_parent']);
+}
 $config['features'] = $children + $config['features'];
 $config['lookups']['export.stock.index'] = ['export_stock_view'];
 $config['lookups']['export.stock.show'] = ['export_stock_view'];
 $config['lookups']['export.stock.pallet-boxes'] = ['export_stock_view'];
 $config['lookups']['export.stock.export'] = ['export_stock_export'];
-$config['features']['stock_box_move_batch'] = ['label' => 'Pindah Box Batch', 'group' => 'Warehouse', 'roles' => [], 'admin_only' => true,
-    'routes' => ['stock-view.box-move-batch-*', 'export.stock.box-move-batch-*']];
-foreach (['stock-view', 'export.stock'] as $stockRoute) {
-    foreach (['destinations', 'preview', 'confirm'] as $step) {
-        $config['lookups'][$stockRoute.'.box-move-batch-'.$step] = ['stock_box_move_batch'];
-    }
-}
 $config['lookups']['export.pallet-plans.edit'] = ['export_pallet_edit', 'export_pallet_finalize', 'export_pallet_reopen', 'export_fulfillment_revise'];
 $config['lookups']['export.pallet-plans.unconfirm'] = ['export_pallet_reopen'];
 $config['lookups']['export.pallet-plans.revise'] = ['export_fulfillment_revise'];

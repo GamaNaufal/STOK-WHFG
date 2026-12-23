@@ -45,7 +45,7 @@
     </section>
     @php
         $canDeleteBoxes = auth()->user()->canAccess('export_stock_delete_box');
-        $canMoveBoxes = auth()->user()->canAccess('stock_box_move_batch');
+        $canMoveBoxes = auth()->user()->canAccess('export_stock_box_move_batch');
     @endphp
     @if($canDeleteBoxes || $canMoveBoxes)
         @include('shared.partials.stock-bulk-delete-dialog', ['routePrefix' => 'export.stock.box-delete-batch', 'moveRoutePrefix' => 'export.stock.box-move-batch'])

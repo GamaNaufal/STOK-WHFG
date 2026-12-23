@@ -38,6 +38,6 @@ class StockBoxMoveBatchController extends Controller
 
     private function authorizeMove(Request $request): void
     {
-        abort_unless($request->user()->canAccess('stock_box_move_batch'), 403);
+        abort_unless($request->user()->canAccessRoute($request->route()->getName()), 403);
     }
 }

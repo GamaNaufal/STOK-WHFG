@@ -126,6 +126,7 @@ class GranularFeatureAccessTest extends TestCase
         $this->assertTrue($user->canAccess('export_stock_view'));
         $this->assertTrue($user->canAccess('export_stock_export'));
         $this->assertFalse($user->canAccess('export_stock_edit'));
+        $this->assertFalse($user->canAccess('export_stock_box_move_batch'));
         $user = $this->grant(['export_stock_manage'], 'admin_warehouse', 1);
         $this->assertTrue($user->canAccess('export_stock_view'));
         $this->assertTrue($user->canAccess('export_stock_edit'));

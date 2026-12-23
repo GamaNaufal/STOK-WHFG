@@ -288,8 +288,14 @@ Terakhir diverifikasi dari source code: 23 Desember 2026 (pembaruan inkremental)
   OpenPyXL pada data uji yang sama menghasilkan nilai sel identik di 12
   tab. Alur pembentukan file ini tidak membutuhkan migrasi.
 
-**Pindah Box Batch di Lihat Stok Lokal dan Ekspor, diperbarui 18 Desember 2026**
+**Pindah Box Batch di Lihat Stok Lokal dan Ekspor, diperbarui 23 Desember 2026**
 
+- Admin Utama dapat memberikan **Pindah Box Batch Lokal** dan **Pindah Box
+  Batch Ekspor** secara terpisah per peran melalui Administrasi > Hak Akses.
+  Tiap tindakan memerlukan akses lihat stok di lingkup yang sama. Izin
+  diberikan secara eksplisit, termasuk untuk peran dengan pengaturan lama.
+  Pencarian tujuan, tinjauan, dan konfirmasi memakai izin lingkup tersebut.
+  Verifikasi pemberian dan pencabutan izin lulus dalam 36 tes terkait.
 - Pilih Box di mode Box mendukung centang lintas halaman dan tempel daftar ID
   tanpa batas jumlah per batch di aplikasi. Pilihan yang sama tersedia
   untuk tindakan Pindahkan Box dan Tinjau Penghapusan, dengan dialog masing-masing.
@@ -301,7 +307,7 @@ Terakhir diverifikasi dari source code: 23 Desember 2026 (pembaruan inkremental)
   Di Lokal, pallet lama yang hanya memiliki ringkasan stok tanpa riwayat ID
   Box tidak dapat menjadi tujuan karena isi fisiknya belum terlacak per box.
   Tinjauan mengelompokkan ID box, nomor part, dan PCS menurut pallet asal.
-  Admin mengonfirmasi setelah semua box berada secara fisik di tujuan.
+  Pengguna berizin mengonfirmasi setelah semua box berada secara fisik di tujuan.
 - Server memeriksa ulang kondisi box, tujuan, dan penguncian saat konfirmasi.
   Perpindahan tersimpan sebagai satu transaksi, tanggal FIFO dipertahankan,
   dan lokasi pallet sumber yang kosong dilepas sesuai aturan stok.

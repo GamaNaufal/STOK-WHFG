@@ -167,7 +167,7 @@ class StockBoxMoveBatchTest extends TestCase
             ->assertSee('Pindah Box Batch Ekspor')->assertSee('2 box terkait');
     }
 
-    public function test_move_is_reserved_for_admin_utama_and_token_is_bound_to_actor_and_scope(): void
+    public function test_move_requires_a_grant_for_other_roles_and_token_is_bound_to_actor_and_scope(): void
     {
         $box = $this->localBox('00089301', $this->localPallet('L-AUTH'));
         $target = $this->localPallet('L-AUTH2');
@@ -182,6 +182,47 @@ class StockBoxMoveBatchTest extends TestCase
         $this->actingAs(User::factory()->create(['role' => 'export_operator']));
         $this->getJson(route('export.stock.box-move-batch-destinations'))->assertForbidden();
         $this->assertSame(0, $target->storedBoxes()->count());
+    }
+
+    public function test_admin_can_grant_and_revoke_batch_moves_independently_for_each_stock_scope(): void
+    {
+        $local = $this->localBox('00089311', $this->localPallet('MOVE-L-SOURCE'));
+        $localTarget = $this->localPallet('MOVE-L-TARGET');
+        $export = $this->exportBox('00089312', 'MOVE-E', 'MOVE-E-SOURCE', 1);
+        $exportTarget = $this->exportBox('00089313', 'MOVE-E', 'MOVE-E-TARGET', 2)->currentPallet;
+        $readPermissions = ['stock_view', 'export_stock_view'];
+        $localIndex = route('stock-view.index', ['view_mode' => 'box_id']);
+        $exportIndex = route('export.stock.index');
+
+        foreach ([
+            ['warehouse_operator', 'stock_box_move_batch', 'stock-view', $local, $localTarget, $localIndex, $exportIndex, 'export.stock'],
+            ['export_operator', 'export_stock_box_move_batch', 'export.stock', $export, $exportTarget, $exportIndex, $localIndex, 'stock-view'],
+        ] as [$role, $permission, $scope, $box, $target, $index, $otherIndex, $otherScope]) {
+            $this->actingAs($this->admin)->get(route('access.index', ['role' => $role]))->assertOk()
+                ->assertSee('Pindah Box Batch Lokal')->assertSee('Pindah Box Batch Ekspor');
+            $this->putJson(route('access.update'), ['role' => $role, 'permissions_version' => 2, 'permissions' => [$permission]])
+                ->assertUnprocessable()->assertJsonValidationErrors('permissions');
+            $this->put(route('access.update'), ['role' => $role, 'permissions_version' => 2, 'permissions' => [...$readPermissions, $permission]])
+                ->assertRedirect()->assertSessionHasNoErrors();
+
+            $operator = User::factory()->create(['role' => $role]);
+            $this->actingAs($operator)->get($index)->assertOk()->assertSee('Pindahkan Box')->assertDontSee('Tinjau Penghapusan');
+            $this->get($otherIndex)->assertOk()->assertDontSee('Pindahkan Box');
+            $this->getJson(route($otherScope.'.box-move-batch-destinations'))->assertForbidden();
+            $this->getJson(route($scope.'.box-move-batch-destinations'))->assertOk();
+            $this->postJson(route($scope.'.box-delete-batch-preview'), ['box_numbers' => [$box->box_number]])->assertForbidden();
+            $numbers = [$box->box_number];
+            $token = $this->review($scope, $numbers, $target->id)->assertOk()->json('token');
+            $this->confirm($scope, $token, $numbers)->assertOk()->assertJsonPath('count', 1);
+            $this->assertDatabaseHas('audit_logs', ['action' => 'box_moved_batch', 'user_id' => $operator->id]);
+
+            $this->actingAs($this->admin)->put(route('access.update'), [
+                'role' => $role, 'permissions_version' => 2, 'permissions' => $readPermissions,
+            ])->assertRedirect()->assertSessionHasNoErrors();
+            $this->actingAs($operator)->get($index)->assertOk()->assertDontSee('Pindahkan Box');
+            $this->review($scope, $numbers, $target->id)->assertForbidden();
+            $this->confirm($scope, $token, $numbers)->assertForbidden();
+        }
     }
 
     public function test_local_movement_accepts_more_than_one_query_chunk_as_one_batch(): void
