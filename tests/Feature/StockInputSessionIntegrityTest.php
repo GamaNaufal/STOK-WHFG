@@ -7,6 +7,7 @@ use App\Models\Pallet;
 use App\Models\PalletItem;
 use App\Models\PartSetting;
 use App\Models\MasterLocation;
+use App\Models\StockInput;
 use App\Models\StockLocation;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -420,5 +421,271 @@ class StockInputSessionIntegrityTest extends TestCase
         $this->assertDatabaseMissing('boxes', [
             'box_number' => '97060100',
         ]);
+    }
+
+    public function test_scan_endpoints_and_pallet_data_return_authoritative_expected_step(): void
+    {
+        $operator = User::factory()->create(['role' => 'warehouse_operator']);
+        $pallet = Pallet::create(['pallet_number' => 'PLT-SI-STEP']);
+        PartSetting::create([
+            'part_number' => 'P-SI-STEP',
+            'qty_box' => 10,
+        ]);
+
+        // Initially no pending_box -> scan-part asks for box with expected_step=barcode.
+        $this->actingAs($operator)
+            ->withSession([
+                'current_pallet_id' => $pallet->id,
+                'current_pallet_source' => 'new',
+            ])
+            ->postJson(route('stock-input.scan-part'), [
+                'part_number' => 'P-SI-STEP',
+            ])
+            ->assertStatus(400)
+            ->assertJson([
+                'success' => false,
+                'expected_step' => 'barcode',
+                'pending_box_number' => null,
+            ]);
+
+        // Valid barcode scan sets pending_box -> expected_step=part.
+        $this->actingAs($operator)
+            ->postJson(route('stock-input.scan-barcode'), [
+                'barcode' => '97070100',
+            ])
+            ->assertOk()
+            ->assertJson([
+                'success' => true,
+                'expected_step' => 'part',
+                'pending_box_number' => '97070100',
+            ]);
+
+        // Second barcode scan while pending keeps expected_step=part.
+        $this->actingAs($operator)
+            ->postJson(route('stock-input.scan-barcode'), [
+                'barcode' => '97070101',
+            ])
+            ->assertStatus(400)
+            ->assertJson([
+                'success' => false,
+                'expected_step' => 'part',
+                'pending_box_number' => '97070100',
+            ]);
+
+        // get-pallet-data restores expected_step=part after refresh.
+        $this->actingAs($operator)
+            ->getJson(route('stock-input.get-pallet-data'))
+            ->assertOk()
+            ->assertJson([
+                'success' => true,
+                'expected_step' => 'part',
+                'pending_box_number' => '97070100',
+            ]);
+
+        // Switching existing pallet while pending returns expected_step=part.
+        $existingPallet = Pallet::create(['pallet_number' => 'PLT-SI-STEP-EX']);
+        StockLocation::create([
+            'pallet_id' => $existingPallet->id,
+            'warehouse_location' => 'STEP-EX-1',
+            'stored_at' => now(),
+        ]);
+        $existingBox = Box::create([
+            'box_number' => '97070199',
+            'part_number' => 'P-SI-STEP',
+            'pcs_quantity' => 10,
+            'qty_box' => 10,
+            'qr_code' => '97070199|P-SI-STEP|10',
+            'user_id' => $operator->id,
+            'is_withdrawn' => false,
+            'expired_status' => 'active',
+        ]);
+        $existingPallet->boxes()->attach($existingBox->id);
+
+        $this->actingAs($operator)
+            ->postJson(route('stock-input.select-existing-pallet'), [
+                'pallet_id' => $existingPallet->id,
+            ])
+            ->assertStatus(422)
+            ->assertJson([
+                'success' => false,
+                'expected_step' => 'part',
+                'pending_box_number' => '97070100',
+            ]);
+
+        // Valid part scan clears pending_box -> expected_step=barcode.
+        $this->actingAs($operator)
+            ->postJson(route('stock-input.scan-part'), [
+                'part_number' => 'P-SI-STEP',
+            ])
+            ->assertOk()
+            ->assertJson([
+                'success' => true,
+                'expected_step' => 'barcode',
+                'pending_box_number' => null,
+            ]);
+
+        // get-pallet-data now reports expected_step=barcode.
+        $this->actingAs($operator)
+            ->getJson(route('stock-input.get-pallet-data'))
+            ->assertOk()
+            ->assertJson([
+                'success' => true,
+                'expected_step' => 'barcode',
+                'pending_box_number' => null,
+            ]);
+    }
+
+    public function test_pending_box_without_a_pallet_returns_to_box_scan(): void
+    {
+        $operator = User::factory()->create(['role' => 'warehouse_operator']);
+        PartSetting::create(['part_number' => 'P-SCAN-RESET', 'qty_box' => 10]);
+        $pending = ['box_number' => '97070300', 'box_id' => null, 'expected_cycle' => 0];
+
+        $this->actingAs($operator)->withSession(['pending_box' => $pending])
+            ->postJson(route('stock-input.scan-part'), ['part_number' => 'P-SCAN-RESET'])
+            ->assertStatus(400)->assertJsonPath('expected_step', 'barcode')
+            ->assertSessionMissing('pending_box');
+
+        $this->withSession(['pending_box' => $pending])
+            ->getJson(route('stock-input.get-pallet-data'))
+            ->assertOk()->assertJsonPath('expected_step', 'barcode')
+            ->assertSessionMissing('pending_box');
+    }
+
+    public function test_150_box_and_part_pairs_preserve_exact_stock_and_audit_mapping_on_save(): void
+    {
+        $this->actingAs(User::factory()->create(['role' => 'warehouse_operator']));
+        $location = MasterLocation::create(['code' => 'SI-150-LOCAL']);
+        $capacities = ['PART-150-A' => 10, 'PART-150-B' => 12];
+        foreach ($capacities as $part => $capacity) {
+            PartSetting::create(['part_number' => $part, 'qty_box' => $capacity]);
+        }
+
+        $expected = [];
+        for ($index = 1; $index <= 150; $index++) {
+            $number = sprintf('%08d', $index);
+            $part = $index % 2 === 1 ? 'PART-150-A' : 'PART-150-B';
+            $expected[$number] = ['part_number' => $part, 'pcs_quantity' => $capacities[$part]];
+
+            $scan = $this->postJson(route('stock-input.scan-barcode'), ['barcode' => $number])
+                ->assertOk()->assertJsonPath('expected_step', 'part')->assertJsonPath('pending_box_number', $number);
+            if ($index === 75) {
+                $this->postJson(route('stock-input.scan-part'), ['part_number' => 'UNKNOWN-150'])
+                    ->assertStatus(400)->assertJsonPath('expected_step', 'part');
+            }
+            $this->postJson(route('stock-input.scan-part'), ['part_number' => $part])
+                ->assertOk()->assertJsonPath('expected_step', 'barcode')->assertJsonPath('boxes_in_pallet', $index)
+                ->assertJsonPath('box_number', $number)->assertJsonPath('pcs_quantity', $capacities[$part]);
+        }
+
+        $this->postJson(route('stock-input.scan-barcode'), ['barcode' => '00000001'])
+            ->assertStatus(400)->assertJsonPath('expected_step', 'barcode');
+        $this->assertDatabaseCount('boxes', 0);
+        $this->assertDatabaseCount('stock_inputs', 0);
+
+        $palletId = $scan->json('pallet_id');
+        $save = $this->postJson(route('stock-input.store'), ['pallet_id' => $palletId, 'location_id' => $location->id])
+            ->assertOk()->assertJsonCount(150, 'box_ids')->assertSessionMissing('scanned_boxes');
+        $input = StockInput::findOrFail($save->json('stock_input_id'));
+        $this->assertEquals(150, $input->box_quantity);
+        $this->assertEquals(1650, $input->pcs_quantity);
+        $this->assertSame($expected, $input->boxes()->orderBy('box_number')->get()
+            ->mapWithKeys(fn (Box $box) => [$box->box_number => [
+                'part_number' => $box->part_number, 'pcs_quantity' => (int) $box->pcs_quantity,
+            ]])->all());
+        $this->assertDatabaseCount('pallet_boxes', 150);
+        foreach ($capacities as $part => $capacity) {
+            $this->assertDatabaseHas('pallet_items', ['pallet_id' => $palletId, 'part_number' => $part,
+                'box_quantity' => 75, 'pcs_quantity' => 75 * $capacity]);
+        }
+        $this->assertDatabaseHas('stock_locations', ['pallet_id' => $palletId, 'master_location_id' => $location->id]);
+        $this->assertDatabaseHas('audit_logs', ['type' => 'stock_input', 'action' => 'created', 'model_id' => $input->id]);
+    }
+
+    public function test_read_only_notices_endpoint_skips_session_write_when_unchanged(): void
+    {
+        $operator = User::factory()->create(['role' => 'warehouse_operator']);
+
+        $writes = 0;
+        $store = app('session')->driver();
+        $originalHandler = $store->getHandler();
+        $store->setHandler(new class($originalHandler, $writes) implements \SessionHandlerInterface
+        {
+            public function __construct(
+                private readonly \SessionHandlerInterface $inner,
+                private int &$writes,
+            ) {
+            }
+
+            public function open(string $path, string $name): bool
+            {
+                return $this->inner->open($path, $name);
+            }
+
+            public function close(): bool
+            {
+                return $this->inner->close();
+            }
+
+            public function read(string $id): string|false
+            {
+                return $this->inner->read($id);
+            }
+
+            public function write(string $id, string $data): bool
+            {
+                $this->writes++;
+
+                return $this->inner->write($id, $data);
+            }
+
+            public function destroy(string $id): bool
+            {
+                return $this->inner->destroy($id);
+            }
+
+            public function gc(int $max_lifetime): int|false
+            {
+                return $this->inner->gc($max_lifetime);
+            }
+        });
+
+        try {
+            $this->actingAs($operator)
+                ->withSession([
+                    'pending_box' => [
+                        'box_number' => '97070200',
+                        'box_id' => null,
+                        'expected_cycle' => 0,
+                    ],
+                ])
+                ->getJson(route('stock-opname-notices'))
+                ->assertOk();
+
+            $this->assertSame(0, $writes);
+
+            // Mutating route must still write through the restored handler.
+            $this->actingAs($operator)
+                ->postJson(route('stock-input.clear-session'))
+                ->assertOk();
+
+            $this->assertGreaterThanOrEqual(1, $writes);
+        } finally {
+            $store->setHandler($originalHandler);
+        }
+    }
+
+    public function test_stock_opname_notices_does_not_overwrite_inactive_user_session_invalidation(): void
+    {
+        $inactive = User::factory()->create([
+            'role' => 'warehouse_operator',
+            'is_active' => false,
+        ]);
+
+        $this->actingAs($inactive)
+            ->getJson(route('stock-opname-notices'))
+            ->assertStatus(403);
+
+        $this->assertGuest();
     }
 }

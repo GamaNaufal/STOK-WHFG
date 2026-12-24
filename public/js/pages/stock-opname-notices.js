@@ -174,7 +174,7 @@
         fetching = true;
         try {
             const response = await fetch(root.dataset.url, {
-                headers: { Accept: 'application/json' }, cache: 'no-store', signal: AbortSignal.timeout(10000),
+                headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' }, cache: 'no-store', signal: AbortSignal.timeout(10000),
             });
             if (!response.ok || response.redirected) return;
 

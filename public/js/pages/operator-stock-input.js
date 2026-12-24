@@ -47,6 +47,9 @@
     let isSaving = false;
     let isScanning = false;
     let isClearing = false;
+    let scanStarted = false;
+    let previewPalletId = null;
+    let previewRevision = 0;
 
     function setLabelDestination(url = "") {
         if (!labelLink) return;
@@ -176,6 +179,65 @@
         errorEl.style.display = "block";
         document.getElementById("part-status").style.display = "none";
         window.ScanFeedback?.error();
+    }
+
+    function applyScanStep(step, { focus = false, pendingBoxNumber = null } = {}) {
+        const normalizedStep =
+            step === "part" ? "part" : step === "barcode" ? "barcode" : null;
+        if (!normalizedStep) {
+            return;
+        }
+
+        const expectPart = normalizedStep === "part";
+        barcodeInput.disabled = expectPart;
+        partInput.disabled = !expectPart;
+        if (barcodeSubmitBtn) barcodeSubmitBtn.disabled = expectPart;
+        if (partSubmitBtn) partSubmitBtn.disabled = !expectPart;
+
+        if (!expectPart) {
+            document.getElementById("barcode-status").style.display = "none";
+        } else if (pendingBoxNumber) {
+            showBarcodeStatus(
+                "✓ Box: " + pendingBoxNumber + " | Lanjut scan No Part",
+            );
+        }
+
+        if (focus) (expectPart ? partInput : barcodeInput).focus();
+    }
+
+    function syncScanStateFromPayload(
+        payload,
+        { focus = false, showPendingStatus = false } = {},
+    ) {
+        if (
+            !payload ||
+            (payload.expected_step !== "part" &&
+                payload.expected_step !== "barcode")
+        ) {
+            return false;
+        }
+
+        applyScanStep(payload.expected_step, {
+            focus,
+            pendingBoxNumber:
+                showPendingStatus && payload.expected_step === "part"
+                    ? payload.pending_box_number || null
+                    : null,
+        });
+        return true;
+    }
+
+    function formatErrorWithPendingBox(message, payload) {
+        const text = String(message || "Terjadi kesalahan");
+        const pendingBoxNumber = payload?.pending_box_number;
+        if (
+            payload?.expected_step === "part" &&
+            pendingBoxNumber &&
+            !text.includes(pendingBoxNumber)
+        ) {
+            return `${text} (Box pending: ${pendingBoxNumber})`;
+        }
+        return text;
     }
 
     function showError(message) {
@@ -369,94 +431,93 @@
         });
     };
 
+    function renderPalletSummary(pallet) {
+        if (palletModeExisting?.checked
+            && Number(selectedExistingPalletId?.value) === Number(pallet.id)
+            && Object.hasOwn(pallet, "label_url")) {
+            setLabelDestination(pallet.label_url);
+        }
+        currentPalletId = pallet.id;
+        currentPalletHasStoredLocation =
+            !!pallet.has_stock_location;
+        currentPalletLocationCode =
+            pallet.warehouse_location || null;
+        currentPalletSource = pallet.source || "new";
+        document.getElementById(
+            "display_pallet_number",
+        ).textContent = pallet.pallet_number;
+        const palletSaveStatus = document.getElementById("palletSaveStatus");
+        if (palletSaveStatus) {
+            if (pallet.has_stock_location) {
+                palletSaveStatus.style.background = "#ecfdf5";
+                palletSaveStatus.style.border = "2px solid #86efac";
+                palletSaveStatus.style.color = "#166534";
+                palletSaveStatus.innerHTML = `<i class="bi bi-check-circle"></i> Status pallet: <strong>Sudah tersimpan</strong> di lokasi <strong>${escapeHtml(pallet.warehouse_location || "-")}</strong>`;
+            } else {
+                palletSaveStatus.style.background = "#fff7ed";
+                palletSaveStatus.style.border = "2px solid #fdba74";
+                palletSaveStatus.style.color = "#9a3412";
+                palletSaveStatus.innerHTML =
+                    '<i class="bi bi-clock-history"></i> Status pallet: <strong>Belum tersimpan</strong>';
+            }
+        }
+    }
+
+    function renderBoxCount(count) {
+        document.getElementById("box_count").textContent = count;
+        const status = document.getElementById("boxInputStatus");
+        if (!status) return;
+
+        status.style.background = count ? "#ecfdf5" : "#ecfeff";
+        status.style.border = count ? "2px solid #86efac" : "2px solid #67e8f9";
+        status.style.color = count ? "#166534" : "#155e75";
+        status.innerHTML = count
+            ? `<i class="bi bi-check-circle"></i> <strong>${count} box sudah diinput</strong> ke pallet ini.`
+            : '<i class="bi bi-info-circle"></i> Belum ada box yang diinput.';
+    }
+
+    function createScannedBoxRow(box) {
+        const boxRow = document.createElement("div");
+        boxRow.className = "row mb-2 p-2 bg-light rounded";
+        boxRow.innerHTML = `
+            <div class="col-md-3">
+                <small class="text-muted">Box</small>
+                <div class="fw-bold">${escapeHtml(box.box_number)}</div>
+                <span class="badge bg-success mt-1">Sudah diinput</span>
+            </div>
+            <div class="col-md-3">
+                <small class="text-muted">Part</small>
+                <div class="fw-bold">${escapeHtml(box.part_number)}</div>
+            </div>
+            <div class="col-md-3">
+                <small class="text-muted">PCS</small>
+                <div class="fw-bold">${escapeHtml(box.pcs_quantity)}</div>
+            </div>
+            <div class="col-md-3">
+                <small class="text-muted">Qty Box</small>
+                <div class="fw-bold">${escapeHtml(box.qty_box ?? "-")} ${box.is_not_full ? '<span class="badge bg-warning text-dark ms-1">Not Full</span>' : ""}</div>
+            </div>
+        `;
+        return boxRow;
+    }
+
+    function renderPalletPreview(pallet) {
+        renderPalletSummary(pallet);
+        previewPalletId = Number(pallet.id);
+        const itemsList = document.getElementById("itemsList");
+        itemsList.replaceChildren(...(pallet.boxes || []).map(createScannedBoxRow));
+        renderBoxCount(pallet.total_boxes);
+    }
+
     function loadAndDisplayPalletData() {
+        const requestRevision = ++previewRevision;
         $.ajax({
             url: config.getPalletDataUrl,
             method: "GET",
-            headers: {
-                "X-CSRF-TOKEN": config.csrfToken,
-            },
+            headers: { "X-CSRF-TOKEN": config.csrfToken },
             success: function (data) {
-                if (data.success) {
-                    const pallet = data.pallet;
-                    if (palletModeExisting?.checked
-                        && Number(selectedExistingPalletId?.value) === Number(pallet.id)) {
-                        setLabelDestination(pallet.label_url);
-                    }
-                    currentPalletId = pallet.id;
-                    currentPalletHasStoredLocation =
-                        !!pallet.has_stock_location;
-                    currentPalletLocationCode =
-                        pallet.warehouse_location || null;
-                    currentPalletSource = pallet.source || "new";
-                    document.getElementById(
-                        "display_pallet_number",
-                    ).textContent = pallet.pallet_number;
-                    document.getElementById("box_count").textContent =
-                        pallet.total_boxes;
-
-                    const palletSaveStatus =
-                        document.getElementById("palletSaveStatus");
-                    const boxInputStatus =
-                        document.getElementById("boxInputStatus");
-
-                    if (palletSaveStatus) {
-                        if (pallet.has_stock_location) {
-                            palletSaveStatus.style.background = "#ecfdf5";
-                            palletSaveStatus.style.border = "2px solid #86efac";
-                            palletSaveStatus.style.color = "#166534";
-                            palletSaveStatus.innerHTML = `<i class="bi bi-check-circle"></i> Status pallet: <strong>Sudah tersimpan</strong> di lokasi <strong>${escapeHtml(pallet.warehouse_location || "-")}</strong>`;
-                        } else {
-                            palletSaveStatus.style.background = "#fff7ed";
-                            palletSaveStatus.style.border = "2px solid #fdba74";
-                            palletSaveStatus.style.color = "#9a3412";
-                            palletSaveStatus.innerHTML =
-                                '<i class="bi bi-clock-history"></i> Status pallet: <strong>Belum tersimpan</strong>';
-                        }
-                    }
-
-                    const itemsList = document.getElementById("itemsList");
-                    itemsList.innerHTML = "";
-
-                    if (pallet.boxes && pallet.boxes.length > 0) {
-                        if (boxInputStatus) {
-                            boxInputStatus.style.background = "#ecfdf5";
-                            boxInputStatus.style.border = "2px solid #86efac";
-                            boxInputStatus.style.color = "#166534";
-                            boxInputStatus.innerHTML = `<i class="bi bi-check-circle"></i> <strong>${pallet.boxes.length} box sudah diinput</strong> ke pallet ini.`;
-                        }
-
-                        pallet.boxes.forEach((box) => {
-                            const boxRow = document.createElement("div");
-                            boxRow.className = "row mb-2 p-2 bg-light rounded";
-                            boxRow.innerHTML = `
-                                <div class="col-md-3">
-                                    <small class="text-muted">Box</small>
-                                    <div class="fw-bold">${escapeHtml(box.box_number)}</div>
-                                    <span class="badge bg-success mt-1">Sudah diinput</span>
-                                </div>
-                                <div class="col-md-3">
-                                    <small class="text-muted">Part</small>
-                                    <div class="fw-bold">${escapeHtml(box.part_number)}</div>
-                                </div>
-                                <div class="col-md-3">
-                                    <small class="text-muted">PCS</small>
-                                    <div class="fw-bold">${escapeHtml(box.pcs_quantity)}</div>
-                                </div>
-                                <div class="col-md-3">
-                                    <small class="text-muted">Qty Box</small>
-                                    <div class="fw-bold">${escapeHtml(box.qty_box ?? "-")} ${box.is_not_full ? '<span class="badge bg-warning text-dark ms-1">Not Full</span>' : ""}</div>
-                                </div>
-                            `;
-                            itemsList.appendChild(boxRow);
-                        });
-                    } else if (boxInputStatus) {
-                        boxInputStatus.style.background = "#ecfeff";
-                        boxInputStatus.style.border = "2px solid #67e8f9";
-                        boxInputStatus.style.color = "#155e75";
-                        boxInputStatus.innerHTML =
-                            '<i class="bi bi-info-circle"></i> Belum ada box yang diinput.';
-                    }
+                if (requestRevision === previewRevision && data.success) {
+                    renderPalletPreview(data.pallet);
                 }
             },
             error: function (xhr) {
@@ -465,9 +526,32 @@
         });
     }
 
+    function appendConfirmedBox(response) {
+        const palletId = Number(response.pallet_id);
+        const count = Number(response.boxes_in_pallet);
+        const itemsList = document.getElementById("itemsList");
+
+        if (count === 1) {
+            previewRevision++;
+            renderPalletPreview({
+                ...response, id: palletId, source: currentPalletSource,
+                boxes: [response], total_boxes: count,
+            });
+        } else if (previewPalletId === palletId && itemsList.childElementCount === count - 1) {
+            previewRevision++;
+            itemsList.appendChild(createScannedBoxRow(response));
+            renderBoxCount(count);
+        } else {
+            loadAndDisplayPalletData();
+        }
+    }
+
     function scanBarcodeHardware(barcode) {
         if (isScanning) return;
         isScanning = true;
+        scanStarted = true;
+        document.getElementById("part-status").style.display = "none";
+        document.getElementById("part-error").style.display = "none";
         if (barcodeSubmitBtn) barcodeSubmitBtn.disabled = true;
         showBarcodeStatus("Memproses: " + barcode);
 
@@ -492,21 +576,24 @@
                             " | Lanjut scan No Part",
                     );
 
-                    barcodeInput.disabled = true;
-                    partInput.disabled = false;
-                    if (barcodeSubmitBtn) barcodeSubmitBtn.disabled = true;
-                    if (partSubmitBtn) partSubmitBtn.disabled = false;
+                    applyScanStep(response.expected_step || "part", {
+                        focus: true,
+                    });
 
                     document.getElementById("step-2").style.display = "block";
                     document.getElementById("step-3").style.display = "block";
-                    setTimeout(() => partInput.focus(), 300);
                 } else {
-                    showBarcodeError(response.message);
-                    barcodeInput.disabled = false;
-                    partInput.disabled = true;
-                    if (barcodeSubmitBtn) barcodeSubmitBtn.disabled = false;
-                    if (partSubmitBtn) partSubmitBtn.disabled = true;
-                    setTimeout(() => barcodeInput.focus(), 300);
+                    showBarcodeError(
+                        formatErrorWithPendingBox(response.message, response),
+                    );
+                    if (
+                        !syncScanStateFromPayload(response, {
+                            focus: true,
+                            showPendingStatus: false,
+                        })
+                    ) {
+                        applyScanStep("barcode", { focus: true });
+                    }
                 }
             },
             complete: function () {
@@ -515,16 +602,20 @@
                 if (partSubmitBtn) partSubmitBtn.disabled = partInput.disabled;
             },
             error: function (xhr) {
-                let msg = "Terjadi kesalahan";
-                if (xhr.responseJSON && xhr.responseJSON.message) {
-                    msg = xhr.responseJSON.message;
-                }
+                const payload = xhr?.responseJSON || null;
+                const msg = formatErrorWithPendingBox(
+                    payload?.message || "Terjadi kesalahan",
+                    payload,
+                );
                 showBarcodeError(msg);
-                barcodeInput.disabled = false;
-                partInput.disabled = true;
-                if (barcodeSubmitBtn) barcodeSubmitBtn.disabled = false;
-                if (partSubmitBtn) partSubmitBtn.disabled = true;
-                setTimeout(() => barcodeInput.focus(), 300);
+                if (
+                    !syncScanStateFromPayload(payload, {
+                        focus: true,
+                        showPendingStatus: false,
+                    })
+                ) {
+                    applyScanStep("barcode", { focus: true });
+                }
             },
         });
     }
@@ -543,6 +634,8 @@
     function scanPartNumber(partNumber) {
         if (isScanning) return;
         isScanning = true;
+        scanStarted = true;
+        document.getElementById("barcode-error").style.display = "none";
         if (partSubmitBtn) partSubmitBtn.disabled = true;
         showPartStatus("Memproses: " + partNumber);
 
@@ -560,17 +653,21 @@
                         !!response.has_stock_location;
                     currentPalletLocationCode =
                         response.warehouse_location || null;
-                    showPartStatus("✓ Part sesuai: " + response.part_number);
-                    loadAndDisplayPalletData();
-
-                    partInput.disabled = true;
-                    barcodeInput.disabled = false;
-                    if (partSubmitBtn) partSubmitBtn.disabled = true;
-                    if (barcodeSubmitBtn) barcodeSubmitBtn.disabled = false;
-                    setTimeout(() => barcodeInput.focus(), 300);
+                    showPartStatus("✓ Part sesuai: " + response.part_number + " | Lanjut scan ID Box");
+                    applyScanStep(response.expected_step || "barcode", {
+                        focus: true,
+                    });
+                    appendConfirmedBox(response);
                 } else {
                     showPartError(response.message);
-                    setTimeout(() => partInput.focus(), 300);
+                    if (
+                        !syncScanStateFromPayload(response, {
+                            focus: true,
+                            showPendingStatus: false,
+                        })
+                    ) {
+                        applyScanStep("part", { focus: true });
+                    }
                 }
             },
             complete: function () {
@@ -579,12 +676,17 @@
                 if (partSubmitBtn) partSubmitBtn.disabled = partInput.disabled;
             },
             error: function (xhr) {
-                let msg = "Terjadi kesalahan";
-                if (xhr.responseJSON && xhr.responseJSON.message) {
-                    msg = xhr.responseJSON.message;
-                }
+                const payload = xhr?.responseJSON || null;
+                const msg = payload?.message || "Terjadi kesalahan";
                 showPartError(msg);
-                setTimeout(() => partInput.focus(), 300);
+                if (
+                    !syncScanStateFromPayload(payload, {
+                        focus: true,
+                        showPendingStatus: false,
+                    })
+                ) {
+                    applyScanStep("part", { focus: true });
+                }
             },
         });
     }
@@ -682,9 +784,17 @@
             .then((response) => response.json())
             .then((data) => {
                 if (!data.success) {
-                    throw new Error(
+                    showError(formatErrorWithPendingBox(
                         data.message || "Gagal memilih pallet existing",
-                    );
+                        data,
+                    ));
+                    if (data.expected_step === "part") {
+                        syncScanStateFromPayload(data, {
+                            focus: true,
+                            showPendingStatus: true,
+                        });
+                    }
+                    return;
                 }
 
                 currentPalletId = data.pallet_id;
@@ -1193,10 +1303,25 @@
         fetch(config.getPalletDataUrl, {
             headers: {
                 "X-CSRF-TOKEN": config.csrfToken,
+                "X-Requested-With": "XMLHttpRequest",
             },
         })
             .then((response) => response.json())
             .then((data) => {
+                const active = document.activeElement;
+                const canRestoreFocus =
+                    !active ||
+                    active === document.body ||
+                    active === barcodeInput ||
+                    active === partInput;
+
+                if (scanStarted) return;
+
+                syncScanStateFromPayload(data, {
+                    focus: canRestoreFocus,
+                    showPendingStatus: true,
+                });
+
                 if (data.success) {
                     currentPalletId = data.pallet.id;
                     currentPalletHasStoredLocation =
@@ -1216,10 +1341,8 @@
                         selectedExistingPalletId.value = data.pallet.id;
                         setPalletModeUI("existing");
                     }
-                    loadAndDisplayPalletData();
-                    showInfo(
-                        "Palet aktif ditemukan. Lanjutkan scan box atau tentukan lokasi.",
-                    );
+                    renderPalletPreview(data.pallet);
+                    showInfo("Palet aktif ditemukan.");
                 }
             })
             .catch(() => {

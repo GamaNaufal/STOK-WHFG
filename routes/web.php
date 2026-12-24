@@ -17,7 +17,7 @@ Route::get('/login', [AuthController::class, 'showLogin'])->name('login');
 Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:10,1');
 Route::post('/logout', [AuthController::class, 'logout'])->name('logout');
 Route::get('/stock-opname-notices', [\App\Http\Controllers\StockOpnameController::class, 'notices'])
-    ->middleware(['auth', 'active'])->name('stock-opname-notices');
+    ->middleware(['auth', 'active', \App\Http\Middleware\ReadOnlySession::class])->name('stock-opname-notices');
 
 // Protected Routes
 Route::middleware(['auth', 'active', 'features', \App\Http\Middleware\CheckStockFreeze::class])->group(function () {
@@ -187,15 +187,15 @@ Route::middleware(['auth', 'active', 'features', \App\Http\Middleware\CheckStock
 
     // Stock Input Routes (Warehouse Operator/Admin Warehouse/Admin) - Scan QR Box
     Route::group([], function () {
-        Route::get('/stock-input', [StockInputController::class, 'index'])->name('stock-input.index');
-        Route::post('/stock-input/scan-box', [StockInputController::class, 'scanBox'])->name('stock-input.scan-box');
-        Route::post('/stock-input/scan-barcode', [StockInputController::class, 'scanBarcode'])->name('stock-input.scan-barcode');
-        Route::post('/stock-input/scan-part', [StockInputController::class, 'scanPartNumber'])->name('stock-input.scan-part');
-        Route::get('/stock-input/search-existing-pallet', [StockInputController::class, 'searchExistingPallet'])->name('stock-input.search-existing-pallet');
-        Route::post('/stock-input/select-existing-pallet', [StockInputController::class, 'selectExistingPallet'])->name('stock-input.select-existing-pallet');
-        Route::get('/stock-input/get-pallet-data', [StockInputController::class, 'getCurrentPalletData'])->name('stock-input.get-pallet-data');
-        Route::post('/stock-input/clear-session', [StockInputController::class, 'clearSession'])->name('stock-input.clear-session');
-        Route::post('/stock-input/store', [StockInputController::class, 'store'])->name('stock-input.store');
+        Route::get('/stock-input', [StockInputController::class, 'index'])->block(lockSeconds: 10, waitSeconds: 10)->name('stock-input.index');
+        Route::post('/stock-input/scan-box', [StockInputController::class, 'scanBox'])->block(lockSeconds: 10, waitSeconds: 10)->name('stock-input.scan-box');
+        Route::post('/stock-input/scan-barcode', [StockInputController::class, 'scanBarcode'])->block(lockSeconds: 10, waitSeconds: 10)->name('stock-input.scan-barcode');
+        Route::post('/stock-input/scan-part', [StockInputController::class, 'scanPartNumber'])->block(lockSeconds: 10, waitSeconds: 10)->name('stock-input.scan-part');
+        Route::get('/stock-input/search-existing-pallet', [StockInputController::class, 'searchExistingPallet'])->middleware(\App\Http\Middleware\ReadOnlySession::class)->name('stock-input.search-existing-pallet');
+        Route::post('/stock-input/select-existing-pallet', [StockInputController::class, 'selectExistingPallet'])->block(lockSeconds: 10, waitSeconds: 10)->name('stock-input.select-existing-pallet');
+        Route::get('/stock-input/get-pallet-data', [StockInputController::class, 'getCurrentPalletData'])->middleware(\App\Http\Middleware\ReadOnlySession::class)->block(lockSeconds: 10, waitSeconds: 10)->name('stock-input.get-pallet-data');
+        Route::post('/stock-input/clear-session', [StockInputController::class, 'clearSession'])->block(lockSeconds: 10, waitSeconds: 10)->name('stock-input.clear-session');
+        Route::post('/stock-input/store', [StockInputController::class, 'store'])->block(lockSeconds: 10, waitSeconds: 10)->name('stock-input.store');
         Route::get('/stock-pallets/{pallet}/label', \App\Http\Controllers\StockPalletLabelController::class)
             ->whereNumber('pallet')->name('stock-pallets.label');
         Route::get('/stock-input/label-tujuan', [\App\Http\Controllers\StockPalletLabelController::class, 'destination'])
@@ -387,6 +387,6 @@ Route::middleware(['auth', 'active', 'features', \App\Http\Middleware\CheckStock
     Route::get('/api/stock/by-part', [StockViewController::class, 'apiGetStockByPart'])->name('api.stock.by-part');
     Route::get('/api/stock/part-detail/{partNumber}', [StockViewController::class, 'apiGetPartDetail'])->name('api.stock.part-detail');
     Route::get('/api/stock/pallet-detail/{palletId}', [StockViewController::class, 'apiGetPalletDetail'])->name('api.stock.pallet-detail');
-    Route::get('/api/locations/search', [\App\Http\Controllers\MasterLocationController::class, 'apiSearchAvailable'])->name('api.locations.search'); // Search Available Locations
+    Route::get('/api/locations/search', [\App\Http\Controllers\MasterLocationController::class, 'apiSearchAvailable'])->middleware(\App\Http\Middleware\ReadOnlySession::class)->name('api.locations.search'); // Search Available Locations
 
 });

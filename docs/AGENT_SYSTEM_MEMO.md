@@ -3501,6 +3501,20 @@ Aturan penting:
 - Palet existing yang sudah memiliki lokasi tidak boleh dipindahkan dari flow stock input.
 - Palet baru wajib memilih lokasi yang terdaftar pada Master Location; kode lokasi bebas dari request tidak diterima.
 - Request `pallet_id` harus sama dengan palet aktif dalam session.
+- Sejak 24 Desember 2026, respons scan mengirim langkah aktif dan ID Box
+  yang masih menunggu No Part. Halaman memulihkan langkah setelah dibuka,
+  mengarahkan fokus langsung, serta menghapus prompt lama setelah No Part
+  dikonfirmasi. Respons pemuatan pallet yang terlambat tidak mengubah
+  langkah scanner. Draft pending tanpa pallet dikembalikan ke scan ID Box.
+- Rute yang mengubah draft dan pembacaan pallet aktif memakai kunci per
+  session. Polling Stock Opname serta pencarian lokasi dan pallet melewati
+  penulisan session jika atributnya tidak berubah, sehingga snapshot lama
+  dari panggilan tersebut tidak menimpa draft scan.
+- Daftar scan Lokal menambahkan satu baris dari respons No Part yang
+  dikonfirmasi server. Alur normal memakai dua request per box. Daftar penuh
+  dibaca saat membuka atau memilih pallet, untuk cetak, dan saat jumlah
+  respons tidak cocok dengan daftar lokal. Alur tetap memakai dua langkah scan
+  dan penulisan stok tetap melalui Save.
 
 File utama:
 

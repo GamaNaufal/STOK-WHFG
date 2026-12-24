@@ -35,6 +35,17 @@ class StockInputController extends Controller
         return $sqlState === '23000' || $driverCode === 1062;
     }
 
+    private function scanStatePayload(): array
+    {
+        $pendingBox = session('pending_box');
+        $hasPending = is_array($pendingBox) && ! empty($pendingBox['box_number']);
+
+        return [
+            'expected_step' => $hasPending ? 'part' : 'barcode',
+            'pending_box_number' => $hasPending ? (string) $pendingBox['box_number'] : null,
+        ];
+    }
+
     private function resolveActivePallet(): Pallet
     {
         $pallet_id = session('current_pallet_id');
@@ -97,6 +108,7 @@ class StockInputController extends Controller
             return response()->json([
                 'success' => false,
                 'message' => 'Selesaikan scan No Part box yang sedang pending terlebih dahulu.',
+                ...$this->scanStatePayload(),
             ], 422);
         }
 
@@ -178,13 +190,14 @@ class StockInputController extends Controller
             return response()->json([
                 'success' => false,
                 'message' => 'Selesaikan scan No Part untuk box sebelumnya terlebih dahulu.',
+                ...$this->scanStatePayload(),
             ], 400);
         }
 
         // Jika box sudah ada di DB dan sudah tersimpan, tolak
         $existingBox = Box::identityHeld()->where('box_number', $barcode)->first();
         if (! $existingBox && \App\Support\BoxIdentity::unavailable($barcode)) {
-            return response()->json(['success' => false, 'message' => 'ID Box masih digunakan atau sedang disiapkan pada lokal/ekspor.'], 400);
+            return response()->json(['success' => false, 'message' => 'ID Box masih digunakan atau sedang disiapkan pada lokal/ekspor.', ...$this->scanStatePayload()], 400);
         }
         if ($existingBox) {
             if (
@@ -194,6 +207,7 @@ class StockInputController extends Controller
                 return response()->json([
                     'success' => false,
                     'message' => 'Box ini sudah tidak aktif dan tidak dapat dimasukkan ulang.',
+                    ...$this->scanStatePayload(),
                 ], 400);
             }
 
@@ -209,6 +223,7 @@ class StockInputController extends Controller
                 return response()->json([
                     'success' => false,
                     'message' => 'Box ini sudah tersimpan di palet '.$existingPallet->pallet_number,
+                    ...$this->scanStatePayload(),
                 ], 400);
             }
         }
@@ -219,6 +234,7 @@ class StockInputController extends Controller
             return response()->json([
                 'success' => false,
                 'message' => $e->getMessage(),
+                ...$this->scanStatePayload(),
             ], 422);
         }
 
@@ -229,6 +245,7 @@ class StockInputController extends Controller
             return response()->json([
                 'success' => false,
                 'message' => 'Box '.$barcode.' sudah di-scan dalam palet ini',
+                ...$this->scanStatePayload(),
             ], 400);
         }
 
@@ -247,6 +264,7 @@ class StockInputController extends Controller
             'warehouse_location' => $pallet->stockLocation?->warehouse_location,
             'box_number' => $barcode,
             'message' => 'Scan No Part untuk konfirmasi.',
+            ...$this->scanStatePayload(),
         ]);
     }
 
@@ -263,6 +281,7 @@ class StockInputController extends Controller
             return response()->json([
                 'success' => false,
                 'message' => 'Scan box terlebih dahulu.',
+                ...$this->scanStatePayload(),
             ], 400);
         }
 
@@ -272,7 +291,11 @@ class StockInputController extends Controller
             && \App\Support\BoxIdentity::lastCycle($pendingBox['box_number']) > 0) {
             session()->forget('pending_box');
 
-            return response()->json(['success' => false, 'message' => 'Acuan penggunaan ID Box belum tercatat pada scan lama. Scan ID Box ulang.'], 422);
+            return response()->json([
+                'success' => false,
+                'message' => 'Acuan penggunaan ID Box belum tercatat pada scan lama. Scan ID Box ulang.',
+                ...$this->scanStatePayload(),
+            ], 422);
         }
 
         $partSetting = $this->findExactPartSetting($partNumber);
@@ -280,6 +303,7 @@ class StockInputController extends Controller
             return response()->json([
                 'success' => false,
                 'message' => 'No Part belum terdaftar di Master Part.',
+                ...$this->scanStatePayload(),
             ], 400);
         }
 
@@ -290,6 +314,7 @@ class StockInputController extends Controller
             return response()->json([
                 'success' => false,
                 'message' => 'Qty box tidak boleh melebihi fixed qty.',
+                ...$this->scanStatePayload(),
             ], 422);
         }
 
@@ -299,15 +324,19 @@ class StockInputController extends Controller
                 'message' => 'Box not full wajib diajukan melalui menu Request Box Not Full dan menunggu approval Supervisi.',
                 'requires_not_full_approval' => true,
                 'not_full_request_url' => route('box-not-full.create'),
+                ...$this->scanStatePayload(),
             ], 422);
         }
 
         $pallet_id = session('current_pallet_id');
         $pallet = $pallet_id ? Pallet::find($pallet_id) : null;
         if (! $pallet) {
+            session()->forget('pending_box');
+
             return response()->json([
                 'success' => false,
                 'message' => 'Palet tidak ditemukan. Ulangi scan box.',
+                ...$this->scanStatePayload(),
             ], 400);
         }
 
@@ -315,9 +344,12 @@ class StockInputController extends Controller
         $scannedBoxes = session('scanned_boxes', []);
         $boxAlreadyScanned = collect($scannedBoxes)->contains('box_number', $pendingBox['box_number']);
         if ($boxAlreadyScanned) {
+            session()->forget('pending_box');
+
             return response()->json([
                 'success' => false,
                 'message' => 'Box '.$pendingBox['box_number'].' sudah di-scan dalam palet ini',
+                ...$this->scanStatePayload(),
             ], 400);
         }
 
@@ -348,6 +380,7 @@ class StockInputController extends Controller
             'pcs_quantity' => $pcsQuantity,
             'is_not_full' => false,
             'boxes_in_pallet' => count($scannedBoxes),
+            ...$this->scanStatePayload(),
         ]);
     }
 
@@ -482,20 +515,24 @@ class StockInputController extends Controller
         $pallet_id = session('current_pallet_id');
 
         if (! $pallet_id) {
+            session()->forget('pending_box');
+
             return response()->json([
                 'success' => false,
                 'message' => 'Tidak ada palet yang sedang aktif',
+                ...$this->scanStatePayload(),
             ]);
         }
 
         $pallet = Pallet::with(['stockLocation'])->find($pallet_id);
 
         if (! $pallet) {
-            session()->forget('current_pallet_id');
+            session()->forget(['current_pallet_id', 'pending_box']);
 
             return response()->json([
                 'success' => false,
                 'message' => 'Palet tidak ditemukan',
+                ...$this->scanStatePayload(),
             ]);
         }
 
@@ -560,6 +597,7 @@ class StockInputController extends Controller
 
         return response()->json([
             'success' => true,
+            ...$this->scanStatePayload(),
             'pallet' => [
                 'id' => $pallet->id,
                 'pallet_number' => $pallet->pallet_number,
