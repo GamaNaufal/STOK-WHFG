@@ -195,6 +195,9 @@ class WarehouseScopedReportsTest extends TestCase
         $html=$this->getJson(route('reports.records',['scope'=>'export','kind'=>'stock','q'=>'NO-MATCH','status'=>'spare','user_id'=>$this->operator->id]))->json('html');
         $this->assertMatchesRegularExpression('/value="spare"\s+selected/',$html);
         $this->assertMatchesRegularExpression('/value="'.$this->operator->id.'"\s+selected/',$html);
+        $this->assertStringContainsString('Muat pilihan operator', $html);
+        $this->getJson(route('reports.records.operators', ['scope' => 'export', 'kind' => 'stock', 'q' => 'NO-MATCH', 'user_id' => $this->operator->id]))
+            ->assertOk()->assertJsonPath('html', fn ($html) => str_contains($html, 'value="'.$this->operator->id.'" selected'));
     }
 
     public function test_ajax_supports_existing_domestic_reports_and_rejects_invalid_dates_without_inventory_mutations(): void

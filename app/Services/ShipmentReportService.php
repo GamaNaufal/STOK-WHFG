@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\User;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Database\MySqlConnection;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Pagination\LengthAwarePaginator;
@@ -62,7 +63,7 @@ class ShipmentReportService
             ->whereNull('s.id');
     }
 
-    private function localLines(string $source, string $projection, array $filters, ?array $keys): Builder
+    private function localLines(string $source, string $projection, array $filters, ?array $keys, bool $pageSelection = false): Builder
     {
         $legacy = $source === 'legacy';
         $picking = $source === 'picking';
@@ -80,6 +81,9 @@ class ShipmentReportService
             $key = $this->concat(["'local-s'", $this->text('s.id')]);
         }
         $this->restrictLocalKeys($query, $legacy, $keys);
+        if ($legacy && $pageSelection && ($filters['start_date'] !== '' || $filters['end_date'] !== '')) {
+            $this->restrictLegacyDateCandidates($query, $filters);
+        }
         if (! $legacy && (($filters['start_date'] ?? '') !== '' || ($filters['end_date'] ?? '') !== '')) {
             // A completed_at shared by every line can be filtered before grouping.
             // Historical sessions without it may span several withdrawal dates.
@@ -258,6 +262,21 @@ class ShipmentReportService
         }
     }
 
+    private function restrictLegacyDateCandidates(Builder $query, array $filters): void
+    {
+        $batches = DB::table('stock_withdrawals')->select('withdrawal_batch_id')->where('withdrawal_batch_id', '<>', '');
+        $this->dateRange($batches, 'withdrawn_at', $filters);
+
+        $batchLines = DB::table('stock_withdrawals')->select('id')->whereIn('withdrawal_batch_id', $batches);
+        $singleLines = DB::table('stock_withdrawals')->select('id')
+            ->where(fn (Builder $row) => $row->whereNull('withdrawal_batch_id')->orWhere('withdrawal_batch_id', ''));
+        $this->dateRange($singleLines, 'withdrawn_at', $filters);
+
+        // The branches are disjoint and can use their own indexes. Keep every batch line
+        // so the event-level MIN date and status still decide eligibility.
+        $query->joinSub($batchLines->unionAll($singleLines), 'eligible_withdrawals', 'eligible_withdrawals.id', '=', 'w.id');
+    }
+
     private function numericKeys(array $keys, string $prefix): array
     {
         return array_values(array_map(fn ($key) => substr($key, strlen($prefix)), array_filter($keys,
@@ -286,12 +305,12 @@ class ShipmentReportService
         return $this->shipmentLines($scope, 'full');
     }
 
-    private function shipmentLines(string $scope, string $projection, array $filters = [], ?array $keys = null): Builder
+    private function shipmentLines(string $scope, string $projection, array $filters = [], ?array $keys = null, bool $pageSelection = false): Builder
     {
         if ($scope === 'export') {
             $base = $this->exportLines($projection, $filters, $keys);
         } else {
-            [$base, $picking, $legacy] = array_map(fn ($source) => $this->localLines($source, $projection, $filters, $keys), self::LOCAL_SOURCES);
+            [$base, $picking, $legacy] = array_map(fn ($source) => $this->localLines($source, $projection, $filters, $keys, $pageSelection), self::LOCAL_SOURCES);
             $base->unionAll($picking)->unionAll($legacy);
         }
 
@@ -379,7 +398,17 @@ class ShipmentReportService
 
     public function page(array $filters, int $size = 15): LengthAwarePaginator
     {
-        $page = $this->selectedEvents($filters)->orderByDesc('occurred_at')->orderByDesc('event_key')->paginate($size);
+        $events = $this->pageEvents($filters)->orderByDesc('occurred_at')->orderByDesc('event_key');
+        $connection = $events->getConnection();
+        if ($connection instanceof MySqlConnection
+            && version_compare($connection->getServerVersion(), $connection->isMaria() ? '10.2' : '8.0.2', '<')) {
+            $page = $events->paginate($size);
+        } else {
+            $number = LengthAwarePaginator::resolveCurrentPage();
+            $results = (clone $events)->select('*')->selectRaw('COUNT(*) OVER () AS filtered_total')->forPage($number, $size)->get();
+            $total = $results->first()?->filtered_total ?? ($number === 1 ? 0 : $events->count());
+            $page = new LengthAwarePaginator($results, (int) $total, $size, $number, ['path' => LengthAwarePaginator::resolveCurrentPath()]);
+        }
         $keys = $page->getCollection()->pluck('event_key')->all();
         if ($keys !== []) {
             $rows = $this->events($filters['scope'], $keys)->get()->keyBy('event_key');
@@ -390,9 +419,25 @@ class ShipmentReportService
         return $page;
     }
 
-    private function selectedEvents(array $filters): Builder
+    private function pageEvents(array $filters): Builder
     {
-        $lines = $this->shipmentLines($filters['scope'], 'selection', $filters);
+        if ($filters['scope'] === 'export' && $filters['q'] === '' && $filters['part_number'] === ''
+            && $filters['warehouse_location'] === '' && $filters['customer_name'] === '' && $filters['user_id'] === '') {
+            // A completed export plan is already one event when no item or operator predicates apply.
+            $plans = $this->exportLines('selection', $filters, null);
+            if (! in_array($filters['status'], ['', 'completed'], true)) {
+                $plans->whereRaw('1 = 0');
+            }
+
+            return DB::query()->fromSub($plans, 'event_selection');
+        }
+
+        return $this->selectedEvents($filters, pageSelection: true);
+    }
+
+    private function selectedEvents(array $filters, bool $pageSelection = false): Builder
+    {
+        $lines = $this->shipmentLines($filters['scope'], 'selection', $filters, pageSelection: $pageSelection);
         $groups = $lines->groupBy('event_key')->select('event_key')->selectRaw('MIN(occurred_at) AS occurred_at');
         $this->filterEvents($groups, $filters);
         $query = DB::query()->fromSub($groups, 'event_selection');

@@ -48,10 +48,17 @@ class StockOpnameController extends Controller
         $sessions = StockOpnameSession::whereNotNull('active_scope')->orderBy('active_scope')->get(['id', 'scope', 'status', 'scan_revision']);
         $running = $sessions->where('status', 'active')->values();
         $announcements = StockOpnameAnnouncement::whereNotNull('pending_scope')->orderBy('locks_at')->get();
-        $startedAnnouncements = StockOpnameAnnouncement::whereNull('pending_scope')
-            ->where(fn ($query) => $query->whereIn('stock_opname_session_id', $running->modelKeys())
-                ->orWhereIn('resume_session_id', $running->modelKeys()))
-            ->orderBy('id')->get()->keyBy(fn ($announcement) => $announcement->resume_session_id ?? $announcement->stock_opname_session_id);
+        $startedAnnouncements = collect();
+        if ($running->isNotEmpty()) {
+            $latest = StockOpnameAnnouncement::whereNull('pending_scope')
+                ->where(fn ($query) => $query->whereIn('stock_opname_session_id', $running->modelKeys())
+                    ->orWhereIn('resume_session_id', $running->modelKeys()))
+                ->groupByRaw('COALESCE(resume_session_id, stock_opname_session_id)')
+                ->selectRaw('MAX(id) AS id');
+            $startedAnnouncements = StockOpnameAnnouncement::whereIn('id', $latest)
+                ->get(['id', 'stock_opname_session_id', 'resume_session_id'])
+                ->keyBy(fn ($announcement) => $announcement->resume_session_id ?? $announcement->stock_opname_session_id);
+        }
 
         return response()->json([
             'announcements' => $announcements->map(fn (StockOpnameAnnouncement $announcement) => [

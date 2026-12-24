@@ -84,6 +84,7 @@ export function initReportBrowser({documentRef = globalThis.document, windowRef 
         const focus = root.contains(active) && active.id ? {id: active.id, start: active.selectionStart, end: active.selectionEnd} : null;
         const scroll = {top: windowRef.scrollY, left: windowRef.scrollX};
         const tableScroll = root.querySelector('[role="region"]')?.scrollLeft ?? 0;
+        root.dispatchEvent(new Event('report:before-replace', {bubbles: true}));
         root.innerHTML = data.html; enhance();
         if (data.title) documentRef.title = data.title;
         if (mode !== 'none' && url.href !== windowRef.location.href) windowRef.history[mode+'State']({}, '', url.href);

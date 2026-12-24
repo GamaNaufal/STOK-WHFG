@@ -69,6 +69,25 @@ class AuditTrailActivityTest extends TestCase
         }
     }
 
+    public function test_exact_total_collapses_only_matching_members_of_cross_date_groups(): void
+    {
+        $this->actingAs(User::factory()->create(['role' => 'supervisi']));
+        $batch = ['batch_reference' => 'cross-date'];
+        foreach ([10, 11] as $id) {
+            $this->record('other', 'box_deleted_by_stock_view', 'Box', $id, [], $batch)
+                ->forceFill(['created_at' => '2026-12-01 12:00:00'])->save();
+        }
+        $representative = $this->record('other', 'box_deleted_by_stock_view', 'Box', 12, [], $batch);
+        $representative->forceFill(['created_at' => '2026-12-02 12:00:00'])->save();
+        $this->record('stock_input', 'created', 'StockInput', 9)->forceFill(['created_at' => '2026-12-01 00:00:00'])->save();
+
+        $filters = ['start_date' => '2026-12-01', 'end_date' => '2026-12-01'];
+        $this->get(route('audit.index', $filters))->assertOk()->assertViewHas('auditLogs', fn ($page) =>
+            $page->total() === 2 && $page[0]->id === $representative->id && $page[0]->activity_member_count === 3);
+        $this->get(route('audit.index', $filters + ['page' => 2]))->assertOk()
+            ->assertViewHas('auditLogs', fn ($page) => $page->total() === 2 && $page->isEmpty());
+    }
+
     public function test_historical_deletions_are_grouped_before_pagination_and_show_all_box_ids(): void
     {
         $supervisor = User::factory()->create(['role' => 'supervisi']);
@@ -89,9 +108,16 @@ class AuditTrailActivityTest extends TestCase
 
         $this->actingAs($supervisor)->get(route('audit.index'))
             ->assertOk()->assertViewHas('auditLogs', fn ($page) => $page->total() === 51 && $page->count() === 50)
+            ->assertViewHas('summary', null)->assertSee('Muat ringkasan aktivitas')
+            ->assertSee('class="pagination"', false)
+            ->assertSee('href="'.route('audit.index', ['page' => 2]).'#audit-results-title" rel="next"', false);
+        $this->getJson(route('audit.support', ['component' => 'summary']))->assertOk()
+            ->assertJsonPath('html', fn ($html) => str_contains($html, '<strong>51</strong>'));
+        $this->get(route('audit.index', ['with_support' => 1]))->assertOk()
             ->assertViewHas('summary', fn ($summary) => $summary['total_actions'] === 51);
-        $this->get(route('audit.index', ['page' => 2]))
+        $this->get(route('audit.index', ['q' => 'part-a', 'page' => 2]))
             ->assertOk()->assertViewHas('auditLogs', fn ($page) => $page->count() === 1)
+            ->assertSee('href="'.e(route('audit.index', ['q' => 'part-a', 'page' => 1])).'#audit-results-title" rel="prev"', false)
             ->assertSee('Hapus ID Box batch Lokal')->assertSee('55 box terkait');
         foreach ([1 => 50, 2 => 1, 3 => 0] as $number => $count) {
             $this->get(route('audit.index', ['q' => 'part-a', 'page' => $number]))

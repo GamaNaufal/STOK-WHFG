@@ -5,7 +5,18 @@
     <section class="plan-panel"><div class="plan-panel-heading"><h2>Filter catatan</h2></div><form data-report-filter-form method="GET" class="plan-panel-body row g-3" action="{{ route('reports.records') }}"><input type="hidden" name="scope" value="{{ $filters['scope'] }}"><input type="hidden" name="kind" value="{{ $filters['kind'] }}">
         @foreach(['start_date'=>'Dari tanggal','end_date'=>'Sampai tanggal','q'=>'Cari referensi / box / lokasi','part_number'=>'Nomor part','warehouse_location'=>'Lokasi'] as $key=>$label)<div class="col-md-4"><label class="form-label" for="record-{{ $key }}">{{ $label }}</label><input class="form-control" id="record-{{ $key }}" name="{{ $key }}" type="{{ str_ends_with($key,'date')?'date':'search' }}" maxlength="100" value="{{ $filters[$key] }}"></div>@endforeach
         @if(in_array($filters['kind'],['shipments','fulfillment','returns']))<div class="col-md-4"><label class="form-label" for="record-customer">Customer</label><input class="form-control" id="record-customer" name="customer_name" maxlength="150" value="{{ $filters['customer_name'] }}"></div>@endif
-        <div class="col-md-4"><label class="form-label" for="record-user">Operator</label><select data-search-select class="form-select" id="record-user" name="user_id"><option value="">Semua operator</option>@foreach($users as $user)<option value="{{ $user->id }}" @selected($filters['user_id']==$user->id)>{{ $user->name }}</option>@endforeach</select></div>
+        <div class="col-md-4">
+            <label class="form-label" for="record-user">Operator</label>
+            @include('shared.partials.report-operators', ['id' => 'record-user', 'placeholder' => 'Semua operator', 'deferred' => ! $withSupport])
+            @unless($withSupport)
+                @include('shared.partials.report-support', [
+                    'target' => 'record-user',
+                    'supportUrl' => route('reports.records.operators', array_filter($filters, fn ($value) => $value !== '')),
+                    'fallbackUrl' => request()->fullUrlWithQuery(['with_support' => 1]).'#record-user',
+                    'label' => 'Muat pilihan operator',
+                ])
+            @endunless
+        </div>
         <div class="col-md-4"><label class="form-label" for="record-status">Status</label><select class="form-select" id="record-status" name="status"><option value="">Semua status</option>@foreach($statusOptions as $key=>$label)<option value="{{ $key }}" @selected($filters['status']===$key)>{{ $label }}</option>@endforeach</select></div>
         <div class="col-12 d-flex gap-2"><button class="btn btn-primary" type="submit">Terapkan</button><a data-report-reset class="btn btn-outline-secondary" href="{{ route('reports.records',['scope'=>$filters['scope'],'kind'=>$filters['kind']]) }}">Atur ulang</a></div>
     </form></section>

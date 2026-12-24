@@ -21,9 +21,6 @@
     const allPallets = Array.isArray(bootstrapData.allPallets) ? bootstrapData.allPallets : [];
     const allBoxNumbers = Array.isArray(bootstrapData.allBoxNumbers) ? bootstrapData.allBoxNumbers : [];
     const allLocations = Array.isArray(bootstrapData.allLocations) ? bootstrapData.allLocations : [];
-    const allSearchTerms = Array.isArray(bootstrapData.allSearchTerms)
-        ? bootstrapData.allSearchTerms
-        : [...allParts, ...allPallets, ...allBoxNumbers, ...allLocations];
     const currentSearch = String(bootstrapData.search || '').trim();
     const directBoxTarget = bootstrapData.directBoxTarget && typeof bootstrapData.directBoxTarget === 'object'
         ? bootstrapData.directBoxTarget
@@ -319,22 +316,12 @@
         printWindow.document.close();
     }
 
-    const sortedAllSearchTerms = sortLabelsAscending(allSearchTerms);
-    const partTermSet = new Set((allParts || []).map(normalizeSearchKey));
-    const palletTermSet = new Set((allPallets || []).map(normalizeSearchKey));
-    const boxTermSet = new Set((allBoxNumbers || []).map(normalizeSearchKey));
-    const locationTermSet = new Set((allLocations || []).map(normalizeSearchKey));
+    let sortedSearchTerms;
+    let searchTermTypes;
 
     function getSearchTermTypes(term) {
         const key = normalizeSearchKey(term);
-        const types = [];
-
-        if (partTermSet.has(key)) types.push('No Part');
-        if (palletTermSet.has(key)) types.push('Pallet');
-        if (boxTermSet.has(key)) types.push('ID Box');
-        if (locationTermSet.has(key)) types.push('Lokasi');
-
-        return types.length ? types : ['Lainnya'];
+        return searchTermTypes.filter(([, terms]) => terms.has(key)).map(([label]) => label);
     }
 
     function syncModalA11y(modalEl) {
@@ -546,9 +533,16 @@
 
     function loadSearchSuggestions(searchTerm) {
         if (!hasSearchUi) return;
-        const filtered = sortedAllSearchTerms.filter(item =>
-            item.toLowerCase().includes(searchTerm.toLowerCase())
-        );
+        sortedSearchTerms ??= sortLabelsAscending([...allParts, ...allPallets, ...allBoxNumbers, ...allLocations]);
+        searchTermTypes ??= [['No Part', allParts], ['Pallet', allPallets], ['ID Box', allBoxNumbers], ['Lokasi', allLocations]]
+            .map(([label, terms]) => [label, new Set(terms.map(normalizeSearchKey))]);
+        const query = searchTerm.toLowerCase();
+        const filtered = [];
+        for (const item of sortedSearchTerms) {
+            if (!String(item).toLowerCase().includes(query)) continue;
+            filtered.push(item);
+            if (filtered.length === 8) break;
+        }
         searchDropdown.replaceChildren();
         if (!filtered.length) {
             const message = document.createElement('div');
@@ -558,7 +552,7 @@
                 : 'Belum ada saran pencarian.';
             searchDropdown.appendChild(message);
         }
-        filtered.slice(0, 8).forEach(item => {
+        filtered.forEach(item => {
             const suggestion = document.createElement('button');
             suggestion.type = 'button';
             suggestion.className = 'stock-toolbar__suggestion';

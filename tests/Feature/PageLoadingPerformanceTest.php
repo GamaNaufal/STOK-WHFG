@@ -50,4 +50,41 @@ class PageLoadingPerformanceTest extends TestCase
             }
         }
     }
+
+    public function test_heavy_report_support_loads_separately_and_keeps_the_list_permissions(): void
+    {
+        $this->withoutVite();
+        $this->actingAs(User::factory()->create(['role' => 'supervisi']));
+        $other = User::factory()->create(['name' => 'Petugas Historis', 'is_active' => false]);
+
+        foreach (['audit.index' => 'audit.support', 'reports.withdrawal' => 'reports.shipment-support'] as $list => $support) {
+            DB::enableQueryLog();
+            DB::flushQueryLog();
+            try {
+                $this->get(route($list))->assertOk()->assertSee('js/report-support.js?v=', false)->assertDontSee($other->name);
+                foreach (DB::getQueryLog() as $query) {
+                    $sql = strtolower($query['query']);
+                    $this->assertStringNotContainsString('total_actions', $sql);
+                    $this->assertStringNotContainsString('legacy_events', $sql);
+                    $this->assertStringNotContainsString('order by "name"', $sql);
+                }
+            } finally {
+                DB::disableQueryLog();
+                DB::flushQueryLog();
+            }
+            $this->getJson(route($support, ['component' => 'summary']))->assertOk()
+                ->assertHeader('Cache-Control', 'no-store, private')->assertJsonStructure(['html']);
+        }
+        $this->getJson(route('audit.support', ['component' => 'operators']))->assertOk()
+            ->assertJsonPath('html', fn ($html) => str_contains($html, $other->name));
+        $this->getJson(route('reports.shipment-support', ['component' => 'operators', 'scope' => 'export']))->assertOk()
+            ->assertJsonPath('html', fn ($html) => ! str_contains($html, $other->name));
+
+        $this->actingAs(User::factory()->create(['role' => 'warehouse_operator']));
+        foreach (['audit.support', 'reports.shipment-support'] as $support) {
+            foreach (['summary', 'operators'] as $component) {
+                $this->getJson(route($support, compact('component')))->assertForbidden();
+            }
+        }
+    }
 }

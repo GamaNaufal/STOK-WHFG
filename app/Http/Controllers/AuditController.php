@@ -9,7 +9,9 @@ use App\Models\AuditLog;
 use App\Models\User;
 use App\Services\AuditTrailActivities;
 use App\Support\AuditLogPresenter;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\Request;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Auth;
 
 class AuditController extends Controller
@@ -23,17 +25,34 @@ class AuditController extends Controller
 
         $filters = $this->filters($request);
 
-        $dateOnly = $filters['q'] === '' && ! $filters['type'] && ! $filters['action'] && ! $filters['user_id'];
-        [$auditLogs, $summary] = ReportSnapshot::read(function () use ($activities, $filters, $dateOnly) {
-            $summary = $activities->summary(array_intersect_key($filters, array_flip(['start_date', 'end_date'])));
-
-            return [$activities->paginate($filters, knownTotal: $dateOnly ? $summary['total_actions'] : null), $summary];
-        });
-
-        // Get all users untuk dropdown
-        $users = User::orderBy('name')->get(['id', 'name']);
+        $auditLogs = ReportSnapshot::read(fn () => $activities->paginate($filters));
+        $summary = $request->boolean('with_support') ? $activities->summary(Arr::only($filters, ['start_date', 'end_date'])) : null;
+        $users = $this->users($filters, $request->boolean('with_support'));
 
         return view('supervisor.audit.index', compact('auditLogs', 'filters', 'summary', 'users'));
+    }
+
+    public function support(Request $request, string $component, AuditTrailActivities $activities)
+    {
+        abort_unless($request->user()->canAccess('audit'), 403);
+        $filters = $this->filters($request);
+        $data = $component === 'summary'
+            ? ['summary' => $activities->summary(Arr::only($filters, ['start_date', 'end_date']))]
+            : ['users' => $this->users($filters, true), 'filters' => $filters, 'id' => 'audit-user', 'placeholder' => 'Semua petugas'];
+
+        return response()->json(['html' => view($component === 'summary' ? 'supervisor.audit.summary' : 'shared.partials.report-operators', $data)->render()])
+            ->header('Cache-Control', 'private, no-store');
+    }
+
+    private function users(array $filters, bool $all): Collection
+    {
+        if ($all) {
+            return User::orderBy('name')->get(['id', 'name']);
+        }
+
+        return ctype_digit((string) $filters['user_id'])
+            ? User::query()->whereKey($filters['user_id'])->get(['id', 'name'])
+            : new Collection;
     }
 
     public function show(Request $request, string $log, AuditTrailActivities $activities)

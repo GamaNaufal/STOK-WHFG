@@ -1,5 +1,149 @@
 # Audit performa STOK WHFG
 
+## Verifikasi lanjutan 24 Desember 2026
+
+Baseline lanjutan memakai checkout `Export-plan` pada `688c22c`. Pengujian
+memakai data sintetis, SQLite 3.53.2 berbasis file dan satu instance MySQL 8.4.3
+khusus pada loopback. Kedua sumber memiliki volume sama, yaitu satu tabel audit
+dan satu tabel withdrawal dengan lima baris per batch. Fixture ini menekankan
+histori Lokal. Sesi modern, Ekspor, box pecahan, Redo, operator historis dan
+anggota lintas tanggal juga diuji lewat regresi fitur dengan fixture terpisah.
+
+- Audit Trail mengambil satu halaman dan total eksak. SQL menghitung jumlah
+  baris yang cocok dan mengoreksinya untuk anggota yang digabung menjadi satu
+  aktivitas. ID audit `#nomor` membaca kunci dari PK dan mencari anggota grup
+  yang relevan. Ringkasan menggunakan rentang tanggal yang sama melalui aksi
+  **Muat ringkasan aktivitas**. Pilihan petugas mencakup akun yang dinonaktifkan.
+- Pengiriman menggabungkan pemilihan kunci halaman dan total eksak pada database
+  yang mendukung fungsi jendela. Filter tanggal mempersempit kandidat batch
+  Lokal dengan indeks `withdrawn_at` dan tetap menghitung status serta tanggal
+  minimum dari semua anggota batch terpilih. Daftar Ekspor tanpa filter tingkat
+  baris dapat membaca langsung satu peristiwa per rencana selesai. Ringkasan
+  semua histori dan opsi operator Lokal/Ekspor dimuat saat diminta.
+- Opsi operator pada laporan operasional lain juga dimuat saat diminta. Tampilan
+  stok Lokal mengirim satu salinan setiap kategori saran dan membangun indeks
+  saran di browser saat dibuka. Lookup pallet hasil merge memakai set.
+  Dashboard mengagregasi kuantitas di tingkat part, melewati agregasi stok untuk
+  Sales, dan melewati statistik ringkas yang tidak ditampilkan pada dashboard
+  analitik Admin. Jendela harian memakai batas awal inklusif dan akhir eksklusif.
+- Expired Box Lokal dan Ekspor memuat baris inventory atau transaksi sesuai tab.
+  Jumlah di navigasi, sinkronisasi expiry, dan izin tetap mengikuti jalur yang
+  berlaku. Polling Stock Opname mengambil pengumuman terakhir untuk sesi aktif
+  dan melewati pencarian histori saat tidak ada sesi aktif.
+
+| Skenario kernel HTTP, 100.000 baris per sumber | SQLite sebelum → sesudah | MySQL sebelum → sesudah |
+|---|---:|---:|
+| Audit Trail | 2.167 → 951 ms | 5.513 → 4.692 ms |
+| Laporan Pengiriman | 1.676 → 895 ms | 1.409 → 1.352 ms |
+| Tab Redo Pengiriman | 2.125 → 581 ms | 3.007 → 1.246 ms |
+
+Angka merupakan median pengukuran jalur Laravel dengan Blade dan middleware
+dalam satu proses, lima sampel SQLite dan tiga sampel MySQL. Pengukuran ulang
+SQLite untuk Audit Trail memakai tiga sampel setelah perubahan hitungan mentah.
+Angka HTTP MySQL untuk Audit Trail memakai iterasi sebelum perubahan tersebut.
+Hasil MySQL warm Audit Trail pada iterasi tersebut 3.876 → 4.636 ms.
+Host lab menjalankan beberapa pekerjaan bersamaan. Sampel awal dan median
+sampel berikutnya ditampilkan terpisah di skrip. Sampel pertama masih dapat
+memakai cache OS atau buffer database dari proses seed.
+
+Mode `http` mengukur server sampai respons selesai, termasuk jumlah kueri,
+duplikat, perkiraan waktu di luar SQL, memori PHP, ukuran body, jumlah elemen
+dan waktu dari mulai render view hingga respons. Chrome headless loopback
+mengukur transfer, TTFB, DOM interaktif, kesiapan tabel dengan penanda DOM,
+long task dan perpindahan tab pada lebar 1.366 dan 390 piksel. Hasil browser
+bervariasi pada host uji. Tabel berisi 50 aktivitas audit dan 15 peristiwa
+pengiriman. Tab Redo memicu satu request. Opsi operator mengembalikan fokus ke
+combobox. Tabel siap dan pergantian tab di browser masih melewati sasaran.
+Sampel desktop setelah perubahan mencatat TTFB 1,68–5,70 detik, transfer
+16–67 ms, JavaScript 4–33 ms dan layout 17–37 ms. Elemen DOM turun dari
+1.271 ke 1.250 untuk Audit Trail dan 681 ke 661 untuk Pengiriman.
+
+`EXPLAIN QUERY PLAN` SQLite menunjukkan pencarian `withdrawn_at` dengan batas
+awal dan akhir, lookup `withdrawal_batch_id`, serta lookup Audit ke PK untuk
+baris halaman. `COUNT(*)` Audit tanpa filter membaca indeks penutup
+`audit_logs_user_id_index`. Sortir dan agregasi peristiwa masih dapat memakai B-tree
+sementara. Indeks yang ada tetap dipakai. Tidak ada migration tambahan.
+
+`EXPLAIN ANALYZE` MySQL pada fixture 100.000 membaca 100.000 log untuk
+pengelompokan Audit. Hitungan Audit satu hari memakai indeks penutup
+`audit_logs_created_at_index` dengan 360 baris, dan lookup rincian membaca 50
+log lewat PK. Pengiriman periode penuh membaca 100.000 baris sekali untuk
+agregasi seleksi. Pada verifikasi akhir filter sehari dengan 10.000 baris,
+database membaca 120 kandidat baris withdrawal setelah pencocokan batch, dan
+hanya membaca 75 baris box untuk 15 kejadian di halaman. Optimizer masih
+dapat membaca seluruh indeks nilai batch yang lebih sempit untuk menentukan
+kandidat. Median studi layanan sehari pada 100.000 MySQL turun dari 1.609 ke
+300 ms pada iterasi awal. Jalur akhir diuji kembali di kedua database.
+
+Pada 500.000 baris per sumber, daftar Pengiriman sehari 7.301 → 725 ms.
+Periode penuh Pengiriman 6.310 → 4.389 ms. Audit Trail satu hari
+16.812 → 6.212 ms dan periode penuh 24.293 → 7.266 ms pada iterasi awal.
+Audit pada halaman jauh di fixture yang sama 6.410 → 10.428 ms. Total dan
+kunci pembatas halaman cocok di semua skenario tersebut. Variasi I/O pada
+host uji cukup besar sehingga angka halaman jauh perlu diulang pada lab khusus.
+
+Pada satu juta baris per sumber, dua sampel berpasangan memakai file SQLite
+yang sama dan indeks dibangun sebelum pengukuran. Audit Trail periode penuh
+10.999 → 9.344 ms dan filter satu hari 20.375 → 9.581 ms. Pengiriman periode
+penuh 7.796 → 4.157 ms dan filter satu hari 5.753 → 643 ms. Jumlah hasil dan
+kunci pembatas halaman cocok, termasuk 900.001 aktivitas audit dan 188.235
+pengiriman periode penuh.
+
+Pada lima juta baris per sumber, uji satu sampel berpasangan untuk filter
+satu hari selesai di file SQLite yang sama. Audit Trail 92.953 → 55.402 ms
+dengan 12.535 aktivitas. Pengiriman 54.627 → 5.785 ms dengan 2.597 peristiwa.
+Total serta kunci batas halaman identik. Tambahan puncak heap PHP sesudah
+perubahan sekitar 193 KiB untuk Audit dan 103 KiB untuk Pengiriman. Pengukuran
+ini mencakup jalur layanan, sehingga tidak menetapkan batas waktu aman server
+web. Tidak ada pengukuran periode penuh atau sampel warm pada skala lima juta.
+
+Verifikasi mencakup 197 tes Laravel unik dengan 3.054 assertion di pengujian
+terarah, 203 tes frontend, serta build Vite. Pengujian mengulang ekspor sinkron,
+ekspor antrean, jumlah PCS dan box, izin, histori, dan aset lokal. Pengukuran
+browser dilakukan dengan profil Chrome headless sementara.
+
+```powershell
+php scripts/benchmark-performance.php 100000 5 http sqlite-file
+$env:WHFG_PERF_CASES = 'audit-list-all,shipment-list-day'
+$env:WHFG_PERF_EXPLAIN = $env:WHFG_PERF_CASES
+php scripts/benchmark-performance.php 100000 3 '' sqlite-file
+# Khusus MySQL lab dengan datadir kosong dan port loopback khusus.
+$env:WHFG_PERF_MYSQL_PORT = '43391'
+php scripts/benchmark-performance.php 100000 3 '' mysql-lab
+```
+
+Inventaris runtime diperiksa untuk 316 rute. Audit source mencakup dashboard,
+master data, server laporan, stok Lokal/Ekspor, inbound/outbound, jadwal dan
+approval delivery, not-full, picking dan verifikasi barcode, fulfillment,
+stok customer, Expired Box, Stock Opname, serta middleware, polling dan layout.
+Pada kode yang diperiksa tidak ditemukan rute Reorder Point mandiri. Biaya
+tersisa mencakup pencarian substring JSON Audit, OFFSET dalam, inventaris Lokal
+yang masih membentuk sejumlah tampilan dari seluruh hasil, perhitungan kesiapan
+FIFO lintas banyak order, agregasi total laporan, serta sinkronisasi expiry
+yang berjalan pada beberapa halaman selain scheduler. Perilaku dan hak akses
+tersebut perlu dijaga jika ada perubahan lanjutan.
+
+### File perubahan
+
+- Controller `AuditController.php`, `ShipmentReportController.php`,
+  `WarehouseReportController.php`, `DashboardController.php`,
+  `ExpiredBoxWorkspaceController.php`, `StockOpnameController.php`, dan
+  `StockViewController.php`.
+- Layanan `AuditTrailActivities.php` dan `ShipmentReportService.php` serta
+  registrasi rute di `routes/web.php`.
+- Blade `supervisor/audit/{index,summary}.blade.php`,
+  `operator/reports/ajax-feedback.blade.php`,
+  `operator/reports/partials/{records,shipments,shipment-summary}.blade.php`,
+  `shared/partials/{report-support,report-operators}.blade.php`, dan
+  `shared/stock-view/partials/{bootstrap-data,scripts}.blade.php`.
+- JavaScript `public/js/report-browser.js` dan `public/js/report-support.js`,
+  serta `scripts/benchmark-performance.php`.
+- Regresi `AuditBoxEditFilterTest.php`, `AuditTrailActivityTest.php`,
+  `PageLoadingPerformanceTest.php`, `ShipmentReportTest.php`, dan
+  `WarehouseScopedReportsTest.php`.
+
+## Audit 22 Desember 2026
+
 22 Desember 2026 · checkout `Export-plan` · baseline kode `90ebe6d`
 
 Perubahan dibuat di checkout pengembangan yang sudah berisi pekerjaan Perencanaan Pallet Ekspor. Pengukuran memakai fixture sintetis. Database operasional, konfigurasi production, deploy, dan push berada di luar eksekusi ini.

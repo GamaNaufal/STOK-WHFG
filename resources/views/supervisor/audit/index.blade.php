@@ -50,31 +50,19 @@
             @endif
         </span>
     </div>
-    <dl class="audit-metrics">
-        <div class="audit-metric audit-metric--total">
-            <dt>Total aksi</dt>
-            <dd><strong>{{ number_format((int) $summary['total_actions']) }}</strong><span>Seluruh aktivitas tercatat</span></dd>
-        </div>
-        <div class="audit-metric">
-            <dt>Input stok</dt>
-            <dd><strong>{{ number_format((int) $summary['stock_inputs']) }}</strong><span>Stok masuk</span></dd>
-        </div>
-        <div class="audit-metric">
-            <dt>Pengambilan stok</dt>
-            <dd><strong>{{ number_format((int) $summary['stock_withdrawals']) }}</strong><span>Stok keluar</span></dd>
-        </div>
-        <div class="audit-metric">
-            <dt>Redo delivery</dt>
-            <dd><strong>{{ number_format((int) $summary['delivery_redos']) }}</strong><span>Pengiriman diulang</span></dd>
-        </div>
-    </dl>
+    @include('shared.partials.report-support', [
+        'content' => $summary === null ? null : 'supervisor.audit.summary',
+        'supportUrl' => route('audit.support', ['component' => 'summary'] + array_filter(Arr::only($filters, ['start_date', 'end_date']))),
+        'fallbackUrl' => request()->fullUrlWithQuery(['with_support' => 1]).'#audit-overview-title',
+        'label' => 'Muat ringkasan aktivitas',
+    ])
 </section>
 
 <!-- Filter Form -->
 @php
     $activeFilterCount = collect(request()->only('q', 'start_date', 'end_date', 'type', 'action', 'user_id', 'quick_filter'))
         ->filter(fn ($value) => is_scalar($value) && filled($value))->count();
-    $quickQuery = array_filter(request()->except('page', 'q'), fn ($value) => filled($value));
+    $quickQuery = array_filter(request()->except('page', 'q', 'with_support'), fn ($value) => filled($value));
     $quickSearch = $filters['q'] !== '' ? ['q' => $filters['q']] : [];
     $boxEditQuickActive = $quickQuery == ['quick_filter' => 'box_edit'];
     $boxDeleteQuickActive = $quickQuery == ['type' => 'other', 'action' => 'box_deleted_by_stock_view'];
@@ -153,14 +141,15 @@
             </div>
             <div class="audit-filter-field">
                 <label for="audit-user" class="form-label">Petugas</label>
-                <select data-search-select id="audit-user" class="form-select" name="user_id">
-                    <option value="">Semua petugas</option>
-                    @foreach($users as $user)
-                        <option value="{{ $user->id }}" {{ $filters['user_id'] == $user->id ? 'selected' : '' }}>
-                            {{ $user->name }}
-                        </option>
-                    @endforeach
-                </select>
+                @include('shared.partials.report-operators', ['id' => 'audit-user', 'placeholder' => 'Semua petugas', 'deferred' => $summary === null])
+                @if($summary === null)
+                    @include('shared.partials.report-support', [
+                        'target' => 'audit-user',
+                        'supportUrl' => route('audit.support', ['component' => 'operators'] + array_filter(Arr::only($filters, ['user_id']))),
+                        'fallbackUrl' => request()->fullUrlWithQuery(['with_support' => 1]).'#audit-user',
+                        'label' => 'Muat pilihan petugas',
+                    ])
+                @endif
             </div>
             <div class="audit-filter-actions">
                 <button type="submit" class="btn btn-primary"><i class="bi bi-search" aria-hidden="true"></i> Cari</button>
@@ -296,4 +285,8 @@
     </div>
 </section>
 
+@endsection
+
+@section('scripts')
+<script type="module" src="{{ asset('js/report-support.js') }}?v={{ filemtime(public_path('js/report-support.js')) }}"></script>
 @endsection

@@ -20,14 +20,12 @@
     @include('operator.reports.scope-nav')
     <section class="shipment-overview" aria-labelledby="shipment-overview-title">
         <div class="withdrawal-report-overview-heading"><div><span class="withdrawal-report-eyebrow">Ringkasan {{ $scopeLabel }}</span><h2 id="shipment-overview-title">Seluruh histori pengiriman</h2></div><p>Ringkasan seluruh histori, tabel dan Excel mengikuti filter.</p></div>
-        <div class="shipment-metrics">
-            <dl><dt>Delivery selesai</dt><dd>{{ number_format($summary->completed_deliveries) }}<small>kejadian pengiriman</small></dd></dl>
-            <dl><dt>PCS terkirim netto</dt><dd>{{ number_format($summary->shipped_pcs) }}<small>PCS</small></dd></dl>
-            <dl><dt>Box terkirim netto</dt><dd>{{ number_format($summary->shipped_boxes, 2, ',', '.') }}<small>box</small></dd></dl>
-            <dl><dt>Dikembalikan / Redo</dt><dd>{{ number_format($summary->redo_events) }}<small>kejadian terpisah</small></dd></dl>
-        </div>
-        <p class="plan-help mt-2">Satu baris mewakili satu kejadian pengiriman. Redo tidak menambah jumlah delivery selesai atau barang terkirim netto.</p>
-        @if($summary->legacy_events)<p class="shipment-history-note"><i class="bi bi-info-circle" aria-hidden="true"></i> {{ number_format($summary->legacy_events) }} catatan/batch lama belum memiliki tautan delivery. Jumlah barangnya tetap diperhitungkan sesuai status, jumlah delivery selesai hanya menghitung pengiriman dengan referensi delivery.</p>@endif
+        @include('shared.partials.report-support', [
+            'content' => $summary === null ? null : 'operator.reports.partials.shipment-summary',
+            'supportUrl' => route('reports.shipment-support', ['component' => 'summary', 'scope' => $filters['scope']]),
+            'fallbackUrl' => request()->fullUrlWithQuery(['with_support' => 1]).'#shipment-overview-title',
+            'label' => 'Muat ringkasan pengiriman',
+        ])
     </section>
     <nav class="shipment-tabs" aria-label="Jenis histori pengiriman">
         @foreach(['completed'=>'Pengiriman selesai', 'reversed'=>'Histori Redo / pengembalian', ''=>'Semua catatan'] as $value=>$label)
@@ -42,7 +40,18 @@
                 <div><label class="form-label" for="shipment-{{ $key }}">{{ $label }}</label><input class="form-control" id="shipment-{{ $key }}" name="{{ $key }}" type="{{ str_ends_with($key,'date')?'date':'search' }}" value="{{ $filters[$key] }}" maxlength="{{ $key==='customer_name'?150:100 }}" autocomplete="off"></div>
             @endforeach
             <div><label class="form-label" for="shipment-status">Status</label><select class="form-select" id="shipment-status" name="status"><option value="">Semua status</option>@foreach($statuses as $value=>$label)<option value="{{ $value }}" @selected($filters['status']===$value)>{{ $label }}</option>@endforeach</select></div>
-            <div><label class="form-label" for="shipment-operator">Operator tercatat</label><select data-search-select class="form-select" id="shipment-operator" name="user_id"><option value="">Semua operator</option>@foreach($users as $user)<option value="{{ $user->id }}" @selected((string)$filters['user_id']===(string)$user->id)>{{ $user->name }}</option>@endforeach</select></div>
+            <div>
+                <label class="form-label" for="shipment-operator">Operator tercatat</label>
+                @include('shared.partials.report-operators', ['id' => 'shipment-operator', 'placeholder' => 'Semua operator', 'deferred' => $summary === null])
+                @if($summary === null)
+                    @include('shared.partials.report-support', [
+                        'target' => 'shipment-operator',
+                        'supportUrl' => route('reports.shipment-support', ['component' => 'operators', 'scope' => $filters['scope']] + array_filter(Arr::only($filters, ['user_id']))),
+                        'fallbackUrl' => request()->fullUrlWithQuery(['with_support' => 1]).'#shipment-operator',
+                        'label' => 'Muat pilihan operator',
+                    ])
+                @endif
+            </div>
             <div class="plan-inline-actions"><button type="submit" class="btn btn-primary">Terapkan</button><a data-report-reset class="btn btn-outline-secondary" href="{{ route('reports.withdrawal', ['scope'=>$filters['scope']]) }}">Atur ulang</a></div>
         </form>
     </section>

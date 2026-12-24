@@ -5,8 +5,10 @@ namespace App\Http\Controllers;
 use App\Exports\ReportSnapshot;
 use App\Exports\ShipmentReportExport;
 use App\Exports\StreamingWorkbook;
+use App\Models\User;
 use App\Services\ShipmentReportService;
 use App\Support\ReportPageResponse;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\Request;
 
 class ShipmentReportController extends Controller
@@ -15,10 +17,26 @@ class ShipmentReportController extends Controller
     {
         $filters = $service->filters($request);
         $rows = ReportSnapshot::read(fn () => $service->page($filters))->withQueryString();
-        $summary = $service->summary($filters['scope']);
-        $users = $service->operators($filters['scope']);
+        $withSupport = $request->boolean('with_support');
+        $summary = $withSupport ? $service->summary($filters['scope']) : null;
+        $users = match (true) {
+            $withSupport => $service->operators($filters['scope']),
+            $filters['user_id'] !== '' => User::query()->whereKey($filters['user_id'])->get(['id', 'name']),
+            default => new Collection,
+        };
         return ReportPageResponse::make($request, 'operator.reports.shipments', compact('filters', 'rows', 'summary', 'users')
             + ['withdrawals' => $rows, 'statuses' => $service::STATUSES]);
+    }
+
+    public function support(Request $request, string $component, ShipmentReportService $service)
+    {
+        $filters = $service->filters($request);
+        $data = $component === 'summary'
+            ? ['summary' => $service->summary($filters['scope'])]
+            : ['users' => $service->operators($filters['scope']), 'filters' => $filters, 'id' => 'shipment-operator', 'placeholder' => 'Semua operator'];
+
+        return response()->json(['html' => view($component === 'summary' ? 'operator.reports.partials.shipment-summary' : 'shared.partials.report-operators', $data)->render()])
+            ->header('Cache-Control', 'private, no-store');
     }
 
     private function event(Request $request, string $shipment, ShipmentReportService $service): array

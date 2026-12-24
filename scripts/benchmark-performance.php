@@ -17,13 +17,13 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 
 require __DIR__.'/../vendor/autoload.php';
-$rows = filter_var($argv[1] ?? 100000, FILTER_VALIDATE_INT, ['options' => ['min_range' => 100, 'max_range' => 1050000]]);
+$rows = filter_var($argv[1] ?? 100000, FILTER_VALIDATE_INT, ['options' => ['min_range' => 100, 'max_range' => 5000000]]);
 $repeats = filter_var($argv[2] ?? 5, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 30]]);
 $export = $argv[3] ?? '';
 $engine = $argv[4] ?? 'sqlite';
-if (! $rows || ! $repeats || ! in_array($export, ['', 'audit', 'shipment', 'index', 'workbook', 'concurrent'], true)
+if (! $rows || ! $repeats || ! in_array($export, ['', 'audit', 'shipment', 'index', 'workbook', 'concurrent', 'http'], true)
     || ! in_array($engine, ['sqlite', 'sqlite-file', 'mysql-lab'], true)) {
-    exit("Usage: php scripts/benchmark-performance.php [rows] [repeats] [''|audit|shipment|index|workbook|concurrent] [sqlite|sqlite-file|mysql-lab]\n");
+    exit("Usage: php scripts/benchmark-performance.php [rows] [repeats] [''|audit|shipment|index|workbook|concurrent|http] [sqlite|sqlite-file|mysql-lab]\n");
 }
 
 $app = require __DIR__.'/../bootstrap/app.php';
@@ -94,7 +94,11 @@ if ($engine === 'sqlite-file') {
 }
 if ($engine === 'mysql-lab') {
     // A dedicated local lab instance, with its own empty datadir. Never read .env credentials.
-    $lab = new PDO('mysql:host=127.0.0.1;port=43389;charset=utf8mb4', 'root', '', [PDO::ATTR_TIMEOUT => 5]);
+    $port = filter_var(getenv('WHFG_PERF_MYSQL_PORT') ?: 43389, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1024, 'max_range' => 65535]]);
+    if (! $port) {
+        throw new InvalidArgumentException('Invalid MySQL lab port.');
+    }
+    $lab = new PDO("mysql:host=127.0.0.1;port={$port};charset=utf8mb4", 'root', '', [PDO::ATTR_TIMEOUT => 5]);
     if ($shared !== false) {
         if ($export !== 'shipment' || ! preg_match('/^whfg_perf_[a-f0-9]{16}$/D', $shared)) {
             throw new RuntimeException('Shared schema must be the benchmark parent fixture.');
@@ -106,7 +110,7 @@ if ($engine === 'mysql-lab') {
         register_shutdown_function(fn () => $lab->exec("DROP DATABASE `{$schema}`"));
     }
     $version = $lab->query('SELECT VERSION()')->fetchColumn();
-    $database = ['driver' => 'mysql', 'host' => '127.0.0.1', 'port' => 43389, 'database' => $schema,
+    $database = ['driver' => 'mysql', 'host' => '127.0.0.1', 'port' => $port, 'database' => $schema,
         'username' => 'root', 'password' => '', 'prefix' => '', 'charset' => 'utf8mb4', 'collation' => 'utf8mb4_unicode_ci', 'strict' => true];
 }
 config([
@@ -212,19 +216,26 @@ if ($shared === false && $engine === 'mysql-lab' && $rows > 100000 && $rows <= 1
 
 $queries = 0;
 $sqlMs = 0.0;
-DB::listen(function ($entry) use (&$queries, &$sqlMs) {
-    $queries++;
-    $sqlMs += $entry->time;
+$statements = [];
+$explaining = false;
+$plans = array_filter(explode(',', getenv('WHFG_PERF_EXPLAIN') ?: ''));
+DB::listen(function ($entry) use (&$queries, &$sqlMs, &$statements, &$explaining) {
+    if (! $explaining) {
+        $queries++;
+        $sqlMs += $entry->time;
+        $statements[] = $entry;
+    }
 });
 $cases = array_filter(explode(',', getenv('WHFG_PERF_CASES') ?: ''));
-$measure = function (string $name, Closure $run, int $samples) use (&$queries, &$sqlMs, $cases) {
+$measure = function (string $name, Closure $run, int $samples, ?Closure $describe = null) use (&$queries, &$sqlMs, &$statements, &$explaining, $cases, $plans, $engine) {
     if ($cases !== [] && ! in_array($name, $cases, true)) {
         return;
     }
-    $times = $sqlTimes = $counts = $peaks = [];
+    $times = $sqlTimes = $appTimes = $counts = $duplicates = $peaks = [];
     for ($i = 0; $i < $samples; $i++) {
         $queries = 0;
         $sqlMs = 0;
+        $statements = [];
         gc_collect_cycles();
         memory_reset_peak_usage();
         $initialMemory = memory_get_usage();
@@ -232,21 +243,73 @@ $measure = function (string $name, Closure $run, int $samples) use (&$queries, &
         $result = $run();
         $times[] = (hrtime(true) - $start) / 1e6;
         $sqlTimes[] = $sqlMs;
+        $appTimes[] = max(0, end($times) - $sqlMs);
         $counts[] = $queries;
+        $duplicates[] = $queries - count(array_unique(array_map(fn ($entry) => serialize([$entry->sql, $entry->bindings]), $statements)));
         $peaks[] = memory_get_peak_usage() - $initialMemory;
     }
+    $first = $times[0];
+    $warm = array_slice($times, 1);
+    sort($warm);
     sort($times);
     sort($sqlTimes);
+    sort($appTimes);
     $percentile = fn (array $values, float $p) => round($values[(int) ceil(count($values) * $p) - 1], 2);
     echo json_encode(['scenario' => $name, 'samples' => $samples, 'median_ms' => $percentile($times, .5),
+        'first_ms' => round($first, 2), 'warm_median_ms' => $warm === [] ? null : $percentile($warm, .5),
         'p95_ms' => $samples >= 20 ? $percentile($times, .95) : null, 'sql_median_ms' => $percentile($sqlTimes, .5),
-        'queries' => max($counts), 'extra_php_peak_bytes' => max($peaks), 'result' => $result], JSON_THROW_ON_ERROR).PHP_EOL;
+        'outside_sql_median_ms' => $percentile($appTimes, .5), 'queries' => max($counts), 'duplicate_queries' => max($duplicates),
+        'extra_php_peak_bytes' => max($peaks), 'result' => $describe ? $describe($result) : $result], JSON_THROW_ON_ERROR).PHP_EOL;
+    if (in_array($name, $plans, true)) {
+        $explaining = true;
+        foreach ($statements as $statement) {
+            if (str_starts_with(strtolower($statement->sql), 'select ')) {
+                $prefix = $engine === 'mysql-lab' ? 'EXPLAIN ANALYZE ' : 'EXPLAIN QUERY PLAN ';
+                echo json_encode(['scenario' => $name, 'sql_ms' => $statement->time, 'sql' => $statement->sql,
+                    'plan' => DB::select($prefix.$statement->sql, $statement->bindings)], JSON_THROW_ON_ERROR).PHP_EOL;
+            }
+        }
+        $explaining = false;
+    }
 };
 
 $audit = app(AuditTrailActivities::class);
 $shipments = app(ShipmentReportService::class);
 $now = '2026-07-15';
 echo json_encode(['database' => $engine, 'database_version' => $version, 'rows_per_source' => $rows, 'php' => PHP_VERSION]).PHP_EOL;
+if ($export === 'http') {
+    $kernel = app(\Illuminate\Contracts\Http\Kernel::class);
+    $renderStart = null;
+    view()->composer(['supervisor.audit.index', 'operator.reports.shipments', 'operator.reports.partials.shipments'], function () use (&$renderStart) {
+        $renderStart ??= hrtime(true);
+    });
+    foreach (['audit-http' => ['/audit-trail', false], 'shipment-http' => ['/reports/withdrawal', false],
+        'shipment-tab-http' => ['/reports/withdrawal?status=reversed', true]] as $name => [$path, $json]) {
+        $measure($name, function () use ($path, $json, $kernel, $operator, &$renderStart) {
+            $renderStart = null;
+            Auth::setUser($operator);
+            $request = Request::create($path, server: ['HTTP_ACCEPT' => $json ? 'application/json' : 'text/html']);
+            $response = $kernel->handle($request);
+            $renderMs = $renderStart === null ? null : round((hrtime(true) - $renderStart) / 1e6, 2);
+            $kernel->terminate($request, $response);
+            if ($response->getStatusCode() !== 200) {
+                throw new RuntimeException('Unexpected HTTP response: '.$response->getStatusCode());
+            }
+
+            return [$response->getContent(), $renderMs];
+        }, $repeats, function (array $result) use ($json) {
+            [$body, $renderMs] = $result;
+            $html = $json ? json_decode($body, true, flags: JSON_THROW_ON_ERROR)['html'] : $body;
+            $dom = new \DOMDocument;
+            $dom->loadHTML('<?xml encoding="UTF-8">'.$html, LIBXML_NOERROR | LIBXML_NOWARNING | LIBXML_NONET);
+            $xpath = new \DOMXPath($dom);
+
+            return ['body_bytes' => strlen($body), 'dom_elements' => $dom->getElementsByTagName('*')->length,
+                'last_view_to_response_ms' => $renderMs, 'rows' => $xpath->query('//table/tbody/tr')->length];
+        });
+    }
+    exit;
+}
 if ($export === 'concurrent') {
     if ($engine !== 'mysql-lab') {
         exit("The concurrency probe requires the MySQL lab.\n");

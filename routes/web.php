@@ -325,8 +325,12 @@ Route::middleware(['auth', 'active', 'features', \App\Http\Middleware\CheckStock
         Route::get('/reports/shipments/{shipment}/export', [\App\Http\Controllers\ShipmentReportController::class, 'export'])->name('reports.shipments.export');
         Route::get('/reports/shipments/{shipment}', [\App\Http\Controllers\ShipmentReportController::class, 'show'])->name('reports.shipments.show');
         Route::get('/reports/withdrawal', [ReportController::class, 'withdrawalReport'])->name('reports.withdrawal');
+        Route::get('/reports/shipment-support/{component}', [\App\Http\Controllers\ShipmentReportController::class, 'support'])
+            ->whereIn('component', ['summary', 'operators'])->middleware(\App\Http\Middleware\ReadOnlySession::class)->name('reports.shipment-support');
         Route::get('/reports/stock-input', [ReportController::class, 'stockInputReport'])->name('reports.stock-input');
         Route::get('/reports/records', [\App\Http\Controllers\WarehouseReportController::class, 'index'])->name('reports.records');
+        Route::get('/reports/records/operators', [\App\Http\Controllers\WarehouseReportController::class, 'operators'])
+            ->middleware(\App\Http\Middleware\ReadOnlySession::class)->name('reports.records.operators');
         Route::get('/reports/records/export', [\App\Http\Controllers\WarehouseReportController::class, 'export'])->name('reports.records.export');
         Route::get('/reports/records/{record}', [\App\Http\Controllers\WarehouseReportController::class, 'detail'])->whereNumber('record')->name('reports.records.detail');
         Route::get('/reports/operational/export', [ReportController::class, 'exportOperationalExcel'])->name('reports.operational.export');
@@ -360,6 +364,8 @@ Route::middleware(['auth', 'active', 'features', \App\Http\Middleware\CheckStock
 
         // Audit Trail Report
         Route::get('/audit-trail', [\App\Http\Controllers\AuditController::class, 'index'])->name('audit.index');
+        Route::get('/audit-trail/support/{component}', [\App\Http\Controllers\AuditController::class, 'support'])
+            ->whereIn('component', ['summary', 'operators'])->middleware(\App\Http\Middleware\ReadOnlySession::class)->name('audit.support');
         Route::get('/audit-trail/export', [\App\Http\Controllers\AuditController::class, 'export'])->name('audit.export');
         Route::get('/audit-trail/{log}', [\App\Http\Controllers\AuditController::class, 'show'])->whereNumber('log')->name('audit.show');
 

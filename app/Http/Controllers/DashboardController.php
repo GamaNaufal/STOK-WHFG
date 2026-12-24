@@ -65,9 +65,8 @@ class DashboardController extends Controller
 
         $boxQuery = $this->applyStoredLocationExistsFilter($boxQuery);
 
-        $totalBox = $boxQuery->count();
-        $totalPcs = (int) $boxQuery->sum('boxes.pcs_quantity');
-        $boxPartNumbers = $boxQuery->pluck('boxes.part_number')->filter()->unique()->values();
+        $boxes = $boxQuery->groupBy('boxes.part_number')->groupByRaw('HEX(boxes.part_number)')
+            ->select('boxes.part_number')->selectRaw('SUM(boxes.pcs_quantity) AS pcs')->get();
 
         // 2. Legacy Pallet Items
         $legacyItemsQuery = DB::table('pallet_items')
@@ -82,14 +81,9 @@ class DashboardController extends Controller
                     ->whereColumn('pallet_boxes.pallet_id', 'pallets.id');
             });
 
-        $legacyBox = (int) $legacyItemsQuery->sum('pallet_items.box_quantity');
-        $legacyPcs = (int) $legacyItemsQuery->sum('pallet_items.pcs_quantity');
-        $legacyPartNumbers = $legacyItemsQuery->pluck('pallet_items.part_number')->filter()->unique()->values();
-
-        $totalBox += $legacyBox;
-        $totalPcs += $legacyPcs;
-
-        $totalItems = $boxPartNumbers->merge($legacyPartNumbers)->unique()->count();
+        $legacy = $legacyItemsQuery->groupBy('pallet_items.part_number')->groupByRaw('HEX(pallet_items.part_number)')
+            ->select('pallet_items.part_number')->selectRaw('SUM(pallet_items.pcs_quantity) AS pcs')->get();
+        $totalItems = $boxes->pluck('part_number')->merge($legacy->pluck('part_number'))->filter()->unique()->count();
 
         // 3. Pallets with Location that contain stock
         $palletsWithLocation = DB::table('stock_locations')
@@ -124,8 +118,7 @@ class DashboardController extends Controller
         return [
             'pallets_with_location' => $palletsWithLocation,
             'total_items' => $totalItems,
-            'total_box' => $totalBox,
-            'total_pcs' => $totalPcs,
+            'total_pcs' => (int) $boxes->sum('pcs') + (int) $legacy->sum('pcs'),
         ];
     }
 
@@ -133,7 +126,10 @@ class DashboardController extends Controller
     {
         $userRole = $request->user()->role;
         $analytics = $access->dashboardMode($userRole) === RoleFeatureAccess::DASHBOARD_ANALYTICS;
-        if ($analytics && ($userRole !== 'admin' || $request->expectsJson())) {
+        if ($analytics) {
+            if ($userRole === 'admin' && ! $request->expectsJson()) {
+                app(ExpiredBoxService::class)->syncStatuses();
+            }
             return $this->operational($request, compact('userRole'));
         }
         if ($userRole === 'export_operator') {
@@ -141,7 +137,9 @@ class DashboardController extends Controller
         }
 
         $stats = [];
-        $stockSummaryTotals = $this->buildStockSummaryTotals();
+        $stockSummaryTotals = $userRole === 'sales' ? [] : $this->buildStockSummaryTotals();
+        $today = today();
+        $tomorrow = $today->copy()->addDay();
 
         // WAREHOUSE OPERATOR
         if ($userRole === 'warehouse_operator') {
@@ -164,7 +162,7 @@ class DashboardController extends Controller
                 'pending_orders' => DeliveryOrder::where('status', 'pending')->count(),
                 'approved_orders' => DeliveryOrder::where('status', 'approved')->count(),
                 'completed_orders' => DeliveryOrder::where('status', 'completed')->count(),
-                'today_orders' => DeliveryOrder::whereDate('created_at', today())->count(),
+                'today_orders' => DeliveryOrder::where('created_at', '>=', $today)->where('created_at', '<', $tomorrow)->count(),
             ];
         }
         // PPC
@@ -185,7 +183,8 @@ class DashboardController extends Controller
                 'total_pcs' => $stockSummaryTotals['total_pcs'],
                 'total_locations' => StockLocation::distinct('warehouse_location')->count(),
                 'total_orders' => DeliveryOrder::count(),
-                'completed_orders_today' => DeliveryOrder::where('status', 'completed')->whereDate('created_at', today())->count(),
+                'completed_orders_today' => DeliveryOrder::where('status', 'completed')->where('created_at', '>=', $today)
+                    ->where('created_at', '<', $tomorrow)->count(),
                 'total_deliveries' => DeliveryPickSession::count(),
             ];
         }
@@ -194,11 +193,9 @@ class DashboardController extends Controller
             // Get expired box information
             $expiredService = app(ExpiredBoxService::class);
             $expiredService->syncStatuses();
-            $expiredBoxes = $expiredService->getExpirableBoxesQuery()
-                ->whereIn('boxes.expired_status', ['warning', 'expired'])
-                ->get();
-            $warningBoxes = $expiredBoxes->filter(fn($row) => $row->expired_status === 'warning')->count();
-            $expiredBoxesCount = $expiredBoxes->filter(fn($row) => $row->expired_status === 'expired')->count();
+            $expiryCounts = $expiredService->getExpirableBoxesQuery()
+                ->whereIn('boxes.expired_status', ['warning', 'expired'])->groupBy('boxes.expired_status')
+                ->select('boxes.expired_status')->selectRaw('COUNT(*) AS box_count')->pluck('box_count', 'expired_status');
 
             $stats = [
                 'role_label' => 'Admin Warehouse',
@@ -208,39 +205,9 @@ class DashboardController extends Controller
                 'total_pcs' => $stockSummaryTotals['total_pcs'],
                 'pending_scan_issues' => DeliveryIssue::where('status', 'pending')->count() + \App\Models\ExportPickingIssue::where('status', 'pending')->count(),
                 'total_items' => $stockSummaryTotals['total_items'],
-                'warning_boxes' => $warningBoxes,
-                'expired_boxes' => $expiredBoxesCount,
+                'warning_boxes' => (int) ($expiryCounts['warning'] ?? 0),
+                'expired_boxes' => (int) ($expiryCounts['expired'] ?? 0),
             ];
-        }
-        // ADMIN IT (Full access)
-        elseif ($userRole === 'admin') {
-            // Get expired box information
-            $expiredService = app(ExpiredBoxService::class);
-            $expiredService->syncStatuses();
-            $expiredBoxes = $expiredService->getExpirableBoxesQuery()
-                ->whereIn('boxes.expired_status', ['warning', 'expired'])
-                ->get();
-            $warningBoxes = $expiredBoxes->filter(fn($row) => $row->expired_status === 'warning')->count();
-            $expiredBoxesCount = $expiredBoxes->filter(fn($row) => $row->expired_status === 'expired')->count();
-
-            $stats = [
-                'role_label' => 'Admin IT',
-                'total_pallets' => Pallet::count(),
-                'today_pallets' => Pallet::whereDate('created_at', today())->count(),
-                'pallets_with_location' => $stockSummaryTotals['pallets_with_location'],
-                'total_locations' => StockLocation::distinct('warehouse_location')->count(),
-                'total_items' => $stockSummaryTotals['total_items'],
-                'total_box' => $stockSummaryTotals['total_box'],
-                'total_pcs' => $stockSummaryTotals['total_pcs'],
-                'total_orders' => DeliveryOrder::count(),
-                'pending_orders' => DeliveryOrder::where('status', 'pending')->count(),
-                'warning_boxes' => $warningBoxes,
-                'expired_boxes' => $expiredBoxesCount,
-            ];
-
-            // Admin Utama uses the operational dashboard.
-            // Retain existing stock statistics and expiry synchronization above.
-            return $this->operational($request, compact('stats', 'userRole'));
         }
 
         return response()->view('shared.dashboard', compact('stats', 'userRole'))->header('Cache-Control', 'private, no-store');

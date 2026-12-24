@@ -72,7 +72,7 @@ class ShipmentReportTest extends TestCase
         $this->assertSame(30, (int) $summary->shipped_pcs);
         $this->assertSame(2, (int) $summary->shipped_boxes);
         $this->assertSame(1, (int) $summary->redo_events);
-        $this->get(route('reports.withdrawal'))->assertOk()->assertSee('Laporan Pengiriman')->assertSee('Delivery selesai')
+        $this->get(route('reports.withdrawal'))->assertOk()->assertSee('Laporan Pengiriman')->assertSee('Muat ringkasan pengiriman')
             ->assertViewHas('rows', fn ($rows) => $rows->total() === 1);
         $this->get(route('reports.withdrawal', ['status' => 'reversed']))->assertOk()->assertViewHas('rows', fn ($r) => $r->first()->event_key === 'local-s'.$old->id);
         $this->get(route('reports.withdrawal', ['status' => '']))->assertOk()->assertViewHas('rows', fn ($r) => $r->total() === 2);
@@ -299,6 +299,10 @@ class ShipmentReportTest extends TestCase
         $response->assertOk();
         $this->assertStringContainsString('status=', $response->json('html'));
         $this->get(route('reports.withdrawal', ['status' => '', 'q' => 'no-result']))->assertOk()
+            ->assertSee('Muat ringkasan pengiriman')->assertViewHas('rows', fn ($rows) => $rows->total() === 0);
+        $this->getJson(route('reports.shipment-support', ['component' => 'summary']))->assertOk()
+            ->assertJsonPath('html', fn ($html) => str_contains($html, '<dt>Dikembalikan / Redo</dt><dd>1'));
+        $this->get(route('reports.withdrawal', ['status' => '', 'q' => 'no-result', 'with_support' => 1]))->assertOk()
             ->assertViewHas('summary', fn ($summary) => (int) $summary->redo_events === 1)
             ->assertViewHas('rows', fn ($rows) => $rows->total() === 0);
         $session->items()->delete();

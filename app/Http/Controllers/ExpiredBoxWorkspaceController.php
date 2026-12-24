@@ -72,33 +72,41 @@ class ExpiredBoxWorkspaceController extends Controller
         $counts = (clone $query)->select($table.'.expired_status')->selectRaw('COUNT(*) as aggregate')->groupBy($table.'.expired_status')->pluck('aggregate', 'expired_status');
         $warningCount = (int) ($counts['warning'] ?? 0);
         $expiredCount = (int) ($counts['expired'] ?? 0);
-        $boxes = $query->when($search !== '', fn ($q) => $q->where(fn ($q) => $q
-            ->where($table.'.box_number', 'like', '%'.$search.'%')->orWhere($table.'.part_number', 'like', '%'.$search.'%')
-            ->orWhere($this->export() ? 'p.location_code' : 'stock_locations.warehouse_location', 'like', '%'.$search.'%')
-            ->orWhere($this->export() ? 'd.plan_code' : 'pallets.pallet_number', 'like', '%'.$search.'%')))
-            ->when(! empty($data['location_id']), fn ($q) => $q->where($locationTable.'.master_location_id', $data['location_id']))
-            ->orderBy('stored_at')->get();
-        $expiredBoxes = $boxes->where('expired_status', 'expired');
-        $warningBoxes = $boxes->where('expired_status', 'warning');
-        $inventoryGroups = ($tab === 'warning' ? $warningBoxes : $expiredBoxes)
-            ->groupBy(fn ($box) => ExpiredBoxHandling::groupKey($box->part_number, (int) $box->pcs_quantity));
         $transactionModel = $this->transactionModel();
         $open = fn ($query) => $query->whereNotIn('status', ['completed', 'rejected']);
         $processCount = $transactionModel::whereHas('handlings', $open)->count();
         $historyCount = $transactionModel::whereDoesntHave('handlings', $open)->count();
-        $transactions = $transactionModel::with('handlings')->when($tab === 'process', fn ($q) => $q->whereHas('handlings', $open))
-            ->when($tab === 'history', fn ($q) => $q->whereDoesntHave('handlings', $open))
-            ->when($search !== '', function ($query) use ($search) {
-                $query->where(function ($query) use ($search) {
-                    if (preg_match('/^EXP-\d{8}-(\d+)$/i', $search, $matches)) {
-                        $query->where('id', (int) $matches[1]);
-                    }
-                    $query->orWhereHas('handlings', fn ($q) => $q->where('source_box_number', 'like', '%'.$search.'%')
-                        ->orWhere('replacement_box_number', 'like', '%'.$search.'%')->orWhere('part_number', 'like', '%'.$search.'%'));
-                });
-            })->latest('id')->paginate(15, ['*'], 'transaction_page')->withQueryString();
-        $locations = ($this->export() ? ExportMasterLocation::query() : MasterLocation::query())->orderBy('code')->get(['id', 'code']);
-        $handledHistory = $this->export() ? collect() : \App\Models\ExpiredBoxReport::with('handler')
+        $transactions = null;
+        $locations = $inventoryGroups = $expiredBoxes = $warningBoxes = collect();
+        if (in_array($tab, ['expired', 'warning'], true)) {
+            $boxes = $query->where($table.'.expired_status', $tab)
+                ->when($search !== '', fn ($q) => $q->where(fn ($q) => $q
+                    ->where($table.'.box_number', 'like', '%'.$search.'%')->orWhere($table.'.part_number', 'like', '%'.$search.'%')
+                    ->orWhere($this->export() ? 'p.location_code' : 'stock_locations.warehouse_location', 'like', '%'.$search.'%')
+                    ->orWhere($this->export() ? 'd.plan_code' : 'pallets.pallet_number', 'like', '%'.$search.'%')))
+                ->when(! empty($data['location_id']), fn ($q) => $q->where($locationTable.'.master_location_id', $data['location_id']))
+                ->orderBy('stored_at')->get();
+            if ($tab === 'expired') {
+                $expiredBoxes = $boxes;
+            } else {
+                $warningBoxes = $boxes;
+            }
+            $inventoryGroups = $boxes->groupBy(fn ($box) => ExpiredBoxHandling::groupKey($box->part_number, (int) $box->pcs_quantity));
+            $locations = ($this->export() ? ExportMasterLocation::query() : MasterLocation::query())->orderBy('code')->get(['id', 'code']);
+        } else {
+            $transactions = $transactionModel::with('handlings')->when($tab === 'process',
+                fn ($query) => $query->whereHas('handlings', $open), fn ($query) => $query->whereDoesntHave('handlings', $open))
+                ->when($search !== '', function ($query) use ($search) {
+                    $query->where(function ($query) use ($search) {
+                        if (preg_match('/^EXP-\d{8}-(\d+)$/i', $search, $matches)) {
+                            $query->where('id', (int) $matches[1]);
+                        }
+                        $query->orWhereHas('handlings', fn ($q) => $q->where('source_box_number', 'like', '%'.$search.'%')
+                            ->orWhere('replacement_box_number', 'like', '%'.$search.'%')->orWhere('part_number', 'like', '%'.$search.'%'));
+                    });
+                })->latest('id')->paginate(15, ['*'], 'transaction_page')->withQueryString();
+        }
+        $handledHistory = $this->export() || $tab !== 'history' ? collect() : \App\Models\ExpiredBoxReport::with('handler')
             ->where('status', 'handled')->latest('handled_at')->paginate(15)->withQueryString();
         $scopeUrls = [];
         foreach (['domestic' => 'expired-box', 'export' => 'export.expired-box'] as $scope => $prefix) {

@@ -40,24 +40,10 @@ class AuditTrailActivities
     public function paginate(array $filters, int $limit = 50, ?int $knownTotal = null): LengthAwarePaginator
     {
         if (($filters['q'] ?? '') === '') {
-            $grouped = $this->matchingActivities($filters, true);
-            $single = $this->singleRecords($filters);
-            $total = $knownTotal ?? ((clone $single)->count() + DB::query()->fromSub(clone $grouped, 'groups')->count());
-            $number = Paginator::resolveCurrentPage();
-            $offset = ($number - 1) * $limit;
-            $results = collect();
-            if ($offset < $total) {
-                $first = $single->selectRaw("CONCAT('record:', id) AS activity_key, id AS representative_id,
-                    created_at AS activity_at, 1 AS member_count, 0 AS box_count")
-                    ->orderByDesc('created_at')->orderByDesc('id')->limit($offset + $limit);
-                $union = DB::query()->fromSub($first, 'records')->unionAll($this->representatives($grouped));
-                $results = DB::query()->fromSub($union, 'activities')->orderByDesc('activity_at')
-                    ->orderByDesc('representative_id')->forPage($number, $limit)->get();
-            }
-            $page = new Paginator($results, $total, $limit, $number, ['path' => Paginator::resolveCurrentPath()]);
+            $page = $this->pageWithoutSearch($filters, $limit, $knownTotal);
         } else {
             $number = Paginator::resolveCurrentPage();
-            $groups = $this->matchingActivities($filters);
+            $groups = $this->matchingActivities($filters, exactReference: true);
             $matches = DB::query()->fromSub($this->representatives(clone $groups), 'matches')
                 ->orderByDesc('activity_at')->orderByDesc('representative_id')->forPage($number, $limit);
 
@@ -71,6 +57,10 @@ class AuditTrailActivities
             }
 
             $page = new Paginator($results, (int) $total, $limit, $number, ['path' => Paginator::resolveCurrentPath()]);
+        }
+
+        if ($page->isEmpty()) {
+            return $page;
         }
 
         $boxCount = $this->jsonValue('audit_logs', 'total_box_quantity');
@@ -88,6 +78,48 @@ class AuditTrailActivities
 
             return $log;
         });
+    }
+
+    private function pageWithoutSearch(array $filters, int $limit, ?int $knownTotal): Paginator
+    {
+        $grouped = $this->matchingActivities($filters, true);
+        $single = $this->singleRecords($filters);
+        $number = Paginator::resolveCurrentPage();
+        $offset = ($number - 1) * $limit;
+        $first = (clone $single)->selectRaw("CONCAT('record:', id) AS activity_key, id AS representative_id,
+            created_at AS activity_at, 1 AS member_count, 0 AS box_count")
+            ->orderByDesc('created_at')->orderByDesc('id')->limit($offset + $limit);
+        $representatives = $this->representatives(clone $grouped);
+        $windowTotal = $knownTotal === null && $this->supportsWindowFunctions($grouped);
+        if ($windowTotal) {
+            [$conditions, $bindings] = $this->filter($filters);
+            $first->selectRaw('0 AS group_adjustment');
+            // Raw rows can be counted on an index. Correct that total only where multiple
+            // matching rows collapse to the same activity, even across the filter boundary.
+            if ($conditions === '') {
+                $representatives->selectRaw('1 - CAST(COUNT(*) AS SIGNED) AS group_adjustment');
+            } else {
+                $representatives->selectRaw("1 - CAST(SUM(CASE WHEN {$conditions} THEN 1 ELSE 0 END) AS SIGNED) AS group_adjustment", $bindings);
+            }
+        }
+        $union = DB::query()->fromSub($first, 'records')->unionAll($representatives);
+        $query = DB::query()->fromSub($union, 'activities')->orderByDesc('activity_at')
+            ->orderByDesc('representative_id')->forPage($number, $limit);
+
+        if ($windowTotal) {
+            $results = $query->select('activities.*')->selectRaw('SUM(group_adjustment) OVER () AS total_adjustment')->get();
+            if ($results->isNotEmpty()) {
+                $rawRows = DB::table('audit_logs')->when($conditions !== '', fn ($query) => $query->whereRaw($conditions, $bindings));
+                $total = $rawRows->count() + (int) $results->first()->total_adjustment;
+            } else {
+                $total = $number === 1 ? 0 : (clone $single)->count() + DB::query()->fromSub($grouped, 'groups')->count();
+            }
+        } else {
+            $total = $knownTotal ?? ((clone $single)->count() + DB::query()->fromSub($grouped, 'groups')->count());
+            $results = $offset < $total ? $query->get() : collect();
+        }
+
+        return new Paginator($results, $total, $limit, $number, ['path' => Paginator::resolveCurrentPath()]);
     }
 
     private function supportsWindowFunctions(Builder $query): bool
@@ -131,19 +163,35 @@ class AuditTrailActivities
         return $query;
     }
 
-    private function matchingActivities(array $filters, bool $groupsOnly = false): Builder
+    private function matchingActivities(array $filters, bool $groupsOnly = false, bool $exactReference = false): Builder
     {
         $entries = $this->entries($groupsOnly);
         $term = $filters['q'] ?? '';
-        if ($term !== '') {
+        $key = null;
+        $byId = $exactReference && preg_match('/^#([0-9]{1,18})$/D', $term, $match);
+        if ($byId) {
+            $id = (int) $match[1];
+            $reference = $this->entries()->where('audit_logs.id', $id)->first();
+            if ($reference === null) {
+                $entries->whereRaw('1 = 0');
+            } else {
+                $key = $reference->activity_key;
+                $entries = str_starts_with($key, 'record:')
+                    ? $entries->where('audit_logs.id', $id)
+                    : $this->activitySource($key, $reference->type);
+            }
+        } elseif ($term !== '') {
             $this->search->addMatchColumn($entries, $term);
         }
         $activities = DB::query()->fromSub($entries, 'entries')->groupBy('activity_key')->select('activity_key');
+        if ($key !== null) {
+            $activities->where('activity_key', $key);
+        }
         [$conditions, $bindings] = $this->filter($filters);
         if ($conditions !== '') {
             $activities->havingRaw("MAX(CASE WHEN {$conditions} THEN 1 ELSE 0 END) = 1", $bindings);
         }
-        if ($term !== '') {
+        if ($term !== '' && ! $byId) {
             $activities->havingRaw('MAX(matches_search) = 1');
         }
 
@@ -194,6 +242,17 @@ class AuditTrailActivities
             return collect([$log]);
         }
 
+        $ids = DB::query()->fromSub($this->activitySource($key, $log->type), 'entries')
+            ->where('activity_key', $key)->select('id');
+
+        $members = AuditLog::with('user')->whereIn('id', $ids)->orderBy('id')->get();
+        $log->activity_member_count = $members->count();
+
+        return $members;
+    }
+
+    private function activitySource(string $key, string $type): Builder
+    {
         $source = $this->entries(true);
         // An activity prefix can only be emitted by these source types.
         [$prefix, $reference] = explode(':', $key, 2);
@@ -204,7 +263,7 @@ class AuditTrailActivities
             'place-export' => ['export_stock_placement'],
             'move-box' => ['box_pallet_moved'],
             'owner-export' => ['export_customer_stock'],
-            'expired' => [$log->type],
+            'expired' => [$type],
             'delivery-complete' => ['stock_withdrawal', 'delivery_pick'],
             'delivery-redo' => ['stock_withdrawal', 'delivery_redo'],
         };
@@ -212,13 +271,7 @@ class AuditTrailActivities
         if (in_array($prefix, ['delivery-complete', 'delivery-redo'], true)) {
             $source->where('audit_logs.model', 'DeliveryPickSession')->where('audit_logs.model_id', $reference);
         }
-        $ids = DB::query()->fromSub($source, 'entries')
-            ->where('activity_key', $key)->select('id');
-
-        $members = AuditLog::with('user')->whereIn('id', $ids)->orderBy('id')->get();
-        $log->activity_member_count = $members->count();
-
-        return $members;
+        return $source;
     }
 
     private function singleRecords(array $filters): Builder

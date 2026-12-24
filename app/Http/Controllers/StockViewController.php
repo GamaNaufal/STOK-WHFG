@@ -379,16 +379,18 @@ class StockViewController extends Controller
 
     private function buildPalletGroups($items, array $mergedPalletIds = [])
     {
+        $mergedPallets = array_fill_keys($mergedPalletIds, true);
+
         return collect($items)
             ->groupBy('pallet_id')
-            ->map(function ($itemGroup) use ($mergedPalletIds) {
+            ->map(function ($itemGroup) use ($mergedPallets) {
                 $firstItem = $itemGroup->first();
                 return [
                     'pallet_id' => $firstItem['pallet_id'],
                     'pallet_number' => $firstItem['pallet_number'],
                     'location' => $firstItem['location'] ?? 'Unknown',
                     'items' => $itemGroup,
-                    'is_merged' => in_array($firstItem['pallet_id'], $mergedPalletIds, true),
+                    'is_merged' => isset($mergedPallets[$firstItem['pallet_id']]),
                 ] + $this->summarizeStockGroup($itemGroup);
             });
     }
@@ -790,15 +792,6 @@ class StockViewController extends Controller
         $allPallets = $items->pluck('pallet_number')->filter()->unique()->values();
         $allBoxNumbers = $items->pluck('box_number')->filter()->unique()->values();
         $allLocations = $items->pluck('location')->filter()->unique()->values();
-        $allSearchTerms = $allParts
-            ->concat($allPallets)
-            ->concat($allBoxNumbers)
-            ->concat($allLocations)
-            ->unique()
-            ->sort(function ($left, $right) {
-                return strcasecmp((string) $left, (string) $right);
-            })
-            ->values();
         $masterPartCapacities = PartSetting::query()
             ->orderBy('part_number')->pluck('qty_box', 'part_number');
         // pluck(part_number) returns strings even for all-numeric part labels.
@@ -822,7 +815,6 @@ class StockViewController extends Controller
             'allPallets',
             'allBoxNumbers',
             'allLocations',
-            'allSearchTerms',
             'directBoxTarget',
             'masterPartNumbers',
             'masterPartCapacities',
