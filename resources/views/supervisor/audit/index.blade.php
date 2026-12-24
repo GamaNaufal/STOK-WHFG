@@ -271,7 +271,7 @@
 
             <div class="audit-results-pagination">
                 <p>Menampilkan {{ number_format($auditLogs->firstItem() ?? 0) }}–{{ number_format($auditLogs->lastItem() ?? 0) }} dari {{ number_format($auditLogs->total()) }} aktivitas</p>
-                {{ $auditLogs->appends(request()->query())->fragment('audit-results-title')->links() }}
+                {{ $auditLogs->appends(request()->query())->fragment('audit-results-title')->links('pagination::bootstrap-5') }}
             </div>
         @else
             <div class="audit-results-empty">

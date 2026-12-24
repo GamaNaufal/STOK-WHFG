@@ -79,6 +79,7 @@
 .audit-results-pagination { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .75rem; padding: 1rem 1.5rem; border-top: 1px solid var(--ui-border, #dfe1e5); }
 .audit-results-pagination > p { margin: 0; color: var(--ui-muted, #595d65); font-size: .8125rem; font-variant-numeric: tabular-nums; }
 .audit-results-pagination nav { min-width: 0; }
+.audit-results-pagination nav .small.text-muted { display: none; }
 .audit-results-pagination .pagination { margin: 0; flex-wrap: wrap; }
 .warehouse-app .audit-results-pagination .page-link { min-width: 44px; min-height: 44px; display: grid; place-items: center; }
 .audit-results-empty { padding: 1.5rem; }
