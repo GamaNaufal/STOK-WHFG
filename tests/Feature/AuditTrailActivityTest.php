@@ -79,10 +79,12 @@ class AuditTrailActivityTest extends TestCase
             $box = $this->record('other', 'box_deleted_by_stock_view', 'Box', $id,
                 ['box_number' => sprintf('%08d', $id), 'part_number' => 'PART-A', 'pcs_quantity' => 10], $batch);
         }
-        $separate = $this->record('other', 'box_deleted_by_stock_view', 'Box', 56, ['box_number' => '00000056']);
-        $export = $this->record('export_stock_admin', 'deleted', 'ExportStockBox', 1, ['box_number' => '00000057'], $batch);
+        $separate = $this->record('other', 'box_deleted_by_stock_view', 'Box', 56,
+            ['box_number' => '00000056', 'part_number' => 'PART-A']);
+        $export = $this->record('export_stock_admin', 'deleted', 'ExportStockBox', 1,
+            ['box_number' => '00000057', 'part_number' => 'PART-A'], $batch);
         for ($id = 1; $id <= 48; $id++) {
-            $this->record('other', 'updated', 'Box', $id);
+            $this->record('other', 'updated', 'Box', $id, [], ['part_number' => 'PART-A']);
         }
 
         $this->actingAs($supervisor)->get(route('audit.index'))
@@ -91,6 +93,10 @@ class AuditTrailActivityTest extends TestCase
         $this->get(route('audit.index', ['page' => 2]))
             ->assertOk()->assertViewHas('auditLogs', fn ($page) => $page->count() === 1)
             ->assertSee('Hapus ID Box batch Lokal')->assertSee('55 box terkait');
+        foreach ([1 => 50, 2 => 1, 3 => 0] as $number => $count) {
+            $this->get(route('audit.index', ['q' => 'part-a', 'page' => $number]))
+                ->assertOk()->assertViewHas('auditLogs', fn ($page) => $page->total() === 51 && $page->count() === $count);
+        }
         $this->get(route('audit.index', ['action' => 'pallet_deleted_by_stock_view']))
             ->assertOk()->assertViewHas('auditLogs', fn ($page) => $page->total() === 1 && $page[0]->id === $box->id);
         $this->get(route('audit.show', ['log' => $pallet, 'page' => 2]))

@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\AuditLog;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Builder as EloquentBuilder;
+use Illuminate\Database\MySqlConnection;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Pagination\LengthAwarePaginator as Paginator;
 use Illuminate\Support\Collection;
@@ -57,11 +58,18 @@ class AuditTrailActivities
         } else {
             $number = Paginator::resolveCurrentPage();
             $groups = $this->matchingActivities($filters);
-            $results = DB::query()->fromSub($this->representatives(clone $groups), 'matches')
-                ->select('matches.*')->selectRaw('COUNT(*) OVER () AS filtered_total')
-                ->orderByDesc('activity_at')->orderByDesc('representative_id')->forPage($number, $limit)->get();
-            $total = $results->first()?->filtered_total
-                ?? ($number === 1 ? 0 : DB::query()->fromSub($groups, 'matches')->count());
+            $matches = DB::query()->fromSub($this->representatives(clone $groups), 'matches')
+                ->orderByDesc('activity_at')->orderByDesc('representative_id')->forPage($number, $limit);
+
+            if ($this->supportsWindowFunctions($groups)) {
+                $results = $matches->select('matches.*')->selectRaw('COUNT(*) OVER () AS filtered_total')->get();
+                $total = $results->first()?->filtered_total
+                    ?? ($number === 1 ? 0 : DB::query()->fromSub($groups, 'matches')->count());
+            } else {
+                $total = DB::query()->fromSub($groups, 'matches')->count();
+                $results = ($number - 1) * $limit < $total ? $matches->get() : collect();
+            }
+
             $page = new Paginator($results, (int) $total, $limit, $number, ['path' => Paginator::resolveCurrentPath()]);
         }
 
@@ -80,6 +88,14 @@ class AuditTrailActivities
 
             return $log;
         });
+    }
+
+    private function supportsWindowFunctions(Builder $query): bool
+    {
+        $connection = $query->getConnection();
+
+        return ! ($connection instanceof MySqlConnection)
+            || version_compare($connection->getServerVersion(), $connection->isMaria() ? '10.2' : '8.0.2', '>=');
     }
 
     private function representatives(Builder $groups): Builder

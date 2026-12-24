@@ -428,6 +428,10 @@ Terakhir diverifikasi dari source code: 24 Desember 2026 (pembaruan inkremental)
   Detail kegiatan batch menampilkan box dan catatan asli dengan izin audit
   yang sama. Filter jenis, aksi, petugas, dan tanggal mencari kegiatan lewat
   catatan anggotanya. Ekspor Excel tetap menyediakan rincian catatan audit.
+- Koreksi 24 Desember 2026, koneksi MySQL 5.7 menghitung total hasil pencarian
+  dengan `COUNT(*)` atas kegiatan yang cocok, lalu membaca halaman dalam
+  snapshot transaksi yang sama. Koneksi yang mendukung fungsi jendela tetap
+  memakai satu agregasi untuk total dan isi halaman.
 - Hapus ID Box Lokal/Ekspor memakai referensi batch yang sudah tersimpan.
   Pallet Lokal yang otomatis terhapus muncul pada detail batch yang sama.
   Penerimaan Ekspor memakai keanggotaan transaksi penerimaan. Penanganan box
