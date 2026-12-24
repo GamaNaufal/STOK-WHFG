@@ -39,6 +39,13 @@ class AuditTrailActivities
 
     public function paginate(array $filters, int $limit = 50, ?int $knownTotal = null): LengthAwarePaginator
     {
+        $page = $knownTotal === null ? app(AuditReadIndex::class)->paginate($filters, $limit) : null;
+
+        return $page === null ? $this->paginateSource($filters, $limit, $knownTotal) : $this->hydrate($page, ($filters['q'] ?? '') === '');
+    }
+
+    public function paginateSource(array $filters, int $limit = 50, ?int $knownTotal = null): LengthAwarePaginator
+    {
         if (($filters['q'] ?? '') === '') {
             $page = $this->pageWithoutSearch($filters, $limit, $knownTotal);
         } else {
@@ -59,6 +66,11 @@ class AuditTrailActivities
             $page = new Paginator($results, (int) $total, $limit, $number, ['path' => Paginator::resolveCurrentPath()]);
         }
 
+        return $this->hydrate($page);
+    }
+
+    private function hydrate(LengthAwarePaginator $page, bool $zeroUngroupedBoxes = false): LengthAwarePaginator
+    {
         if ($page->isEmpty()) {
             return $page;
         }
@@ -68,12 +80,13 @@ class AuditTrailActivities
         $logs = AuditLog::with('user:id,name')->whereKey($page->getCollection()->pluck('representative_id')->all())
             ->select(['id', 'created_at', 'type', 'action', 'model', 'user_id', 'description'])
             ->selectRaw("COALESCE({$boxCount}, {$fallback}, 0) AS snapshot_box_count")
+            ->when($zeroUngroupedBoxes, fn ($query) => $query->selectRaw('('.self::GROUP_CANDIDATE.') AS group_candidate'))
             ->get()->keyBy('id');
 
-        return $page->through(function ($activity) use ($logs) {
+        return $page->through(function ($activity) use ($logs, $zeroUngroupedBoxes) {
             $log = $logs[$activity->representative_id];
             $log->activity_key = $activity->activity_key;
-            $log->activity_box_count = (int) $activity->box_count;
+            $log->activity_box_count = $zeroUngroupedBoxes && ! $log->group_candidate ? 0 : (int) $activity->box_count;
             $log->activity_member_count = (int) $activity->member_count;
 
             return $log;
@@ -233,7 +246,8 @@ class AuditTrailActivities
     /** @return Collection<int, AuditLog> */
     public function members(AuditLog $log): Collection
     {
-        $key = $this->entries()->where('audit_logs.id', $log->id)->first()->activity_key;
+        $indexed = app(AuditReadIndex::class)->keyFor($log->id);
+        $key = $indexed ?? $this->entries()->where('audit_logs.id', $log->id)->first()->activity_key;
         $log->activity_key = $key;
         if (str_starts_with($key, 'record:')) {
             $log->loadMissing('user:id,name');
@@ -242,8 +256,9 @@ class AuditTrailActivities
             return collect([$log]);
         }
 
-        $ids = DB::query()->fromSub($this->activitySource($key, $log->type), 'entries')
-            ->where('activity_key', $key)->select('id');
+        $ids = $indexed === null
+            ? DB::query()->fromSub($this->activitySource($key, $log->type), 'entries')->where('activity_key', $key)->select('id')
+            : DB::table('audit_read_members')->where('activity_key', $key)->select('audit_id');
 
         $members = AuditLog::with('user')->whereIn('id', $ids)->orderBy('id')->get();
         $log->activity_member_count = $members->count();
@@ -285,25 +300,37 @@ class AuditTrailActivities
         return $query;
     }
 
-    private function filter(array $filters): array
+    public function filter(array $filters, string $prefix = ''): array
     {
         $conditions = $bindings = [];
         foreach (['type', 'action', 'user_id'] as $column) {
             if (! empty($filters[$column])) {
-                $conditions[] = $column.' = ?';
+                $conditions[] = $prefix.$column.' = ?';
                 $bindings[] = $filters[$column];
             }
         }
         if (! empty($filters['start_date'])) {
-            $conditions[] = 'created_at >= ?';
+            $conditions[] = $prefix.'created_at >= ?';
             $bindings[] = $filters['start_date'].' 00:00:00';
         }
         if (! empty($filters['end_date'])) {
-            $conditions[] = 'created_at <= ?';
+            $conditions[] = $prefix.'created_at <= ?';
             $bindings[] = $filters['end_date'].' 23:59:59';
         }
 
         return [implode(' AND ', $conditions), $bindings];
+    }
+
+    public function indexEntries(): Builder
+    {
+        $query = $this->entries();
+        if (DB::getDriverName() === 'sqlite') {
+            $query->selectRaw($this->search->sqliteIndexText().' AS search_text');
+        } else {
+            $query->addSelect('audit_logs.old_values', 'audit_logs.new_values', 'audit_logs.description');
+        }
+
+        return $query;
     }
 
     private function entries(bool $groupsOnly = false): Builder

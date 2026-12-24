@@ -9,6 +9,34 @@ use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Schedule;
 use Illuminate\Support\Facades\Schema;
 
+Artisan::command('audit:refresh-read-index {--build} {--rebuild} {--batch=5000}', function (\App\Services\AuditReadIndexer $indexer) {
+    if (! app(\App\Services\AuditReadIndex::class)->available()) {
+        $this->warn('Indeks baca Audit belum tersedia atau dinonaktifkan.');
+
+        return 0;
+    }
+    $batch = max(100, min(5000, (int) $this->option('batch')));
+    if ($this->option('build') || $this->option('rebuild')) {
+        $indexer->begin($this->option('rebuild'));
+        while ($remaining = $indexer->buildBatch($batch)) {
+            if ($this->output->isVerbose()) {
+                $this->line('Rentang ID tersisa '.$remaining);
+            }
+        }
+    }
+    for ($pass = 0; $pass < 20 && $indexer->refresh(min($batch, 500)) > 0; $pass++) {
+        // Let the next scheduler run process a backlog after a bounded number of batches.
+    }
+    if ($this->option('build') || $this->option('rebuild') || $this->output->isVerbose()) {
+        $this->info('Status indeks '.DB::table('audit_read_state')->where('id', 1)->value('phase').
+            ', perubahan menunggu '.DB::table('audit_read_dirty')->count());
+    }
+
+    return 0;
+})->purpose('Rebuild or refresh the exact Audit Trail read index');
+
+Schedule::command('audit:refresh-read-index')->everyMinute()->withoutOverlapping();
+
 Artisan::command('reports:export-work {--once}', function (ReportExports $exports) {
     if (! config('queue.report_exports_enabled')) {
         $this->error('REPORT_EXPORT_QUEUE_ENABLED must be enabled for this worker.');

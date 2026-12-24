@@ -3933,6 +3933,14 @@ File utama:
 
 ### 18. Laporan dan audit
 
+Verifikasi 24 Desember 2026. Audit Trail dapat memakai indeks baca yang
+dihitung ulang dari histori asli. Daftar mempertahankan jumlah aktivitas dan
+nomor halaman. Selama indeks belum siap atau masih menerima perubahan,
+daftar dan rincian kembali ke sumber asli agar hasil tetap akurat. Pengisian
+awal dijalankan dengan `audit:refresh-read-index --build`, lalu scheduler
+melanjutkan penyegaran. Jalur ekspor tetap membaca histori asli. Lihat
+[pengukuran dan rollout](performance/audit.md#indeks-baca-audit-trail-24-desember-2026).
+
 Verifikasi performa 22 Desember 2026. Daftar Audit Trail menampilkan ringkasan
 aktivitas dan membuka snapshot di halaman detail berizin. Laporan Pengiriman
 memilih peristiwa satu halaman sebelum memuat rincian agregat box. Ekspor kedua

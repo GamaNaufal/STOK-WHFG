@@ -7,6 +7,7 @@ use App\Exports\ReportSnapshot;
 use App\Exports\StreamingWorkbook;
 use App\Models\AuditLog;
 use App\Models\User;
+use App\Services\AuditReadIndex;
 use App\Services\AuditTrailActivities;
 use App\Support\AuditLogPresenter;
 use Illuminate\Database\Eloquent\Collection;
@@ -25,6 +26,7 @@ class AuditController extends Controller
 
         $filters = $this->filters($request);
 
+        app(AuditReadIndex::class)->repairRecentChanges();
         $auditLogs = ReportSnapshot::read(fn () => $activities->paginate($filters));
         $summary = $request->boolean('with_support') ? $activities->summary(Arr::only($filters, ['start_date', 'end_date'])) : null;
         $users = $this->users($filters, $request->boolean('with_support'));
@@ -59,8 +61,11 @@ class AuditController extends Controller
     {
         abort_unless($request->user()->canAccess('audit'), 403);
 
-        $log = AuditLog::findOrFail($log);
-        $entries = $activities->members($log);
+        [$log, $entries] = ReportSnapshot::read(function () use ($log, $activities) {
+            $record = AuditLog::findOrFail($log);
+
+            return [$record, $activities->members($record)];
+        });
         $detail = AuditLogPresenter::presentActivity($log, $entries);
         $filters = $request->only('q', 'start_date', 'end_date', 'type', 'action', 'user_id', 'quick_filter', 'page');
 

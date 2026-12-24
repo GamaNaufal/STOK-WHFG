@@ -1,5 +1,159 @@
 # Audit performa STOK WHFG
 
+## Indeks baca Audit Trail, 24 Desember 2026
+
+Jalur daftar dan detail memakai indeks baca yang dibentuk dari aturan grup
+Audit yang sama. Ringkasan, `exportQuery()`, penulis XLSX dan sumber
+`audit_logs` tetap memakai jalur sebelumnya. Daftar tetap menghitung aktivitas
+secara eksak. Pengurutan memakai waktu terakhir dalam kegiatan dan ID
+representatif, termasuk jika pencarian cocok pada anggota yang berbeda dari
+filter jenis, aksi, tanggal, atau petugas.
+
+- Daftar tanpa filter menggunakan jumlah kegiatan per hari. Halaman bernomor
+  dapat melompati hari sebelumnya dan membaca hari tujuan dari ujung indeks
+  yang lebih dekat. Ini mempertahankan tautan halaman, total dan urutan.
+- Filter tanggal, jenis, aksi, dan petugas memilih ID grup melalui tabel
+  anggota, tanpa mengulang ekstraksi JSON untuk membentuk grup.
+- SQLite memakai trigram FTS5 bila tersedia, lalu memverifikasi substring
+  literal pada nilai yang dapat dicari. InnoDB memakai token trigram ASCII
+  pada indeks `FULLTEXT` bila setelan panjang token dan stopword mendukung.
+  Token dipakai sebagai kandidat, lalu pencocokan akhir tetap memakai aturan
+  sebelumnya. Unicode dan snapshot MySQL yang tidak dapat dipadatkan secara
+  eksak tetap memakai pemeriksaan SQL yang lengkap. Nama petugas serta ID box
+  dari mapping penerimaan tetap dibaca dari sumber aktif. Indeks referensi
+  mempercepat `DO #nomor` dan pencarian nomor tanpa awalan. Kecocokan dokumen
+  menghasilkan kunci kegiatan langsung dari tabel anggota.
+- Trigger merekam insert, update dan delete Audit, serta perubahan hubungan
+  penerimaan Ekspor, dalam transaksi asal. Backfill dapat dilanjutkan per
+  rentang ID. Daftar dan detail berpindah ke sumber apabila indeks belum siap
+  atau masih ada perubahan dalam jurnal. Halaman dapat memperbarui antrean
+  ringan sebelum mengambil snapshot baca. Header expired yang muncul
+  belakangan dapat mengubah keanggotaan sebelumnya, sehingga scheduler
+  meninjau ulang jenis expired terkait melalui aturan sumber.
+
+### Pengukuran lanjutan
+
+| SQLite, 1 juta log | Sebelum | Sesudah |
+|---|---:|---:|
+| Daftar awal, layanan | 8.731 ms | 18 ms |
+| Halaman 16.800, layanan | 27.913 ms | 17 ms |
+| Filter satu hari, layanan | 5.267 ms | 45 ms |
+| Substring JSON selektif, layanan | 33.389 ms | 17 ms |
+| Substring JSON umum, layanan | 30.298 ms | 415 ms |
+| Respons kernel Laravel dengan Blade | 7.711 ms | 283 ms |
+
+Baseline tiap skenario satu kali, median sesudah dari tiga kali. Total, ID
+di seluruh halaman, jumlah anggota dan hitungan box diperiksa untuk setiap
+sampel pada fixture yang sama. Sampel pertama setelah pergantian jalur dapat
+lebih lambat. Pada fixture sejuta log, substring umum pertama tercatat
+11.268 ms, sedangkan substring selektif 115 ms. Ini pengukuran cache pada lab,
+dengan file sementara dan beban I/O lain pada host yang sama. Ukuran file
+gabungan SQLite untuk satu juta baris pada pengukuran tersebut sekitar
+1,17 GB dengan waktu pembangunan indeks sekitar 196 detik.
+Pengujian ulang dengan kunci kegiatan di tabel FTS mencatat median 21 ms
+untuk pencarian selektif dan 407 ms untuk pencarian umum. Sampel pertama
+pencarian umum tetap 11.944 ms pada putaran tersebut.
+
+| SQLite, 5 juta log | Sebelum | Sesudah, pertama | Sesudah, ulang |
+|---|---:|---:|---:|
+| Halaman 84.000, layanan | 287.619 ms | 54 ms | 17 ms |
+| Filter satu hari, layanan | 37.487 ms | 1.048 ms | 193 ms |
+| Substring JSON selektif, layanan | 157.170 ms | 1.823 ms | 45 ms |
+| Respons kernel Laravel dengan Blade | 45.598 ms | 339 ms | 305 ms |
+
+Halaman 84.000 memiliki total 4.500.001 kegiatan dari histori lima juta log.
+Filter tanggal mengembalikan 12.312 kegiatan dan pencarian selektif menemukan
+505 kegiatan. Total dan urutan ID, jumlah anggota, dan hitungan box cocok pada
+tiap halaman yang dibandingkan. Angka ulang untuk pencarian dan respons kernel
+adalah median dua sampel sesudah akses pertama. Median ketiga sampel tersebut
+adalah 45 ms dan 325 ms. Akses awal pencarian masih di atas target 1 detik.
+Pembentukan indeks pada dua putaran memerlukan 14 menit 52 detik hingga
+18 menit 38 detik. Ukuran file SQLite gabungan sumber dan indeks 5,29–5,91 GB.
+
+Chrome loopback dengan OPcache dan 10.000 log menguji daftar, halaman 160,
+dan pencarian. Ketiganya siap dalam 0,78–1,17 detik dengan indeks siap.
+TTFB indeks pada sampel tersebut sekitar 0,47–0,76 detik. Waktu ini mencakup
+bootstrap PHP, HTTP, serta penjadwalan proses di luar jalur kueri.
+
+`EXPLAIN QUERY PLAN` menunjukkan bahwa halaman dalam membaca
+`audit_read_day_order`, filter tanggal memakai `audit_logs_created_at_index`,
+dan substring selektif memakai indeks tabel virtual FTS5.
+
+| MySQL 8.4.3, 1 juta log | Sebelum | Median sesudah |
+|---|---:|---:|
+| Daftar awal, layanan | 54.867 ms | 15 ms |
+| Halaman 16.800, layanan | 47.073 ms | 24 ms |
+| Substring JSON selektif, layanan | 206.730 ms | 43 ms |
+| Substring JSON umum, layanan | 183.892 ms | 1.179 ms |
+| Respons kernel Laravel dengan Blade | 63.708 ms | 247 ms |
+
+Perbandingan ini memakai fixture dengan 900.001 kegiatan. Waktu build sekitar
+18 menit 21 detik. Uji baca terpisah dengan kode akhir mencatat pencarian
+selektif pertama 328 ms. Pencarian umum yang mencocokkan 12.500 kegiatan
+mencatat 9.694 ms pada sampel pertama dan median 5.566 ms. Rencana aktual
+mengonfirmasi akses `FULLTEXT` dan pemeriksaan string JSON sesudah kandidat
+ditemukan. Pengambilan dan pengurutan hasil yang luas masih menghabiskan
+waktu di atas target. Respons kernel pada uji baca terpisah tercatat 1.504 ms
+pada sampel pertama dan median 327 ms. Pada perbandingan SQL terpisah, kunci
+kegiatan langsung menghasilkan halaman yang identik dan memerlukan 870–1.241 ms
+pada dua sampel pencarian umum, dibandingkan 1.102–1.394 ms untuk jalur yang
+membaca kembali tabel anggota.
+
+Pengujian MySQL 100.000 baris mencatat respons kernel Laravel 3.668 → 272 ms,
+halaman dalam 5.554 → 30 ms, dan substring JSON selektif 22.548 → 25 ms.
+Pada uji MySQL terpisah, nilai case, Unicode, spasi historis, referensi
+numerik, dan properti JSON berhuruf besar cocok dengan sumber.
+
+Regresi terarah mencakup 121 tes Laravel dan 2.061 assertion untuk Audit,
+penerimaan Ekspor, penanganan expired, delivery, Stock Opname, halaman
+laporan, otorisasi dan ekspor. Kasus khusus membandingkan indeks dengan
+sumber pada jurnal insert, update, delete, transaksi batal, header grup
+yang datang belakangan, dan perubahan mapping penerimaan.
+
+### Deployment dan rollback
+
+Terapkan migration `2026_12_24_000003_create_audit_read_index` melalui rilis
+yang sama dengan kode. Migration menambah tabel turunan, pemicu jurnal dan
+indeks `audit_read_model_lookup` pada `(type, model_id)`. Uji ketersediaan
+ruang, izin `TRIGGER`, waktu DDL dan durasi backfill pada staging yang memakai
+versi database deployment. Benchmark memakai database sintetis terisolasi.
+
+```powershell
+php artisan migrate --path=database/migrations/2026_12_24_000003_create_audit_read_index.php
+php artisan audit:refresh-read-index --build -v
+```
+
+Jalankan `--build` lagi untuk melanjutkan backfill yang terputus. Status
+`ready` dan jurnal kosong berarti halaman dapat memakai indeks. Scheduler
+yang sudah berjalan menjalankan penyegaran setiap menit. Untuk kembali ke
+jalur sumber, gunakan `AUDIT_READ_INDEX=false` dan muat ulang cache
+konfigurasi. Rollback migration ini melepas struktur turunan dan pemicu.
+Jika setelan tokenizer MySQL berubah, bangun ulang indeks full-text melalui
+rilis terencana. Gunakan `--rebuild` setelah perubahan aturan grup atau
+bidang pencarian. Opsi itu membangun kembali data turunan dari histori asli.
+
+Database yang belum mengaktifkan trigram menggunakan jalur substring eksak.
+MySQL 5.7 memakai hitungan dan pengambilan halaman terpisah untuk hasil
+terfilter. Rilis yang diperiksa di runtime lab adalah MySQL 8.4.3 dan SQLite
+3.53.2. Referensi grup historis di atas 191 karakter pada MySQL menghentikan
+pengisian batch indeks dengan aman dan mempertahankan jalur baca sumber.
+Dampak tulisan, ukuran indeks, serta waktu cold cache perlu diuji dengan
+distribusi histori deployment.
+
+```powershell
+php scripts/benchmark-audit-index.php 1000000 3 sqlite
+$env:WHFG_PERF_CASES = 'deep,day,json,http'
+php scripts/benchmark-audit-index.php 5000000 2 sqlite
+# Rencana kueri setelah indeks dapat diambil pada fixture yang lebih kecil.
+$env:WHFG_PERF_EXPLAIN = 'deep,day,json'
+php scripts/benchmark-audit-index.php 50000 3 sqlite
+Remove-Item Env:WHFG_PERF_EXPLAIN
+Remove-Item Env:WHFG_PERF_CASES
+# MySQL khusus pada loopback dengan datadir sintetis
+$env:WHFG_PERF_MYSQL_PORT = '43392'
+php scripts/benchmark-audit-index.php 1000000 3 mysql-lab
+```
+
 ## Verifikasi lanjutan 24 Desember 2026
 
 Baseline lanjutan memakai checkout `Export-plan` pada `688c22c`. Pengujian

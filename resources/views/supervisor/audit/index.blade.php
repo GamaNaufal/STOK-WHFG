@@ -193,13 +193,18 @@
                     <tbody>
                         @foreach($auditLogs as $key => $log)
                             @php($activityLabel = \App\Support\AuditLogPresenter::activityLabel($log))
+                            @php($date = $log->created_at)
                             <tr>
                                 <th scope="row" class="audit-row-number">{{ $auditLogs->firstItem() + $key }}</th>
                                 <td>
-                                    <time class="audit-row-date" datetime="{{ $log->created_at->toIso8601String() }}">
-                                        <strong>{{ $log->created_at->format('d/m/Y') }}</strong>
-                                        <span>{{ $log->created_at->format('H:i:s') }}</span>
-                                    </time>
+                                    @if($date)
+                                        <time class="audit-row-date" datetime="{{ $date->toIso8601String() }}">
+                                            <strong>{{ $date->format('d/m/Y') }}</strong>
+                                            <span>{{ $date->format('H:i:s') }}</span>
+                                        </time>
+                                    @else
+                                        <span>Tidak tercatat</span>
+                                    @endif
                                 </td>
                                 <td>
                                     @switch($log->type)

@@ -44,6 +44,30 @@ class ExportReceivingBatchTest extends TestCase
         return ExportStockBox::orderBy('id')->get()->map(fn($b)=>['id'=>$b->id,'revision'=>$b->revision,'request_token'=>(string)Str::uuid()])->all();
     }
 
+    public function test_read_index_repairs_existing_receipt_when_its_batch_mapping_changes(): void
+    {
+        $batch = $this->batch();
+        $this->scan($batch, '00000001')->assertOk();
+        $this->process($batch)->assertRedirect(route('export.receiving.transactions.show', $batch));
+        $item = $batch->items()->sole();
+        $boxId = $item->export_stock_box_id;
+        $receipt = AuditLog::where('type', 'export_stock_receipt')->where('model_id', $boxId)->sole();
+        $indexer = app(\App\Services\AuditReadIndexer::class);
+        $indexer->begin();
+        while ($indexer->buildBatch(100) > 0) {
+        }
+        $lookup = fn () => \Illuminate\Support\Facades\DB::table('audit_read_members')->where('audit_id', $receipt->id)->value('activity_key');
+        $this->assertSame('receive-export:'.$batch->id, $lookup());
+
+        $batch->items()->whereKey($item->id)->update(['export_stock_box_id' => null]);
+        $this->assertSame(1, $indexer->refresh(50));
+        $this->assertSame('record:'.$receipt->id, $lookup());
+
+        $batch->items()->whereKey($item->id)->update(['export_stock_box_id' => $boxId]);
+        $this->assertSame(1, $indexer->refresh(50));
+        $this->assertSame('receive-export:'.$batch->id, $lookup());
+    }
+
     public function test_scans_are_persistent_drafts_without_stock_or_location_instructions(): void
     {
         $started=$this->postJson(route('export.receiving.batches.start'))->assertOk()

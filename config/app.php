@@ -2,6 +2,8 @@
 
 return [
 
+    'audit_read_index' => (bool) env('AUDIT_READ_INDEX', true),
+
     /*
     |--------------------------------------------------------------------------
     | Application Name
