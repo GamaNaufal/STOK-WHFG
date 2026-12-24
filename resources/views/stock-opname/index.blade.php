@@ -13,8 +13,8 @@
     @if($errors->any())<div class="alert alert-danger" role="alert">{{ $errors->first() }}</div>@endif
     <section class="plan-panel opname-start" @unless($active) data-opname-stage="{{ $scope }}" @endunless>
         @if($active)
-            <div><span class="opname-badge">Sesi aktif</span><h2>{{ $active->code }}</h2><p>Dimulai {{ $active->started_at->format('d/m/Y H:i') }} oleh {{ $active->starter->name }}.</p><p><strong>{{ $activeSummary['found'] }}</strong> box sesuai · {{ $activeSummary['missing'] }} belum terscan · {{ $activeSummary['ng'] }} scan NG.</p></div>
-            <a class="btn btn-primary" href="{{ route($base.'.show', $active) }}">{{ $canManage ? 'Lanjutkan scan' : 'Lihat progres' }} <i class="bi bi-arrow-right" aria-hidden="true"></i></a>
+            <div><span class="opname-badge">{{ $active->status_label }}</span><h2>{{ $active->code }}</h2><p>Dimulai {{ $active->started_at->format('d/m/Y H:i') }} oleh {{ $active->starter->name }}.</p><p><strong>{{ $activeSummary['found'] }}</strong> box sesuai · {{ $activeSummary['missing'] }} belum terscan · {{ $activeSummary['ng'] }} scan NG.</p></div>
+            <a class="btn btn-primary" href="{{ route($base.'.show', $active) }}">{{ $canManage && $active->status === 'active' ? 'Lanjutkan scan' : 'Buka sesi' }} <i class="bi bi-arrow-right" aria-hidden="true"></i></a>
         @else
             @php($locked = $announcement && !$announcement->locks_at->isFuture())
             <div data-opname-idle @if($announcement) hidden @endif>
@@ -46,31 +46,11 @@
         @endif
     </section>
     @if(!$active && $canStart)
-        <div class="modal" id="opname-announce-modal" tabindex="-1" aria-labelledby="opname-announce-title" aria-hidden="true">
-            <div class="modal-dialog modal-dialog-centered">
-                <form class="modal-content" method="POST" action="{{ route($base.'.announce') }}">
-                    @csrf
-                    <input type="hidden" name="request_token" value="{{ $announcementToken }}">
-                    <div class="modal-header">
-                        <h2 class="modal-title fs-5" id="opname-announce-title">Jadwalkan Stock Opname {{ $scopeLabel }}</h2>
-                        <button class="btn-close" type="button" data-bs-dismiss="modal" aria-label="Tutup"></button>
-                    </div>
-                    <div class="modal-body">
-                        <label class="form-label" for="opname-delay-minutes">Waktu sebelum stok dikunci</label>
-                        <div class="input-group">
-                            <input class="form-control" id="opname-delay-minutes" name="delay_minutes" type="number" inputmode="numeric"
-                                min="1" max="1440" step="1" value="{{ old('delay_minutes') }}" required aria-describedby="opname-announcement-help">
-                            <span class="input-group-text" aria-hidden="true">menit</span>
-                        </div>
-                        <p class="form-text mb-0 mt-2" id="opname-announcement-help">Isi durasi dalam menit. Pengumuman ini dikirim kepada semua pengguna.</p>
-                    </div>
-                    <div class="modal-footer">
-                        <button class="btn btn-outline-secondary" type="button" data-bs-dismiss="modal">Batal</button>
-                        <button class="btn btn-primary" type="submit">Kirim pengumuman</button>
-                    </div>
-                </form>
-            </div>
-        </div>
+        @include('stock-opname.countdown-modal', [
+            'countdownAction' => route($base.'.announce'),
+            'countdownTitle' => 'Jadwalkan Stock Opname '.$scopeLabel,
+            'countdownHelp' => 'Isi durasi dalam menit. Pengumuman ini dikirim kepada semua pengguna.',
+        ])
     @endif
     <section class="plan-panel">
         <div class="plan-panel-heading"><h2>History stock opname {{ $scopeLabel }}</h2><span>{{ $history->total() }} sesi selesai</span></div>

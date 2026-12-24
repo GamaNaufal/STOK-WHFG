@@ -60,7 +60,8 @@ class StockOpnameTest extends TestCase
     private function scan(StockOpnameSession $session, string $number, ?string $token = null)
     {
         $base = $session->scope === 'export' ? 'export.stock-opname' : 'stock-opname';
-        return $this->postJson(route($base.'.scan', $session), ['box_number' => $number, 'request_token' => $token ?? (string) Str::uuid()]);
+        return $this->postJson(route($base.'.scan', $session), ['box_number' => $number,
+            'request_token' => $token ?? (string) Str::uuid(), 'scan_revision' => $session->scan_revision]);
     }
 
     private function downloadWorkbook(string $base, StockOpnameSession $session, array $query = []): Spreadsheet
@@ -721,6 +722,112 @@ class StockOpnameTest extends TestCase
             $this->getJson(route('stock-opname-notices'))->assertOk()->assertJsonPath('announcements', [])
                 ->assertJsonPath('activeSessions.0.scope', 'domestic')->assertJsonPath('activeSessions.0.id', $notice->id);
         });
+    }
+
+    public function test_pausing_releases_local_stock_and_resuming_reconciles_before_accepting_new_scans(): void
+    {
+        $this->freezeSecond(function () {
+            $moved = $this->local('00001001');
+            $adjusted = $this->local('00001002');
+            $unchanged = $this->local('00001003');
+            $departed = $this->local('00001004');
+            $pallet = Pallet::create(['pallet_number' => 'PLT-001']);
+            $pallet->boxes()->attach($moved->id);
+            $source = MasterLocation::create(['code' => 'A-01', 'is_occupied' => true, 'current_pallet_id' => $pallet->id]);
+            $target = MasterLocation::create(['code' => 'B-05']);
+            StockLocation::create(['pallet_id' => $pallet->id, 'master_location_id' => $source->id,
+                'warehouse_location' => $source->code, 'stored_at' => now()]);
+            $move = ['pallet_id' => $pallet->id, 'location_id' => $target->id];
+            $local = $this->start();
+            $export = $this->start('export');
+            $savedToken = (string) Str::uuid();
+            $this->scan($local, $moved->box_number, $savedToken)->assertJsonPath('outcome', 'ok');
+            foreach ([$adjusted, $unchanged, $departed] as $box) {
+                $this->scan($local, $box->box_number)->assertJsonPath('outcome', 'ok');
+            }
+
+            $pause = ['confirmed' => 1, 'scan_revision' => 0];
+            $this->post(route('stock-opname.pause', $local), $pause)->assertRedirect(route('stock-opname.show', $local));
+            $this->post(route('stock-opname.pause', $local), $pause)->assertSessionHasNoErrors();
+            $this->assertNull(StockFreeze::active('domestic'));
+            $this->assertTrue(StockFreeze::active('export')->is($export));
+            $this->get(route('stock-opname.index'))->assertSee('Dijeda');
+            $this->get(route('stock-opname.show', $local))->assertSee('Lanjutkan Stock Opname')->assertDontSee('data-opname-scan', false);
+            $this->getJson(route('stock-opname-notices'))->assertJsonCount(1, 'activeSessions');
+            $this->scan($local, $moved->box_number)->assertJsonValidationErrors('opname');
+            $this->postJson(route('stock-opname.finish', $local), $pause)->assertJsonValidationErrors('opname');
+            $this->postJson(route('stock-opname.announce'), ['delay_minutes' => 1, 'request_token' => (string) Str::uuid()])
+                ->assertJsonValidationErrors('opname');
+            $this->postJson(route('move-pallet.store'), $move)->assertOk();
+            StockFreeze::localTransaction(function () use ($adjusted, $departed) {
+                $adjusted->update(['pcs_quantity' => 72]);
+                $departed->delete();
+                $this->local('00001005');
+            });
+
+            $schedule = ['scan_revision' => 0, 'delay_minutes' => 2, 'request_token' => (string) Str::uuid()];
+            $this->post(route('stock-opname.resume-schedule', $local), $schedule)->assertSessionHasNoErrors();
+            $this->post(route('stock-opname.resume-schedule', $local), $schedule)->assertSessionHasNoErrors();
+            $this->get(route('stock-opname.show', $local))->assertSee('Lanjutkan sekarang');
+            $this->getJson(route('stock-opname-notices'))->assertJsonPath('announcements.0.resumeSessionId', $local->id);
+            $this->travel(119)->seconds();
+            $this->assertSame('writable', StockFreeze::localTransaction(fn () => 'writable'));
+            $this->travel(1)->seconds();
+            $this->postJson(route('move-pallet.store'), $move)->assertJsonValidationErrors('stock_opname');
+            $this->getJson(route('stock-opname.show', $local))->assertOk()
+                ->assertJsonPath('summary.found', 1)->assertJsonPath('summary.missing', 3)
+                ->assertJsonPath('summary.arrivals', 1)->assertJsonPath('summary.departed', 1);
+
+            $this->assertSame(1, $local->fresh()->scan_revision);
+            $this->assertSame(4, $local->scans()->count());
+            $this->assertSame('B-05', $local->items()->where('box_number', $moved->box_number)->sole()->current_snapshot['location']);
+            $this->assertSame(72, $local->items()->where('box_number', $adjusted->box_number)->sole()->current_snapshot['pcs_quantity']);
+            $this->scan($local, $moved->box_number)->assertJsonValidationErrors('opname');
+            $this->scan($local, $moved->box_number, $savedToken)->assertOk()->assertJsonPath('snapshot.location', 'A-01');
+            $this->postJson(route('stock-opname.pause', $local), $pause)->assertJsonValidationErrors('opname');
+            $local->refresh();
+            $this->scan($local, $unchanged->box_number)->assertJsonPath('outcome', 'duplicate');
+            $this->scan($local, $moved->box_number)->assertJsonPath('outcome', 'ok')->assertJsonPath('snapshot.location', 'B-05');
+            $this->postJson(route('stock-opname.scan', $local), ['scan_revision' => 1, 'scans' => [
+                ['box_number' => $adjusted->box_number, 'request_token' => (string) Str::uuid()],
+                ['box_number' => '00001005', 'request_token' => (string) Str::uuid()],
+            ]])->assertOk()->assertJsonPath('summary.found', 4);
+            $this->assertSame(1, AuditLog::where('type', 'stock_opname')->where('action', 'resumed')->count());
+            $this->post(route('stock-opname.finish', $local), ['confirmed' => 1, 'scan_revision' => 1])->assertSessionHasNoErrors();
+            $this->assertNull(StockFreeze::active('domestic'));
+        });
+    }
+
+    public function test_export_resume_now_requires_the_announcer_and_supports_multiple_pauses(): void
+    {
+        $box = $this->export('00002001');
+        $session = $this->start('export');
+        $base = 'export.stock-opname';
+        $this->scan($session, $box->box_number)->assertOk();
+        foreach ([0, 1] as $revision) {
+            $pause = ['confirmed' => 1, 'scan_revision' => $revision];
+            $schedule = ['scan_revision' => $revision, 'delay_minutes' => 5, 'request_token' => (string) Str::uuid()];
+            $supervisor = User::factory()->create(['role' => 'supervisi']);
+            $this->actingAs($supervisor)->postJson(route($base.'.pause', $session), $pause)->assertForbidden();
+            $this->postJson(route($base.'.resume-schedule', $session), $schedule)->assertForbidden();
+            $this->actingAs($this->admin)->post(route($base.'.pause', $session), $pause)->assertSessionHasNoErrors();
+            $this->assertNull(StockFreeze::active('export'));
+            $this->post(route($base.'.resume-schedule', $session), $schedule)->assertSessionHasNoErrors();
+            $notice = $session->pendingResume()->sole();
+            $resume = ['announcement_id' => $notice->id];
+            $this->actingAs($supervisor)->postJson(route($base.'.resume', $session), $resume)->assertForbidden();
+            $this->actingAs(User::factory()->create(['role' => 'export_operator']))
+                ->postJson(route($base.'.resume', $session), $resume)->assertJsonValidationErrors('opname');
+            $this->actingAs($this->admin)->post(route($base.'.resume', $session), $resume)->assertSessionHasNoErrors();
+            $this->post(route($base.'.resume', $session), $resume)->assertSessionHasNoErrors();
+            $this->assertNull($notice->fresh()->pending_scope);
+            $this->assertTrue(StockFreeze::active('export')->is($session));
+            $this->assertSame($revision + 1, $session->fresh()->scan_revision);
+            $this->getJson(route('stock-opname-notices'))->assertJsonPath('activeSessions.0.id', $notice->id);
+        }
+        $this->scan($session->fresh(), $box->box_number)->assertJsonPath('outcome', 'duplicate');
+        $this->assertDatabaseCount('stock_opname_sessions', 1);
+        $this->assertSame(2, AuditLog::where('type', 'export_stock_opname')->where('action', 'resumed')->count());
     }
 
     public function test_shared_session_tracks_each_operator_and_rejects_invalid_filters_before_recording(): void

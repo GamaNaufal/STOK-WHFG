@@ -57,6 +57,7 @@ class AuditLogPresenter
             'approved' => 'Disetujui', 'rejected' => 'Ditolak',
             'input_error_closed' => 'Salah input tanpa box fisik ditutup',
             'started' => 'Dimulai', 'cancelled' => 'Dibatalkan',
+            'paused' => 'Dijeda', 'resume_scheduled' => 'Jadwal lanjut diumumkan', 'resumed' => 'Dilanjutkan',
             'verified' => 'Diverifikasi', 'scanned' => 'Dipindai',
             'prepared' => 'Data disiapkan', 'split' => 'Box dipecah', 'stock_reused' => 'Stok yang sesuai digunakan',
             'finalized' => 'Perencanaan difinalkan', 'saved' => 'Draft disimpan', 'delivery_revised' => 'Rencana delivery direvisi',

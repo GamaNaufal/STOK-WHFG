@@ -1,6 +1,33 @@
 # Memo Sistem STOK WHFG untuk Agent
 
-Terakhir diverifikasi dari source code: 23 Desember 2026 (pembaruan inkremental).
+Terakhir diverifikasi dari source code: 24 Desember 2026 (pembaruan inkremental).
+
+**Jeda dan lanjut Stock Opname Lokal dan Ekspor, 24 Desember 2026**
+
+- Petugas dengan izin mulai sesi dapat menjeda sesi berjalan. Mutasi stok
+  untuk lingkup tersebut dibuka kembali dan scan baru ditahan. Nomor sesi,
+  acuan awal, dan log scan tetap tersimpan. `active_scope` mempertahankan
+  satu sesi terbuka per lingkup, termasuk sesi yang dijeda.
+- Lanjutkan Stock Opname memakai countdown pengumuman yang sama. Pembuat
+  jadwal dapat menekan Lanjutkan sekarang. Pada tenggat, mutasi kembali
+  terkunci tanpa scheduler. Akses sesi atau permintaan scan pertama setelah
+  tenggat memperbarui perbandingan sebelum scan dibuka kembali. Halaman sesi
+  mengikuti perubahan status dan countdown dari pengumuman lintas pengguna.
+- Rekonsiliasi berlangsung dengan kunci lingkup dan memakai kondisi stok saat
+  dilanjutkan. Box baru atau yang berubah identitas, part, PCS, pallet, atau
+  lokasi perlu discan. Box yang masih sama mempertahankan hasil scan. Box
+  keluar tampil di perbandingan. Log scan lama tetap menyimpan kondisi aslinya.
+- Revisi scan menolak scan baru dan penyelesaian dari halaman sebelum sesi
+  dilanjutkan. Token scan yang sudah tersimpan tetap mengembalikan hasil
+  awal. Jeda, pengumuman lanjut, dan aktivasi lanjut diaudit. Migrasi
+  `2026_12_24_000001_add_stock_opname_resumption` menambah revisi scan dan
+  relasi pengumuman lanjut ke sesi.
+- Verifikasi mencakup 39 tes Laravel di SQLite in-memory, 197 tes frontend,
+  dan build Vite. Chrome headless pada lebar 1.366 dan 390 piksel memeriksa
+  jeda dengan keyboard, fokus input countdown, lanjut lebih awal dan otomatis,
+  serta scanner yang kembali tersedia. Pengujian browser memakai HTML hasil
+  render Laravel dan respons status sintetis. Database operasional belum
+  dimigrasikan.
 
 **Tempel Daftar ID pada Stock Opname, 23 Desember 2026**
 

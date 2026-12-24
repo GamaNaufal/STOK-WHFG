@@ -98,6 +98,103 @@ class StockOpnameService
         }
     }
 
+    public function pause(StockOpnameSession $session, int $revision, User $actor): void
+    {
+        $this->withScopeSession($session, function (StockOpnameSession $session) use ($revision, $actor) {
+            $this->assertRevision($session, $revision);
+            if ($session->status === 'paused') return;
+            $this->assertActive($session);
+
+            $session->update(['status' => 'paused']);
+            AuditService::record($this->auditType($session), 'paused', 'StockOpnameSession', $session->id, $actor->id,
+                ['status' => 'active'], ['status' => 'paused', 'reference' => $session->code],
+                'Stock Opname '.$session->code.' dijeda, stok '.$session->scope_label.' dibuka kembali.');
+        });
+    }
+
+    public function scheduleResume(StockOpnameSession $session, int $revision, int $minutes, string $token, User $actor): void
+    {
+        $this->withScopeSession($session, function (StockOpnameSession $session) use ($revision, $minutes, $token, $actor) {
+            if ($previous = StockOpnameAnnouncement::where('request_token', $token)->first()) {
+                if ((int) $previous->resume_session_id !== $session->id || $previous->announced_by !== $actor->id) {
+                    $this->fail('Token pengumuman sudah digunakan.');
+                }
+                return;
+            }
+            $this->assertRevision($session, $revision);
+            if ($session->status !== 'paused' || $session->pendingResume()->exists()) {
+                $this->fail('Jadwal lanjut hanya bisa dibuat untuk sesi yang dijeda dan belum dijadwalkan.');
+            }
+
+            $announcement = StockOpnameAnnouncement::create([
+                'scope' => $session->scope, 'pending_scope' => $session->scope, 'request_token' => $token,
+                'resume_session_id' => $session->id, 'announced_by' => $actor->id, 'locks_at' => now()->addMinutes($minutes),
+            ]);
+            AuditService::record($this->auditType($session), 'resume_scheduled', 'StockOpnameSession', $session->id, $actor->id,
+                [], ['reference' => $session->code, 'announcement_id' => $announcement->id,
+                    'locks_at' => $announcement->locks_at->toIso8601String()], 'Jadwal lanjut Stock Opname '.$session->code.' diumumkan.');
+        });
+    }
+
+    public function resumeNow(StockOpnameSession $session, int $announcementId, User $actor): void
+    {
+        $this->withScopeSession($session, function (StockOpnameSession $session) use ($announcementId, $actor) {
+            $announcement = StockOpnameAnnouncement::where('resume_session_id', $session->id)->find($announcementId);
+            if (!$announcement) $this->fail('Jadwal lanjut Stock Opname telah berubah. Muat ulang halaman.');
+            if ($announcement->pending_scope === null) return;
+            if ($announcement->locks_at->isFuture() && $announcement->announced_by !== $actor->id) {
+                $this->fail('Tunggu hitung mundur selesai untuk melanjutkan Stock Opname.');
+            }
+            $this->activateResume($session, $announcement, $announcement->locks_at->isFuture() ? $actor->id : null);
+        });
+    }
+
+    public function resumeWhenDue(StockOpnameSession $session): StockOpnameSession
+    {
+        if ($session->status !== 'paused' || !$session->pendingResume || $session->pendingResume->locks_at->isFuture()) {
+            return $session;
+        }
+
+        return $this->withScopeSession($session, function (StockOpnameSession $session) {
+            $announcement = $session->pendingResume;
+            if ($session->status === 'paused' && $announcement && !$announcement->locks_at->isFuture()) {
+                $this->activateResume($session, $announcement, null);
+            }
+            return $session;
+        });
+    }
+
+    private function activateResume(StockOpnameSession $session, StockOpnameAnnouncement $announcement, ?int $actorId): void
+    {
+        $this->reconcile($session, invalidateChangedScans: true);
+        $session->update(['status' => 'active', 'scan_revision' => $session->scan_revision + 1, 'summary' => $this->summary($session)]);
+        $announcement->update(['pending_scope' => null]);
+        $session->unsetRelation('pendingResume');
+        AuditService::record($this->auditType($session), 'resumed', 'StockOpnameSession', $session->id, $actorId,
+            ['status' => 'paused'], ['status' => 'active', 'reference' => $session->code, 'announcement_id' => $announcement->id],
+            'Stock Opname '.$session->code.' dilanjutkan, perbandingan stok diperbarui.');
+    }
+
+    private function withScopeSession(StockOpnameSession $session, callable $action): mixed
+    {
+        return DB::transaction(function () use ($session, $action) {
+            StockFreeze::lockScope($session->scope);
+
+            return $action(StockOpnameSession::lockForUpdate()->findOrFail($session->id));
+        }, 3);
+    }
+
+    private function assertRevision(StockOpnameSession $session, int $revision): void
+    {
+        if ($session->scan_revision !== $revision) $this->fail('Sesi Stock Opname sudah dilanjutkan. Muat ulang halaman sebelum meneruskan pemeriksaan.');
+    }
+
+    private function assertActive(StockOpnameSession $session): void
+    {
+        if ($session->status === 'paused') $this->fail('Sesi Stock Opname sedang dijeda. Tunggu sesi dilanjutkan.');
+        if ($session->status !== 'active') $this->fail('Sesi Stock Opname sudah selesai.');
+    }
+
     private function auditType(StockOpnameSession $session): string
     {
         return $session->scope === 'export' ? 'export_stock_opname' : 'stock_opname';
@@ -116,27 +213,27 @@ class StockOpnameService
         return $item;
     }
 
-    public function scan(int $sessionId, string $input, string $token, User $actor): StockOpnameScan
+    public function scan(int $sessionId, string $input, string $token, User $actor, int $revision = 0): StockOpnameScan
     {
-        return $this->scanBatch($sessionId, [['box_number' => $input, 'request_token' => $token]], $actor)[0];
+        return $this->scanBatch($sessionId, [['box_number' => $input, 'request_token' => $token]], $actor, $revision)[0];
     }
 
     /**
      * @param list<array{box_number: string, request_token: string}> $entries
      * @return list<StockOpnameScan>
      */
-    public function scanBatch(int $sessionId, array $entries, User $actor): array
+    public function scanBatch(int $sessionId, array $entries, User $actor, int $revision = 0): array
     {
-        return DB::transaction(function () use ($sessionId, $entries, $actor) {
+        return DB::transaction(function () use ($sessionId, $entries, $actor, $revision) {
             $session = StockOpnameSession::lockForUpdate()->findOrFail($sessionId);
 
             return array_map(fn (array $entry) => $this->recordScan(
-                $session, $entry['box_number'], $entry['request_token'], $actor,
+                $session, $entry['box_number'], $entry['request_token'], $actor, $revision,
             ), $entries);
         }, 3);
     }
 
-    private function recordScan(StockOpnameSession $session, string $input, string $token, User $actor): StockOpnameScan
+    private function recordScan(StockOpnameSession $session, string $input, string $token, User $actor, int $revision): StockOpnameScan
     {
         if ($replay = StockOpnameScan::where('request_token', $token)->first()) {
             if ($replay->stock_opname_session_id !== $session->id || $replay->scanned_by !== $actor->id || $replay->input !== $input) {
@@ -144,7 +241,8 @@ class StockOpnameService
             }
             return $replay;
         }
-        if ($session->status !== 'active') $this->fail('Sesi sudah selesai. Scan baru tidak dapat dicatat.');
+        $this->assertActive($session);
+        $this->assertRevision($session, $revision);
         $snapshot = null;
         $outcome = 'ng';
         $reason = 'ID Box harus tepat 8 angka.';
@@ -178,7 +276,7 @@ class StockOpnameService
             'reason' => $reason, 'snapshot' => $snapshot, 'scanned_by' => $actor->id, 'scanned_at' => now()]);
     }
 
-    public function reconcile(StockOpnameSession $session): void
+    public function reconcile(StockOpnameSession $session, bool $invalidateChangedScans = false): void
     {
         $observed = $this->inventory->observed($session);
         $items = $session->items()->get()->keyBy('box_number');
@@ -194,6 +292,9 @@ class StockOpnameService
                 $initial = $items->get($number)?->initial_snapshot;
                 $item = $items->get($number);
                 $sameUse = $item && (int) data_get($item->current_snapshot, 'id') === (int) $snapshot['id'];
+                if ($sameUse && $invalidateChangedScans && $snapshot['present']) {
+                    $sameUse = $this->samePhysicalStock($item->current_snapshot, $snapshot);
+                }
                 $rows[] = ['stock_opname_session_id' => $session->id, 'box_number' => (string) $number,
                     'first_scanned_at' => $sameUse ? $item->first_scanned_at : null,
                     'first_scanned_by' => $sameUse ? $item->first_scanned_by : null,
@@ -204,6 +305,15 @@ class StockOpnameService
             DB::table('stock_opname_items')->upsert($rows, ['stock_opname_session_id', 'box_number'],
                 ['current_snapshot', 'present', 'change_kind', 'first_scanned_at', 'first_scanned_by', 'updated_at']);
         }
+    }
+
+    private function samePhysicalStock(array $previous, array $current): bool
+    {
+        foreach (['present', 'part_number', 'pcs_quantity', 'pallet', 'location'] as $field) {
+            if (($previous[$field] ?? null) !== $current[$field]) return false;
+        }
+
+        return ($previous['identity_cycle'] ?? $current['identity_cycle']) === $current['identity_cycle'];
     }
 
     private function changeKind(?array $initial, array $snapshot): string
@@ -220,11 +330,13 @@ class StockOpnameService
         return $initial === $snapshot ? 'unchanged' : 'changed';
     }
 
-    public function finish(int $sessionId, User $actor): StockOpnameSession
+    public function finish(int $sessionId, User $actor, int $revision = 0): StockOpnameSession
     {
-        return DB::transaction(function () use ($sessionId, $actor) {
+        return DB::transaction(function () use ($sessionId, $actor, $revision) {
             $session = StockOpnameSession::lockForUpdate()->findOrFail($sessionId);
             if ($session->status === 'completed') return $session;
+            $this->assertActive($session);
+            $this->assertRevision($session, $revision);
             $this->reconcile($session);
             $summary = $this->summary($session);
             $session->update(['status' => 'completed', 'active_scope' => null, 'finished_by' => $actor->id,

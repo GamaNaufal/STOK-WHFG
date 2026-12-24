@@ -11,16 +11,19 @@ final class StockFreeze
     public static function active(string $scope): StockOpnameAnnouncement|StockOpnameSession|null
     {
         return StockOpnameAnnouncement::where('pending_scope', $scope)->where('locks_at', '<=', now())->first()
-            ?? StockOpnameSession::where('active_scope', $scope)->first();
+            ?? StockOpnameSession::where('active_scope', $scope)->where('status', 'active')->first();
     }
 
     public static function message(StockOpnameAnnouncement|StockOpnameSession $blocker): string
     {
         if ($blocker instanceof StockOpnameAnnouncement) {
+            if ($blocker->resume_session_id !== null) {
+                return "Stok {$blocker->scope_label} terkunci untuk melanjutkan Stock Opname. Coba lagi setelah sesi dijeda atau selesai.";
+            }
             return "Stok {$blocker->scope_label} terkunci dan siap untuk Stock Opname. Coba lagi setelah sesi selesai.";
         }
 
-        return "Stok {$blocker->scope_label} terkunci selama Stock Opname {$blocker->code}. Coba lagi setelah sesi selesai.";
+        return "Stok {$blocker->scope_label} terkunci selama Stock Opname {$blocker->code}. Coba lagi setelah sesi dijeda atau selesai.";
     }
 
     // Start takes the exclusive lock before reading stock. Writers hold at least

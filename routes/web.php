@@ -35,6 +35,9 @@ Route::middleware(['auth', 'active', 'features', \App\Http\Middleware\CheckStock
             Route::post('{opname}/scan', [$controller, 'scan'])->whereNumber('opname')->defaults('scope', $scope)->name('scan');
             Route::post('{opname}/refresh', [$controller, 'refresh'])->whereNumber('opname')->defaults('scope', $scope)->name('refresh');
             Route::post('{opname}/finish', [$controller, 'finish'])->whereNumber('opname')->defaults('scope', $scope)->name('finish');
+            Route::post('{opname}/pause', [$controller, 'pause'])->whereNumber('opname')->defaults('scope', $scope)->name('pause');
+            Route::post('{opname}/resume-schedule', [$controller, 'scheduleResume'])->whereNumber('opname')->defaults('scope', $scope)->name('resume-schedule');
+            Route::post('{opname}/resume', [$controller, 'resume'])->whereNumber('opname')->defaults('scope', $scope)->name('resume');
         });
     }
 

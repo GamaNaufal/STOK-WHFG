@@ -65,6 +65,23 @@ if (page) {
     window.addEventListener('popstate', () => load(window.location.href, false));
 
     const form = page.querySelector('[data-opname-scan]');
+    let pendingScanCount = () => 0;
+    let sessionChanged = false;
+    let reloading = false;
+    page.addEventListener('opname:session-change', () => {
+        if (reloading) return;
+        if (!pendingScanCount()) {
+            reloading = true;
+            window.location.reload();
+            return;
+        }
+        if (sessionChanged) return;
+        sessionChanged = true;
+        const message = page.querySelector('[data-opname-session-change]');
+        message.textContent = 'Status sesi berubah. Periksa antrean scan. Muat ulang halaman untuk membuka status terbaru dan pindai kembali box yang belum tercatat.';
+        message.hidden = false;
+    });
+
     if (form) {
         const input = form.elements.namedItem('box_number');
         const feedback = page.querySelector('[data-opname-feedback]');
@@ -77,7 +94,8 @@ if (page) {
                 const response = await fetch(form.action, {
                     method: 'POST',
                     headers: {'Accept': 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': form.elements.namedItem('_token').value},
-                    body: JSON.stringify({...payload, tab: filters.get('tab'), q: filters.get('q')}),
+                    body: JSON.stringify({...payload, scan_revision: Number(form.elements.namedItem('scan_revision').value),
+                        tab: filters.get('tab'), q: filters.get('q')}),
                 });
                 const data = await read(response);
                 if (!['ok', 'ng', 'duplicate'].includes(data.outcome)) throw new Error('Hasil scan belum dapat dipastikan. Kirim ulang dengan tombol coba lagi.');
@@ -107,11 +125,12 @@ if (page) {
                 retry.hidden = !paused;
             },
         });
+        pendingScanCount = () => queue.size();
         const scanRequest = number => ({box_number: number, request_token: scanToken()});
         form.addEventListener('submit', event => {
             event.preventDefault();
             const number = input.value.trim();
-            if (!number) return;
+            if (!number || sessionChanged) return;
             try {
                 const request = scanRequest(number);
                 input.value = '';
@@ -140,6 +159,7 @@ if (page) {
         });
         pasteForm.addEventListener('submit', event => {
             event.preventDefault();
+            if (sessionChanged) return;
             const numbers = pasteInput.value.split(/[\s,;]+/u).filter(Boolean);
             if (!numbers.length || numbers.some(number => number.length > input.maxLength)) {
                 pasteError.textContent = !numbers.length ? 'Masukkan minimal satu ID Box.'

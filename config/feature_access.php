@@ -100,7 +100,9 @@ foreach (['domestic' => ['expired_box', 'expired-box', 'Lokal'], 'export' => ['e
 }
 foreach (['stock_opname_local' => ['stock-opname', 'Lokal'], 'stock_opname_export' => ['export.stock-opname', 'Ekspor']] as $parent => [$prefix, $scopeLabel]) {
     foreach (['start' => ['Mulai sesi', 'start'], 'scan' => ['Scan box', 'scan'], 'refresh' => ['Perbarui acuan sesi', 'refresh'], 'finish' => ['Selesaikan sesi', 'finish']] as $action => [$label, $route]) {
-        $routes = $action === 'start' ? [$prefix.'.announce', $prefix.'.start'] : [$prefix.'.'.$route];
+        $routes = $action === 'start'
+            ? array_map(fn ($route) => $prefix.'.'.$route, ['announce', 'start', 'pause', 'resume-schedule', 'resume'])
+            : [$prefix.'.'.$route];
         $actions[$parent.'_'.$action] = [$parent.'_manage', $label.' Stock Opname '.$scopeLabel, $routes, 'Menjalankan tindakan '.$label.' pada sesi opname '.$scopeLabel.'.'];
     }
     $actions[$parent.'_download'] = [$parent, 'Unduh hasil Stock Opname '.$scopeLabel, [$prefix.'.export'], 'Mengunduh snapshot hasil sesi yang selesai.'];

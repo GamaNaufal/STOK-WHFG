@@ -9,7 +9,9 @@
     const stage = document.querySelector('[data-opname-stage]');
     const startFromNotice = dialog.querySelector('[data-opname-notice-start]');
     const startForm = document.getElementById('opname-start-form');
+    const resumeForm = document.getElementById('opname-resume-form');
     const announceDialog = document.getElementById('opname-announce-modal');
+    const sessionPage = document.querySelector('[data-opname-session]');
     const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
     const canAnimate = () => !motion.matches && typeof root.animate === 'function';
     const easeOut = 'cubic-bezier(0.23, 1, 0.32, 1)';
@@ -71,7 +73,7 @@
             if (!row) {
                 row = template.content.firstElementChild.cloneNode(true);
                 row.dataset.id = id;
-                row.querySelector('[data-opname-label]').textContent = `Stok ${notice.label}`;
+                row.querySelector('[data-opname-label]').textContent = notice.resumeSessionId ? `Lanjut Stock Opname ${notice.label}` : `Stok ${notice.label}`;
                 if (row instanceof HTMLButtonElement) {
                     row.setAttribute('aria-label', `Buka hitung mundur Stock Opname ${notice.label}`);
                 }
@@ -94,8 +96,8 @@
     function updateStartPanel(now) {
         if (!stage) return;
         const scope = stage.dataset.opnameStage;
-        const active = state.activeSessions.some(session => session.scope === scope);
-        const pending = state.announcements.find(notice => notice.scope === scope);
+        const active = (state.sessionStates ?? state.activeSessions).some(session => session.scope === scope);
+        const pending = state.announcements.find(notice => notice.scope === scope && !notice.resumeSessionId);
         const locked = pending && pending.locksAt <= now;
         const phase = active ? 'active' : pending ? `${pending.id}:${locked ? 'locked' : 'waiting'}` : 'idle';
         if (lastStage === phase) return;
@@ -122,6 +124,25 @@
         return state.announcements.filter(notice => notice.locksAt > now);
     }
 
+    function updateSessionPage(now) {
+        if (!sessionPage || !state.sessionStates) return;
+        const id = Number(sessionPage.dataset.opnameSession);
+        const session = state.sessionStates.find(session => session.id === id);
+        const pending = state.announcements.find(notice => notice.resumeSessionId === id);
+        const clock = sessionPage.querySelector('[data-opname-resume-clock]');
+        if (clock && pending) {
+            clock.textContent = countdown(pending.locksAt - now);
+            clock.hidden = false;
+        }
+        if (resumeForm) startFromNotice.hidden = !pending || pending.locksAt <= now;
+
+        if (!session || session.status !== sessionPage.dataset.opnameStatus ||
+            session.revision !== Number(sessionPage.dataset.opnameRevision) ||
+            String(pending?.id ?? '') !== sessionPage.dataset.opnameResume || (pending && pending.locksAt <= now)) {
+            sessionPage.dispatchEvent(new Event('opname:session-change'));
+        }
+    }
+
     function render() {
         if (!state || document.hidden) return;
         const now = performance.now() + clockOffset;
@@ -131,6 +152,12 @@
         state.activeSessions.forEach(signalLock);
         state.announcements.filter(notice => notice.locksAt <= now).forEach(signalLock);
         updateStartPanel(now);
+        updateSessionPage(now);
+        const title = dialog.querySelector('#opname-notice-title');
+        const resumes = timers.filter(notice => notice.resumeSessionId).length;
+        const titleText = !resumes ? 'Stock Opname akan dimulai' : resumes === timers.length
+            ? 'Stock Opname akan dilanjutkan' : 'Jadwal Stock Opname';
+        if (title.textContent !== titleText) title.textContent = titleText;
         dock.hidden = timers.length === 0;
         paintTimers(dock, dockTemplate, timers, now, !open);
         paintTimers(list, modalTemplate, timers, now, open);
@@ -211,6 +238,10 @@
     });
 
     announceDialog?.addEventListener('shown.bs.modal', () => announceDialog.querySelector('input[name="delay_minutes"]').focus());
+    if (resumeForm) {
+        startFromNotice.setAttribute('form', resumeForm.id);
+        startFromNotice.textContent = 'Lanjutkan sekarang';
+    }
     document.addEventListener('visibilitychange', refresh);
     window.addEventListener('focus', refresh);
     setInterval(render, 250);

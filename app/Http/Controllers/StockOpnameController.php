@@ -30,34 +30,42 @@ class StockOpnameController extends Controller
     public function index(Request $request, StockOpnameService $service)
     {
         $context = $this->context($request);
-        $active = StockOpnameSession::where('active_scope', $context['scope'])->with('starter')->first();
+        $active = StockOpnameSession::where('active_scope', $context['scope'])->with(['starter', 'pendingResume'])->first();
+        if ($active) $active = $service->resumeWhenDue($active)->loadMissing('starter');
         $announcement = $active ? null : StockOpnameAnnouncement::where('pending_scope', $context['scope'])->first();
         $history = StockOpnameSession::where('scope', $context['scope'])->where('status', 'completed')
             ->with(['starter', 'finisher'])->latest('id')->paginate(20);
         return response()->view('stock-opname.index', $context + [
             'active' => $active, 'history' => $history, 'announcement' => $announcement,
             'canStart' => $request->user()->canAccessRoute($context['base'].'.start'),
-            'startToken' => (string) Str::uuid(), 'announcementToken' => (string) Str::uuid(),
+            'startToken' => (string) Str::uuid(),
             'activeSummary' => $active ? $service->summary($active) : null,
         ])->header('Cache-Control', 'private, no-store');
     }
 
     public function notices(Request $request)
     {
-        $sessions = StockOpnameSession::whereNotNull('active_scope')->orderBy('active_scope')->get(['id', 'scope']);
-        $announcements = StockOpnameAnnouncement::whereNotNull('pending_scope')
-            ->orWhereIn('stock_opname_session_id', $sessions->modelKeys())->orderBy('locks_at')->get();
-        $startedAnnouncements = $announcements->whereNotNull('stock_opname_session_id')->keyBy('stock_opname_session_id');
+        $sessions = StockOpnameSession::whereNotNull('active_scope')->orderBy('active_scope')->get(['id', 'scope', 'status', 'scan_revision']);
+        $running = $sessions->where('status', 'active')->values();
+        $announcements = StockOpnameAnnouncement::whereNotNull('pending_scope')->orderBy('locks_at')->get();
+        $startedAnnouncements = StockOpnameAnnouncement::whereNull('pending_scope')
+            ->where(fn ($query) => $query->whereIn('stock_opname_session_id', $running->modelKeys())
+                ->orWhereIn('resume_session_id', $running->modelKeys()))
+            ->orderBy('id')->get()->keyBy(fn ($announcement) => $announcement->resume_session_id ?? $announcement->stock_opname_session_id);
 
         return response()->json([
-            'announcements' => $announcements->whereNotNull('pending_scope')->values()->map(fn (StockOpnameAnnouncement $announcement) => [
+            'announcements' => $announcements->map(fn (StockOpnameAnnouncement $announcement) => [
                 'id' => $announcement->id, 'scope' => $announcement->scope, 'label' => $announcement->scope_label,
                 'locksAt' => $announcement->locks_at->getTimestampMs(),
+                'resumeSessionId' => $announcement->resume_session_id === null ? null : (int) $announcement->resume_session_id,
                 'announcedByCurrentUser' => $announcement->announced_by === $request->user()->id,
             ]),
-            'activeSessions' => $sessions->map(fn (StockOpnameSession $session) => [
+            'activeSessions' => $running->map(fn (StockOpnameSession $session) => [
                 'id' => $startedAnnouncements->get($session->id)?->id ?? 'session-'.$session->id,
                 'scope' => $session->scope, 'label' => $session->scope_label,
+            ]),
+            'sessionStates' => $sessions->map(fn (StockOpnameSession $session) => [
+                'id' => $session->id, 'scope' => $session->scope, 'status' => $session->status, 'revision' => $session->scan_revision,
             ]),
             'serverTime' => now()->getTimestampMs(),
         ])->header('Cache-Control', 'private, no-store');
@@ -78,6 +86,34 @@ class StockOpnameController extends Controller
         $data = $request->validate(['request_token' => 'required|uuid', 'announcement_id' => 'required|integer|min:1']);
         $session = $service->start($context['scope'], $data['request_token'], $request->user(), (int) $data['announcement_id']);
         return redirect()->route($context['base'].'.show', $session);
+    }
+
+    public function pause(Request $request, StockOpnameSession $opname, StockOpnameService $service)
+    {
+        $context = $this->context($request, $opname);
+        $data = $request->validate(['confirmed' => 'accepted', 'scan_revision' => 'required|integer|min:0']);
+        $service->pause($opname, (int) $data['scan_revision'], $request->user());
+
+        return redirect()->route($context['base'].'.show', $opname);
+    }
+
+    public function scheduleResume(Request $request, StockOpnameSession $opname, StockOpnameService $service)
+    {
+        $context = $this->context($request, $opname);
+        $data = $request->validate(['delay_minutes' => 'required|integer|min:1|max:1440', 'request_token' => 'required|uuid',
+            'scan_revision' => 'required|integer|min:0']);
+        $service->scheduleResume($opname, (int) $data['scan_revision'], (int) $data['delay_minutes'], $data['request_token'], $request->user());
+
+        return redirect()->route($context['base'].'.show', $opname);
+    }
+
+    public function resume(Request $request, StockOpnameSession $opname, StockOpnameService $service)
+    {
+        $context = $this->context($request, $opname);
+        $data = $request->validate(['announcement_id' => 'required|integer|min:1']);
+        $service->resumeNow($opname, (int) $data['announcement_id'], $request->user());
+
+        return redirect()->route($context['base'].'.show', $opname);
     }
 
     private function details(Request $request, StockOpnameSession $opname, StockOpnameService $service): array
@@ -121,7 +157,9 @@ class StockOpnameController extends Controller
 
     public function show(Request $request, StockOpnameSession $opname, StockOpnameService $service)
     {
-        $data = $this->context($request, $opname) + $this->details($request, $opname, $service);
+        $context = $this->context($request, $opname);
+        $opname = $service->resumeWhenDue($opname);
+        $data = $context + $this->details($request, $opname, $service);
         if ($request->expectsJson()) return response()->json([
             'html' => view('stock-opname.results', $data)->render(), 'summary' => $data['summary'],
         ])->header('Cache-Control', 'private, no-store');
@@ -160,19 +198,22 @@ class StockOpnameController extends Controller
         $context = $this->context($request, $opname);
         $rules = ['box_number' => 'required|string|max:256', 'request_token' => 'required|uuid'];
         $batch = $request->expectsJson() && $request->has('scans');
-        $data = $request->validate($batch ? [
+        $rules = $batch ? [
             'scans' => 'required|array|list|max:'.StockOpnameService::SCAN_BATCH_SIZE,
             'scans.*.box_number' => $rules['box_number'],
             'scans.*.request_token' => $rules['request_token'].'|distinct',
-        ] : $rules);
+        ] : $rules;
+        $data = $request->validate($rules + ['scan_revision' => 'sometimes|integer|min:0']);
+        $revision = (int) ($data['scan_revision'] ?? 0);
         $this->filters($request);
+        $service->resumeWhenDue($opname);
         $batchResult = [];
         if ($batch) {
-            $scans = $service->scanBatch($opname->id, $data['scans'], $request->user());
+            $scans = $service->scanBatch($opname->id, $data['scans'], $request->user(), $revision);
             $scan = end($scans);
             $batchResult['batch_ng'] = count(array_filter($scans, fn ($entry) => $entry->outcome === 'ng'));
         } else {
-            $scan = $service->scan($opname->id, trim($data['box_number']), $data['request_token'], $request->user());
+            $scan = $service->scan($opname->id, trim($data['box_number']), $data['request_token'], $request->user(), $revision);
         }
         if (!$request->expectsJson()) return redirect()->route($context['base'].'.show', $opname)
             ->with('success', $scan->input.' · '.$scan->reason);
@@ -194,8 +235,8 @@ class StockOpnameController extends Controller
     public function finish(Request $request, StockOpnameSession $opname, StockOpnameService $service)
     {
         $context = $this->context($request, $opname);
-        $request->validate(['confirmed' => 'accepted']);
-        $service->finish($opname->id, $request->user());
+        $data = $request->validate(['confirmed' => 'accepted', 'scan_revision' => 'sometimes|integer|min:0']);
+        $service->finish($opname->id, $request->user(), (int) ($data['scan_revision'] ?? 0));
         return redirect()->route($context['base'].'.show', $opname);
     }
 }
