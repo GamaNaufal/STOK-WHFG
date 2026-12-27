@@ -2,11 +2,12 @@
 
 Terakhir diverifikasi dari source code: 28 Desember 2026 (pembaruan inkremental).
 
-**Audit Trail dan bukti pengambilan stok, 25 Desember 2026**
+**Audit Trail dan bukti pengambilan stok, 28 Desember 2026**
 
 Audit Trail menggunakan lingkup Lokal, Ekspor dan Umum, delapan proses,
-serta pilihan Aksi sesuai proses. Lihat bagian 18 untuk aturan penilaian
-FIFO, pembacaan histori lama, dan perbedaan jumlah aktivitas dengan baris Excel.
+serta pilihan Aksi sesuai proses. Excel mengikuti semua halaman hasil filter.
+Lihat bagian 18 untuk alasan pemilihan FIFO, pembacaan histori lama dan
+perbedaan jumlah aktivitas, catatan asli dan box.
 
 **Jeda dan lanjut Stock Opname Lokal dan Ekspor, 24 Desember 2026**
 
@@ -3939,14 +3940,34 @@ File utama:
 
 ### 18. Laporan dan audit
 
+Verifikasi 28 Desember 2026. Unduhan langsung dan antrean privat memakai
+`AuditTrailWorkbook` dalam snapshot baca yang sama untuk setiap berkas.
+`AuditTrailActivities::exportMembership()` mengikuti pengelompokan dan filter
+daftar, termasuk pencarian yang cocok pada anggota kegiatan lain. Satu
+kegiatan ditampilkan utuh. Kolom Kaitan filter pada Referensi Audit
+membedakan catatan yang sesuai dengan filter, pencarian, atau konteks.
+
+- Ringkasan, Daftar Aktivitas (satu baris per kegiatan) dan Referensi Audit
+  (satu baris per catatan asli) selalu ada. Rincian Box, Analisis FIFO,
+  Perubahan Data dan Rincian Proses muncul jika datanya tersedia. Hubungkan
+  lembar melalui ID aktivitas dan nomor audit. Angka pergerakan stok dihitung
+  per kegiatan, terpisah dari rencana, kandidat yang dilewati dan pengembalian.
+- Analisis FIFO mengikuti urutan evaluasi per part. Lembar ini menyajikan
+  tanggal, prioritas, PCS, sisa kebutuhan, alasan pemilihan atau pelewatan dan
+  pencocokan terhadap pengeluaran. Catatan awal sesi atau reservasi dapat
+  mendahului periode filter. Pemakaian sebagai bukti tidak menambah aktivitas.
+- Snapshot penyelesaian RD baru menyimpan `commitment_id` pada setiap box agar
+  alasan reservasi dapat ditautkan ke komitmen, RD, ID dan siklus yang sama.
+  Riwayat lama tetap dibaca tanpa mengisi bukti dari stok kini. Keterbatasan
+  pembanding dibedakan dari perbedaan nyata antara daftar dan realisasi.
+- `AuditWorkbookTest` dan `StreamingReportExportTest` memeriksa isi XLSX hasil
+  unduhan, termasuk filter lintas tanggal, antrean dan riwayat lama.
+
 Verifikasi 25 Desember 2026. `AuditCatalog` memetakan tipe, aksi dan model ke
 lingkup serta proses. Parameter `scope`, `process`, `event` dipakai bersama
 pencarian, tanggal dan petugas. Tautan lama dengan `type`, `action` dan
 `quick_filter` tetap didukung. Ringkasan menerapkan seluruh filter dan menghitung
 kegiatan setelah pengelompokan. Pengeluaran dan pengembalian terpisah.
-Excel mempertahankan nomor catatan audit dan dapat menghasilkan beberapa
-baris untuk satu aktivitas atau satu catatan dengan banyak box. Hitung nilai
-unik kolom `ID aktivitas` untuk jumlah kegiatan atau `Nomor audit` untuk jumlah catatan.
 
 - Saat picking Lokal dimulai, `DeliveryPickingPlanner` dan `PickingEvidence`
   mencatat keputusan dari kandidat yang dikunci, kebutuhan per part, jumlah

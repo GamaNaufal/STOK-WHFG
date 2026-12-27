@@ -2,13 +2,12 @@
 
 namespace App\Jobs;
 
-use App\Exports\AuditTrailExport;
+use App\Exports\AuditTrailWorkbook;
 use App\Exports\ReportSnapshot;
 use App\Exports\ShipmentReportExport;
 use App\Exports\StreamingWorkbook;
 use App\Models\ReportExport;
 use App\Models\User;
-use App\Services\AuditTrailActivities;
 use App\Services\FeatureAccessService;
 use App\Services\ReportExports;
 use Illuminate\Foundation\Queue\Queueable;
@@ -51,7 +50,7 @@ class GenerateReportExport implements ShouldQueue
 
         try {
             $sheets = $report->kind === 'audit'
-                ? [(new AuditTrailExport)->stream(app(AuditTrailActivities::class)->exportQuery($report->filters), $report->filters['q'] !== '')]
+                ? app(AuditTrailWorkbook::class)->sheets($report->filters, $user)
                 : (new ShipmentReportExport($report->filters))->stream();
 
             ReportSnapshot::read(fn () => $workbook->write($temporary, $sheets));

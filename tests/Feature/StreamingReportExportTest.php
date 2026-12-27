@@ -86,7 +86,9 @@ class StreamingReportExportTest extends TestCase
         $file = $response->baseResponse->getFile()->getPathname();
         try {
             $book = IOFactory::load($file);
-            $sheet = $book->getActiveSheet();
+            $this->assertSame('01 Ringkasan', $book->getActiveSheet()->getTitle());
+            $this->assertSame(503, $book->getSheetByName('02 Daftar Aktivitas')->getHighestRow());
+            $sheet = $book->getSheetByName('03 Rincian Box');
             $this->assertSame(1005, $sheet->getHighestRow());
             $this->assertSame('row-502', (string) $sheet->getCell('I2')->getValue());
             $this->assertSame('row-2', (string) $sheet->getCell('I1002')->getValue());
@@ -113,7 +115,9 @@ class StreamingReportExportTest extends TestCase
             $file = $response->baseResponse->getFile()->getPathname();
             try {
                 $book = IOFactory::load($file);
-                $this->assertSame($rows, $book->getActiveSheet()->getHighestRow());
+                $this->assertSame($rows, $book->getSheetByName('07 Referensi Audit')->getHighestRow());
+                $this->assertSame($rows === 3 ? 2 : 1, $book->getSheetByName('02 Daftar Aktivitas')->getHighestRow());
+                $this->assertSame($rows === 3 ? 1 : 0, $book->getActiveSheet()->getCell('C2')->getValue());
                 $book->disconnectWorksheets();
             } finally {
                 File::delete($file);

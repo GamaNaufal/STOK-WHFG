@@ -342,7 +342,7 @@ class ExportFulfillmentCompletionService
                     $snapshot['boxes'][] = ['box_number' => $box->box_number, 'box_id' => $box->id, 'identity_cycle' => (int) $box->identity_cycle, 'part_number' => $box->part_number,
                         'pcs_quantity' => $box->pcs_quantity, 'warehouse_location' => $pallet->location_code,
                         'pallet_number' => $pallet->position, 'first_received_at' => $box->first_received_at->toDateTimeString(),
-                        'reserved_at' => $f->reserved_at?->toDateTimeString(), 'placed_at' => $f->placed_at?->toDateTimeString(),
+                        'commitment_id' => $f->id, 'reserved_at' => $f->reserved_at?->toDateTimeString(), 'placed_at' => $f->placed_at?->toDateTimeString(),
                         'picking_required' => $f->picking_required, 'picking_verified_at' => $f->picking_verified_at?->toDateTimeString(),
                         'automatic_general_stock' => $f->automatic_general_stock] + $customerSnapshot;
                     app(ExportCustomerStockPolicy::class)->closeException($f, 'consumed');

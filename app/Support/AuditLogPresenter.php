@@ -570,7 +570,7 @@ class AuditLogPresenter
         };
     }
 
-    private static function normalize(mixed $json): array
+    public static function normalize(mixed $json): array
     {
         $values = is_string($json) ? json_decode($json, true) : $json;
         if (! is_array($values)) {

@@ -2,7 +2,7 @@
 
 namespace App\Http\Controllers;
 
-use App\Exports\AuditTrailExport;
+use App\Exports\AuditTrailWorkbook;
 use App\Exports\ReportSnapshot;
 use App\Exports\StreamingWorkbook;
 use App\Models\AuditLog;
@@ -92,7 +92,7 @@ class AuditController extends Controller
         return view('supervisor.audit.activity', compact('log', 'entries', 'detail', 'filters', 'review', 'related', 'opnameUrl'));
     }
 
-    public function export(Request $request, AuditTrailActivities $activities)
+    public function export(Request $request, AuditTrailWorkbook $workbook)
     {
         $user = Auth::user();
         if (! $user->canAccess('audit')) {
@@ -102,9 +102,7 @@ class AuditController extends Controller
         $filters = $this->filters($request);
 
         $fileName = 'audit-trail-'.now()->format('Y-m-d-H-i-s').'.xlsx';
-        $sheet = (new AuditTrailExport)->stream($activities->exportQuery($filters), $filters['q'] !== '');
-
-        return ReportSnapshot::read(fn () => (new StreamingWorkbook)->download([$sheet], $fileName));
+        return ReportSnapshot::read(fn () => (new StreamingWorkbook)->download($workbook->sheets($filters, $user), $fileName));
     }
 
     public function filters(Request $request): array

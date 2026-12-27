@@ -177,18 +177,35 @@ class AuditTrailActivities
 
     public function exportQuery(array $filters): EloquentBuilder
     {
-        if (($filters['q'] ?? '') !== '') {
-            return $this->searchExport($filters);
+        [$conditions] = $this->filter($filters);
+
+        return $conditions === '' && ($filters['q'] ?? '') === ''
+            ? AuditLog::query() : $this->searchExport($filters);
+    }
+
+    /** Stream only IDs in the same activity order as the report. Keep the entire matching batch. */
+    public function exportMembership(array $filters): Builder
+    {
+        $searching = ($filters['q'] ?? '') !== '';
+        $groups = $this->representatives($this->matchingActivities($filters, ! $searching, exactReference: true));
+        $members = $this->entries(! $searching);
+        [$conditions, $bindings] = $this->filter($filters, 'audit_logs.');
+        $members->selectRaw($conditions === '' ? '1 AS in_filter' : "CASE WHEN {$conditions} THEN 1 ELSE 0 END AS in_filter", $bindings);
+        if ($searching) {
+            $this->search->addMatchColumn($members, $filters['q']);
+        }
+        $selection = DB::query()->fromSub($groups, 'g')
+            ->joinSub($members, 'm', 'm.activity_key', '=', 'g.activity_key')
+            ->select(['g.activity_at', 'g.representative_id', 'g.activity_key', 'm.id', 'm.in_filter'])
+            ->selectRaw($searching ? 'm.matches_search' : '1 AS matches_search');
+        if (! $searching) {
+            $selection->unionAll($this->singleRecords($filters)->selectRaw(
+                "created_at AS activity_at, id AS representative_id, CONCAT('record:', id) AS activity_key, id, 1 AS in_filter, 1 AS matches_search"
+            ));
         }
 
-        // Exports without a keyword retain the selection of individual audit records.
-        $query = AuditLog::query();
-        [$conditions, $bindings] = $this->filter($filters);
-        if ($conditions !== '') {
-            $query->whereRaw($conditions, $bindings);
-        }
-
-        return $query;
+        return DB::query()->fromSub($selection, 'matched')
+            ->orderByDesc('activity_at')->orderByDesc('representative_id')->orderBy('id');
     }
 
     private function matchingActivities(array $filters, bool $groupsOnly = false, bool $exactReference = false): Builder

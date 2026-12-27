@@ -124,7 +124,7 @@ final class AuditPickingReview
             $tables[] = ['title' => 'Part '.$line['part_number'].' · Kebutuhan '.$required.' PCS · '.$quantity,
                 'caption' => $line['eligible'].' box memenuhi syarat saat picking. Tabel memuat box terpilih dan pembanding sesuai urutan prioritas.',
                 'columns' => ['ID Box', 'Tanggal FIFO', 'PCS', 'Prioritas', 'Pallet asal', 'Lokasi asal', 'Keputusan'],
-                'rows' => $rows, 'styles' => $styles];
+                'rows' => $rows, 'styles' => $styles, 'evidence' => $line, 'shipped' => $planning ? null : $shipped];
         }
 
         $mismatch = $mismatch || ! empty($actual);
