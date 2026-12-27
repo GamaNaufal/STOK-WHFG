@@ -29,7 +29,6 @@
     const selectedExistingPalletText = document.getElementById(
         "selectedExistingPalletText",
     );
-    const printPalletBtn = document.getElementById("print-pallet-btn");
     const labelLink = document.getElementById("print-current-pallet-label");
 
     if (!barcodeInput || !partInput || !scanForm) {
@@ -38,7 +37,6 @@
 
     let currentPalletId = null;
     let currentPalletHasStoredLocation = false;
-    let currentPalletLocationCode = null;
     let currentPalletSource = "new";
     let lastScannedCode = null;
     let lastScanTime = 0;
@@ -286,141 +284,6 @@
             .replace(/'/g, "&#039;");
     }
 
-    function renderAndPrintPalletInfo(pallet) {
-        const boxes = Array.isArray(pallet?.boxes_for_print)
-            ? pallet.boxes_for_print
-            : Array.isArray(pallet?.boxes)
-              ? pallet.boxes
-              : [];
-        const totalBoxesCombined = Number(
-            pallet?.total_boxes_combined ?? boxes.length,
-        );
-        const totalBoxesExisting = Number(pallet?.total_boxes_existing ?? 0);
-        const totalBoxesPending = Number(pallet?.total_boxes_pending ?? 0);
-        const rowsHtml = boxes.length
-            ? boxes
-                  .map(
-                      (box) => `
-                <tr>
-                    <td>${escapeHtml(box.box_number || "-")}</td>
-                    <td>${escapeHtml(box.part_number || "-")}</td>
-                    <td>${escapeHtml(box.pcs_quantity ?? "-")}</td>
-                    <td>${escapeHtml(box.qty_box ?? "-")}${box.is_not_full ? " (Not Full)" : ""}</td>
-                </tr>
-            `,
-                  )
-                  .join("")
-            : '<tr><td colspan="4" style="text-align:center;">Belum ada box yang diinput.</td></tr>';
-
-        const printWindow = window.open("", "_blank");
-        if (!printWindow) {
-            showError("Popup diblokir browser. Izinkan popup untuk mencetak.");
-            return;
-        }
-
-        const printedAt = new Date().toLocaleString("id-ID");
-        const documentHtml = `
-            <!doctype html>
-            <html>
-            <head>
-                <meta charset="utf-8" />
-                <title>Keterangan Pallet ${escapeHtml(pallet?.pallet_number || "")}</title>
-                <link rel="stylesheet" media="print" href="${escapeHtml(config.browserPrintCssUrl)}" />
-                <style>
-                    body { font-family: Arial, sans-serif; margin: 24px; color: #111827; }
-                    .company-letterhead {
-                        display: flex;
-                        align-items: center;
-                        gap: 16px;
-                        border-bottom: 2px solid #111827;
-                        padding-bottom: 10px;
-                        margin-bottom: 12px;
-                    }
-                    .letterhead-logo img { width: 82px; max-height: 82px; object-fit: contain; }
-                    .letterhead-info { flex: 1; text-align: center; line-height: 1.35; font-size: 12px; color: #111827; }
-                    .letterhead-info .company-name { font-size: 24px; font-weight: 700; letter-spacing: 0.3px; }
-                    h1 { margin: 0 0 14px 0; font-size: 20px; }
-                    .meta { margin-bottom: 14px; line-height: 1.7; }
-                    .meta strong { display: inline-block; min-width: 130px; }
-                    table { width: 100%; border-collapse: collapse; font-size: 12px; }
-                    th, td { border: 1px solid #d1d5db; padding: 8px; text-align: left; }
-                    thead th { background: #f3f4f6; }
-                    .footer { margin-top: 12px; color: #6b7280; font-size: 11px; }
-                </style>
-            </head>
-            <body>
-                <div class="company-letterhead">
-                    <div class="letterhead-logo">
-                        <img src="${window.location.origin}/logo.png" alt="Company Logo" />
-                    </div>
-                    <div class="letterhead-info">
-                        <div class="company-name">PT. YAMATOGOMU INDONESIA</div>
-                        <div>Kawasan Industri Indotaisei</div>
-                        <div>Blok K - 6, Cikampek</div>
-                        <div>Jawa Barat - Indonesia 41373</div>
-                        <div>Phone : 0264 - 351216, 351217&nbsp;&nbsp;Fax : 0264 - 351137</div>
-                    </div>
-                </div>
-                <h1>Keterangan Pallet</h1>
-                <div class="meta">
-                    <div><strong>No Pallet</strong>: ${escapeHtml(pallet?.pallet_number || "-")}</div>
-                    <div><strong>Lokasi</strong>: ${escapeHtml(pallet?.warehouse_location || "-")}</div>
-                    <div><strong>Total Box (Gabungan)</strong>: ${escapeHtml(totalBoxesCombined)}</div>
-                    <div><strong>Box Existing</strong>: ${escapeHtml(totalBoxesExisting)}</div>
-                    <div><strong>Box Tambahan (Pending)</strong>: ${escapeHtml(totalBoxesPending)}</div>
-                    <div><strong>Sumber Pallet</strong>: ${escapeHtml(pallet?.source || "new")}</div>
-                </div>
-                <table>
-                    <thead>
-                        <tr>
-                            <th>ID Box</th>
-                            <th>No Part</th>
-                            <th>PCS</th>
-                            <th>Qty Box</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        ${rowsHtml}
-                    </tbody>
-                </table>
-                <div class="footer">Dicetak pada: ${escapeHtml(printedAt)}</div>
-                <script>
-                    window.onload = function() { window.print(); };
-                <\/script>
-            </body>
-            </html>
-        `;
-
-        printWindow.document.open();
-        printWindow.document.write(documentHtml);
-        printWindow.document.close();
-    }
-
-    function printCurrentPalletInfo() {
-        if (!currentPalletId) {
-            showError("Belum ada pallet aktif untuk dicetak.");
-            return;
-        }
-
-        fetch(config.getPalletDataUrl, {
-            headers: {
-                "X-CSRF-TOKEN": config.csrfToken,
-            },
-        })
-            .then(readResponse)
-            .then((data) => {
-                if (!data.success || !data.pallet) {
-                    throw new Error(
-                        data.message || "Data pallet tidak ditemukan.",
-                    );
-                }
-                renderAndPrintPalletInfo(data.pallet);
-            })
-            .catch((error) => {
-                showError("Gagal menyiapkan data print: " + error.message);
-            });
-    }
-
     const showConfirm = ({ title, message, confirmText, onConfirm }) => {
         WarehouseAlert.confirm({
             title: title,
@@ -440,8 +303,6 @@
         currentPalletId = pallet.id;
         currentPalletHasStoredLocation =
             !!pallet.has_stock_location;
-        currentPalletLocationCode =
-            pallet.warehouse_location || null;
         currentPalletSource = pallet.source || "new";
         document.getElementById(
             "display_pallet_number",
@@ -568,8 +429,6 @@
                     currentPalletId = response.pallet_id;
                     currentPalletHasStoredLocation =
                         !!response.has_stock_location;
-                    currentPalletLocationCode =
-                        response.warehouse_location || null;
                     showBarcodeStatus(
                         "✓ Box: " +
                             response.box_number +
@@ -651,8 +510,6 @@
                     window.ScanFeedback?.success();
                     currentPalletHasStoredLocation =
                         !!response.has_stock_location;
-                    currentPalletLocationCode =
-                        response.warehouse_location || null;
                     showPartStatus("✓ Part sesuai: " + response.part_number + " | Lanjut scan ID Box");
                     applyScanStep(response.expected_step || "barcode", {
                         focus: true,
@@ -800,7 +657,6 @@
                 currentPalletId = data.pallet_id;
                 currentPalletSource = "existing";
                 currentPalletHasStoredLocation = true;
-                currentPalletLocationCode = data.warehouse_location || null;
                 selectedExistingPalletId.value = data.pallet_id;
                 step2.style.display = "block";
                 step3.style.display = "block";
@@ -957,12 +813,6 @@
         });
     });
 
-    if (printPalletBtn) {
-        printPalletBtn.addEventListener("click", function () {
-            printCurrentPalletInfo();
-        });
-    }
-
     document.getElementById("save-btn").addEventListener("click", function () {
         if (isSaving || isClearing) {
             return;
@@ -1044,10 +894,7 @@
         })
             .then(readResponse)
             .then((data) => {
-                const savedLocation =
-                    selectedCode ||
-                    currentPalletLocationCode ||
-                    "(tanpa lokasi)";
+                const savedLocation = data.warehouse_location || "(tanpa lokasi)";
                 const assignUrl = config.assignAfterSaveUrl;
                 const deliveryOrderId = deliveryOrderSelect?.value || "";
 
@@ -1326,8 +1173,6 @@
                     currentPalletId = data.pallet.id;
                     currentPalletHasStoredLocation =
                         !!data.pallet.has_stock_location;
-                    currentPalletLocationCode =
-                        data.pallet.warehouse_location || null;
                     currentPalletSource = data.pallet.source || "new";
                     step2.style.display = "block";
                     step3.style.display = "block";

@@ -977,17 +977,21 @@ class StockInputController extends Controller
             // Clear session data
             $this->clearStockInputSession();
 
-            $canPrintLabel = $request->user()->canAccess('stock_input_print')
-                && $pallet->load('stockLocation')->labelLocationCode() !== null;
+            $canPrint = $request->user()->canAccess('stock_input_print');
             DB::commit(); // Commit transaction
 
-            if ($canPrintLabel) {
-                $request->session()->flash('stock_input_label_pallet', ['id' => $pallet->id, 'number' => $pallet->pallet_number]);
+            if ($canPrint) {
+                $request->session()->flash('stock_input_saved_pallet', [
+                    'id' => $pallet->id,
+                    'number' => $pallet->pallet_number,
+                    'location' => $locationCode,
+                ]);
             }
 
             return response()->json([
                 'message' => 'Stok berhasil disimpan!',
                 'stock_input_id' => $stockInput->id,
+                'warehouse_location' => $locationCode,
                 'box_ids' => $attachedBoxIds,
             ], 200);
 

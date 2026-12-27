@@ -62,6 +62,7 @@ $config = [
     ],
     // Shared read-only lookups are available only to features that consume them.
     'lookups' => [
+        'stock-pallets.print' => ['stock_input_print', 'stock_view'],
         'stock-pallets.label' => ['stock_input_print', 'stock_view'],
         'export.pallet-print.planned.details' => ['export_stock_view', 'export_receiving_print', 'export_fulfillment', 'export_pallet_print'],
         'export.pallet-print.planned.label' => ['export_stock_view', 'export_receiving_print', 'export_fulfillment', 'export_pallet_print'],

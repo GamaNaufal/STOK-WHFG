@@ -490,14 +490,14 @@ perbedaan jumlah aktivitas, catatan asli dan box.
 
 **Label pallet lokal, 11 Desember 2026**
 
-- Input Stok menampilkan Cetak Label di samping Print Keterangan Pallet saat
-  operator memilih tujuan yang sah. Label draft mencantumkan lokasi tujuan dari
+- Input Stok menampilkan Cetak Label saat operator memilih tujuan yang sah.
+  Label draft mencantumkan lokasi tujuan dari
   master lokasi lokal tanpa menyimpan penempatan. Pallet existing menggunakan
   lokasi tersimpan. Tombol muncul singkat dengan animasi pop-up dan langsung
   hilang saat pilihan dihapus, mode diganti, atau input dibatalkan. Setelah
   simpan, konfirmasi penerimaan juga menyediakan tautan cetak label.
 - Stok Lokal menampilkan Cetak Label di modal keterangan pallet, di samping
-  Print Keterangan Pallet. Label A4 portrait memakai kop Yamato dan dua kotak
+  Cetak Keterangan Pallet. Label A4 portrait memakai kop Yamato dan dua kotak
   besar untuk kode pallet fisik lokal serta lokasi tersimpan. Nomor dan lokasi
   dibaca ulang saat cetak. Route `stock-pallets.label` memakai izin cetak Input
   Stok atau akses baca Stok Lokal.
@@ -3519,9 +3519,24 @@ Aturan penting:
   dari panggilan tersebut tidak menimpa draft scan.
 - Daftar scan Lokal menambahkan satu baris dari respons No Part yang
   dikonfirmasi server. Alur normal memakai dua request per box. Daftar penuh
-  dibaca saat membuka atau memilih pallet, untuk cetak, dan saat jumlah
+  dibaca saat membuka atau memilih pallet dan saat jumlah
   respons tidak cocok dengan daftar lokal. Alur tetap memakai dua langkah scan
   dan penulisan stok tetap melalui Save.
+- Sejak 28 Desember 2026, tombol **Cetak Keterangan Pallet** tersedia pada
+  konfirmasi simpan Input Stok Lokal untuk pallet yang baru disimpan. Kedua
+  halaman membaca ulang lokasi dan isi pallet dari sumber detail stok yang
+  sama. Format dari konfirmasi simpan menyembunyikan Status dan Asal Pallet.
+  Format dari Lihat Stok Lokal menampilkan kedua kolom tersebut.
+  Operator dengan izin cetak Input Stok tanpa akses Stok Lokal dapat mencetak
+  pallet yang memiliki transaksi penerimaan atas namanya.
+- Rincian memuat 76 baris box per halaman A4 portrait. Kop, informasi pallet,
+  kepala tabel, dan nomor halaman dicetak ulang pada halaman lanjutan.
+  Chrome headless memverifikasi batas 76, 77, 152, dan 153 box, termasuk kode
+  part panjang. Regresi terkait mencakup 89 tes Laravel dan 207 tes frontend.
+- Cetak satu halaman dari konfirmasi simpan menyesuaikan ukuran huruf dan
+  tinggi baris tabel menurut isi pallet. Kop dan informasi pallet memakai
+  ukuran yang sama. Tinggi baris dibatasi saat isi sangat sedikit. Uji Chrome
+  memeriksa contoh 36 box dalam satu A4 serta box ke-77 pada halaman kedua.
 
 File utama:
 

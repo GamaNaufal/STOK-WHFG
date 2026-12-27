@@ -196,6 +196,8 @@ Route::middleware(['auth', 'active', 'features', \App\Http\Middleware\CheckStock
         Route::get('/stock-input/get-pallet-data', [StockInputController::class, 'getCurrentPalletData'])->middleware(\App\Http\Middleware\ReadOnlySession::class)->block(lockSeconds: 10, waitSeconds: 10)->name('stock-input.get-pallet-data');
         Route::post('/stock-input/clear-session', [StockInputController::class, 'clearSession'])->block(lockSeconds: 10, waitSeconds: 10)->name('stock-input.clear-session');
         Route::post('/stock-input/store', [StockInputController::class, 'store'])->block(lockSeconds: 10, waitSeconds: 10)->name('stock-input.store');
+        Route::get('/stock-pallets/{pallet}/details/print', [StockViewController::class, 'printPalletDetail'])
+            ->whereNumber('pallet')->middleware(\App\Http\Middleware\ReadOnlySession::class)->name('stock-pallets.print');
         Route::get('/stock-pallets/{pallet}/label', \App\Http\Controllers\StockPalletLabelController::class)
             ->whereNumber('pallet')->name('stock-pallets.label');
         Route::get('/stock-input/label-tujuan', [\App\Http\Controllers\StockPalletLabelController::class, 'destination'])

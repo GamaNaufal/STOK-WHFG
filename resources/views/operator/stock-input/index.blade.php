@@ -6,12 +6,17 @@
 <div class="container-fluid stock-input-page">
     @include('operator.stock-input.partials.header')
 
-    @if(auth()->user()->canAccess('stock_input_print') && ($savedLabelPallet = session('stock_input_label_pallet')))
-        <div class="alert alert-success d-flex flex-wrap align-items-center gap-2 mt-3" role="status">
-            <span>Pallet <strong>{{ $savedLabelPallet['number'] }}</strong> sudah tersimpan.</span>
-            <a class="btn btn-outline-primary" href="{{ route('stock-pallets.label', ['pallet' => $savedLabelPallet['id'], 'from' => 'input']) }}" target="_blank" rel="noopener">
-                <i class="bi bi-printer" aria-hidden="true"></i> Cetak Label
+    @if(auth()->user()->canAccess('stock_input_print') && ($savedPallet = session('stock_input_saved_pallet')))
+        <div class="alert alert-success d-flex flex-wrap align-items-center gap-2 mt-3">
+            <span role="status" class="me-auto">Pallet <strong>{{ $savedPallet['number'] }}</strong> tersimpan di <strong>{{ $savedPallet['location'] }}</strong>.</span>
+            <a class="btn btn-primary" href="{{ route('stock-pallets.print', ['pallet' => $savedPallet['id'], 'from' => 'input']) }}" target="_blank" rel="noopener">
+                <i class="bi bi-printer" aria-hidden="true"></i> Cetak Keterangan Pallet
             </a>
+            @if(filled($savedPallet['location']) && strcasecmp(trim($savedPallet['location']), 'Unknown') !== 0)
+                <a class="btn btn-outline-primary" href="{{ route('stock-pallets.label', ['pallet' => $savedPallet['id'], 'from' => 'input']) }}" target="_blank" rel="noopener">
+                    <i class="bi bi-printer" aria-hidden="true"></i> Cetak Label
+                </a>
+            @endif
         </div>
     @endif
 
@@ -46,7 +51,6 @@
         selectExistingPalletUrl: '{{ route("stock-input.select-existing-pallet") }}',
         getPalletDataUrl: '{{ route("stock-input.get-pallet-data") }}',
         destinationLabelUrl: '{{ route("stock-input.destination-label") }}',
-        browserPrintCssUrl: '{{ asset("css/browser-print.css") }}',
         clearSessionUrl: '{{ route("stock-input.clear-session") }}',
         storeUrl: '{{ route("stock-input.store") }}',
         indexUrl: '{{ route("stock-input.index") }}',

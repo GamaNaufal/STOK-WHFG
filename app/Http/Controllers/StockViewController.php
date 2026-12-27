@@ -892,25 +892,56 @@ class StockViewController extends Controller
     // API: Get detailed information for a specific pallet
     public function apiGetPalletDetail($palletId)
     {
-        $pallet = Pallet::with([
-            'items',
-            'boxes' => fn ($query) => $query->withTrashed(),
-            'stockLocation',
-        ])->find($palletId);
+        $pallet = Pallet::with('stockLocation')->find($palletId);
 
         if (! $pallet) {
             return response()->json(['error' => 'Pallet not found'], 404);
         }
 
-        // Priority 1: Use Boxes (Source of Truth for FIFO created_at)
-        if ($pallet->boxes->count() > 0) {
-            $boxIds = $pallet->boxes
+        return response()->json([
+            'pallet_id' => $pallet->id,
+            'pallet_number' => $pallet->pallet_number,
+            'location' => $pallet->stockLocation->warehouse_location ?? 'Unknown',
+            'print_url' => route('stock-pallets.print', $pallet),
+            'label_url' => $pallet->labelLocationCode() !== null && auth()->user()->canAccessRoute('stock-pallets.label')
+                ? route('stock-pallets.label', $pallet) : null,
+            'items' => $this->palletDetailItems($pallet),
+            'history' => auth()->user()->canAccess('stock_history') ? $this->buildPalletHistory($pallet) : [],
+        ]);
+    }
+
+    public function printPalletDetail(Request $request, Pallet $pallet)
+    {
+        $user = $request->user();
+        abort_unless($user->canAccess('stock_view') || $pallet->stockInputs()->where('user_id', $user->id)->exists(), 403);
+
+        $fromInput = $request->query('from') === 'input' && $user->canAccess('stock_input_print');
+        $items = $this->palletDetailItems($pallet);
+        $pages = $items->isEmpty() ? collect([$items]) : $items->chunk(76);
+
+        return response()->view('shared.print.local-pallet-detail', [
+            'pallet' => $pallet,
+            'location' => $pallet->labelLocationCode() ?? 'Belum tercatat',
+            'pages' => $pages,
+            'totalBoxes' => $items->sum('box_quantity'),
+            'totalPcs' => $items->sum('pcs_quantity'),
+            'fromInput' => $fromInput,
+            'hasExpired' => ! $fromInput && $items->contains('is_expired', true),
+            'printedAt' => now(),
+        ])->header('Cache-Control', 'private, no-store');
+    }
+
+    private function palletDetailItems(Pallet $pallet): Collection
+    {
+        // Trashed box history prevents fallback to a stale legacy summary.
+        $boxes = $pallet->boxes()->withTrashed()->orderByPivot('id')->get();
+        if ($boxes->isNotEmpty()) {
+            $visibleBoxes = $boxes->whereNull('deleted_at')
                 ->where('is_withdrawn', false)
-                ->reject(fn ($box) => $box->expired_status === 'handled')
-                ->pluck('id');
+                ->reject(fn ($box) => $box->expired_status === 'handled');
             $originLogs = AuditLog::where('type', 'box_pallet_moved')
                 ->where('model', 'Box')
-                ->whereIn('model_id', $boxIds)
+                ->whereIn('model_id', $visibleBoxes->pluck('id'))
                 ->orderBy('created_at', 'desc')
                 ->get()
                 ->groupBy('model_id')
@@ -918,34 +949,29 @@ class StockViewController extends Controller
                     return $logs->first();
                 });
 
-            $items = $pallet->boxes
-                ->whereNull('deleted_at')
-                ->where('is_withdrawn', false)
-                ->reject(fn ($box) => $box->expired_status === 'handled')
-                ->map(function ($box) use ($originLogs) {
-                    $log = $originLogs->get($box->id);
-                    $origin = $log?->getOldValuesArray()['from_pallet'] ?? null;
+            return $visibleBoxes->map(function ($box) use ($originLogs) {
+                $origin = $originLogs->get($box->id)?->getOldValuesArray()['from_pallet'] ?? null;
+                $isExpired = $box->isExpiryUnavailable();
 
-                    return [
-                        'box_id' => $box->id,
-                        'part_number' => $box->part_number,
-                        'box_number' => $box->box_number,
-                        'box_quantity' => 1,
-                        'pcs_quantity' => (int) $box->pcs_quantity,
-                        'created_at' => $box->created_at->format('d M Y H:i'),
-                        'stored_at_raw' => $box->created_at->format('Y-m-d H:i:s'),
-                        'origin_pallet' => $origin,
-                        'is_expired' => $box->isExpiryUnavailable(),
-                        'status_label' => $box->isExpiryUnavailable() ? 'Expired' : ($box->expired_status === 'warning' ? 'Warning' : 'Aktif'),
-                        'is_not_full' => (bool) $box->is_not_full,
-                        'not_full_reason' => $box->not_full_reason,
-                    ];
-                });
-        } else {
-            // Priority 2: Fallback using PalletItem (Legacy without box records)
-            $items = $pallet->items->where(function ($q) {
-                return $q->pcs_quantity > 0 || $q->box_quantity > 0;
-            })->map(function ($item) {
+                return [
+                    'box_id' => $box->id,
+                    'part_number' => $box->part_number,
+                    'box_number' => $box->box_number,
+                    'box_quantity' => 1,
+                    'pcs_quantity' => (int) $box->pcs_quantity,
+                    'created_at' => $box->created_at->format('d M Y H:i'),
+                    'stored_at_raw' => $box->created_at->format('Y-m-d H:i:s'),
+                    'origin_pallet' => $origin,
+                    'is_expired' => $isExpired,
+                    'status_label' => $isExpired ? 'Expired' : ($box->expired_status === 'warning' ? 'Warning' : 'Aktif'),
+                    'is_not_full' => (bool) $box->is_not_full,
+                    'not_full_reason' => $box->not_full_reason,
+                ];
+            })->values();
+        }
+
+        return $pallet->items()->where(fn ($query) => $query->where('pcs_quantity', '>', 0)->orWhere('box_quantity', '>', 0))
+            ->orderBy('id')->get()->map(function ($item) {
                 return [
                     'box_id' => null,
                     'part_number' => $item->part_number,
@@ -958,18 +984,7 @@ class StockViewController extends Controller
                     'is_not_full' => false,
                     'not_full_reason' => null,
                 ];
-            });
-        }
-
-        return response()->json([
-            'pallet_id' => $pallet->id,
-            'pallet_number' => $pallet->pallet_number,
-            'location' => $pallet->stockLocation->warehouse_location ?? 'Unknown',
-            'label_url' => $pallet->labelLocationCode() !== null && auth()->user()->canAccessRoute('stock-pallets.label')
-                ? route('stock-pallets.label', $pallet) : null,
-            'items' => $items->values(),
-            'history' => auth()->user()->canAccess('stock_history') ? $this->buildPalletHistory($pallet) : [],
-        ]);
+            })->values();
     }
 
     public function palletHistory($palletId)

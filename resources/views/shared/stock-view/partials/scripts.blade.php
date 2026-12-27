@@ -34,7 +34,6 @@
     const detailModal = detailModalEl ? new bootstrap.Modal(detailModalEl) : null;
     const palletDetailModal = palletDetailModalEl ? new bootstrap.Modal(palletDetailModalEl) : null;
     let initialEditBoxState = null;
-    let currentPalletDetailData = null;
     let pendingHighlightBoxId = null;
     let hasAutoOpenedDirectBox = false;
     let pendingDeleteAction = null;
@@ -146,14 +145,13 @@
             .replace(/'/g, '&#039;');
     }
 
-    function setPrintPalletButtonState(enabled, labelUrl = null) {
-        const printBtn = document.getElementById('printPalletDetailBtn');
-        if (printBtn) printBtn.disabled = !enabled;
-        const labelLink = document.getElementById('printPalletLabelLink');
-        if (labelLink) {
-            labelLink.hidden = !labelUrl;
-            if (labelUrl) labelLink.href = labelUrl;
-            else labelLink.removeAttribute('href');
+    function setPalletPrintLinks(printUrl, labelUrl) {
+        for (const [id, url] of [['printPalletDetailLink', printUrl], ['printPalletLabelLink', labelUrl]]) {
+            const link = document.getElementById(id);
+            if (!link) continue;
+            link.hidden = !url;
+            if (url) link.href = url;
+            else link.removeAttribute('href');
         }
     }
 
@@ -201,119 +199,6 @@
                 popup.remove();
             }, 220);
         }, duration);
-    }
-
-    function printCurrentPalletDetail() {
-        if (!currentPalletDetailData) {
-            showToast('Data pallet belum siap untuk dicetak.', 'warning');
-            return;
-        }
-
-        const palletNumber = escapeHtml(currentPalletDetailData.pallet_number || '-');
-        const location = escapeHtml(currentPalletDetailData.location || '-');
-        const items = Array.isArray(currentPalletDetailData.items) ? currentPalletDetailData.items : [];
-
-        const rowsHtml = items.length
-            ? items.map(item => `
-                <tr>
-                    <td>${escapeHtml(item.box_number || '-')}</td>
-                    <td>${escapeHtml(item.part_number || '-')}</td>
-                    <td>${escapeHtml(item.box_quantity ?? '-')}</td>
-                    <td>${escapeHtml(item.pcs_quantity ?? '-')}</td>
-                    <td>${item.is_expired ? 'Expired - tidak dapat masuk FIFO' : (item.is_not_full ? 'Not Full' : 'OK')}</td>
-                    <td>${escapeHtml(item.origin_pallet || '-')}</td>
-                    <td>${escapeHtml(item.created_at || '-')}</td>
-                </tr>
-            `).join('')
-            : '<tr><td colspan="7" style="text-align:center;">Tidak ada item di pallet ini</td></tr>';
-
-        const printWindow = window.open('', '_blank');
-        if (!printWindow) {
-            showStockError(document.getElementById('palletDetailLoadingSpinner'), 'Popup diblokir browser. Izinkan popup lalu tekan Print kembali.');
-            return;
-        }
-        document.getElementById('palletDetailLoadingSpinner').style.display = 'none';
-
-        const printedAt = new Date().toLocaleString('id-ID');
-        const doc = `
-            <!doctype html>
-            <html>
-            <head>
-                <meta charset="utf-8" />
-                <title>Detail Pallet ${palletNumber}</title>
-                <link rel="stylesheet" media="print" href="{{ asset('css/browser-print.css') }}" />
-                <style>
-                    body { font-family: Arial, sans-serif; margin: 24px; color: #111827; }
-                    .company-letterhead {
-                        display: flex;
-                        align-items: center;
-                        gap: 16px;
-                        border-bottom: 2px solid #111827;
-                        padding-bottom: 10px;
-                        margin-bottom: 12px;
-                    }
-                    .letterhead-logo img { width: 82px; max-height: 82px; object-fit: contain; }
-                    .letterhead-info { flex: 1; text-align: center; line-height: 1.35; font-size: 12px; color: #111827; }
-                    .letterhead-info .company-name { font-size: 24px; font-weight: 700; letter-spacing: 0.3px; }
-                    h1 { margin: 0 0 16px 0; font-size: 20px; }
-                    .meta { margin-bottom: 16px; line-height: 1.6; }
-                    .meta strong { display: inline-block; min-width: 120px; }
-                    .pallet-label { font-size: 24px; font-weight: 700; }
-                    .pallet-number { font-size: 24px; font-weight: 700; }
-                    table { width: 100%; border-collapse: collapse; font-size: 12px; }
-                    th, td { border: 1px solid #d1d5db; padding: 8px; text-align: left; }
-                    thead th { background: #f3f4f6; }
-                    .footer { margin-top: 12px; font-size: 11px; color: #6b7280; }
-                </style>
-            </head>
-            <body>
-                <div class="company-letterhead">
-                    <div class="letterhead-logo">
-                        <img src="${window.location.origin}/logo.png" alt="Company Logo" />
-                    </div>
-                    <div class="letterhead-info">
-                        <div class="company-name">PT. YAMATOGOMU INDONESIA</div>
-                        <div>Kawasan Industri Indotaisei</div>
-                        <div>Blok K - 6, Cikampek</div>
-                        <div>Jawa Barat - Indonesia 41373</div>
-                        <div>Phone : 0264 - 351216, 351217&nbsp;&nbsp;Fax : 0264 - 351137</div>
-                    </div>
-                </div>
-                <h1>Detail Isi Pallet</h1>
-                <div class="meta">
-                    <div><strong class="pallet-label">No Pallet</strong>: <span class="pallet-number">${palletNumber}</span></div>
-                    <div><strong>Lokasi</strong>: ${location}</div>
-                    <div><strong>Total Item</strong>: ${items.length}</div>
-                </div>
-                <table>
-                    <thead>
-                        <tr>
-                            <th>ID Box</th>
-                            <th>No Part</th>
-                            <th>Box</th>
-                            <th>PCS</th>
-                            <th>Status</th>
-                            <th>Asal Pallet</th>
-                            <th>Tanggal Masuk</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        ${rowsHtml}
-                    </tbody>
-                </table>
-                <div class="footer">Dicetak pada: ${escapeHtml(printedAt)}</div>
-                <script>
-                    window.onload = function() {
-                        window.print();
-                    };
-                <\/script>
-            </body>
-            </html>
-        `;
-
-        printWindow.document.open();
-        printWindow.document.write(doc);
-        printWindow.document.close();
     }
 
     let sortedSearchTerms;
@@ -702,8 +587,7 @@
     };
 
     window.viewPalletDetail = function(palletId) {
-        currentPalletDetailData = null;
-        setPrintPalletButtonState(false);
+        setPalletPrintLinks();
         const loadingEl = document.getElementById('palletDetailLoadingSpinner');
         const contentEl = document.getElementById('palletDetailContent');
         if (!loadingEl || !contentEl || !palletDetailModal) {
@@ -720,8 +604,7 @@
             .then(data => {
                 if (requestId !== palletRequest) return;
 
-                currentPalletDetailData = data;
-                setPrintPalletButtonState(true, data.label_url);
+                setPalletPrintLinks(data.print_url, data.label_url);
 
                 document.getElementById('modalPalletNumber').textContent = data.pallet_number;
                 document.getElementById('modalPalletLocation').textContent = data.location;
@@ -834,7 +717,7 @@
             .catch(error => {
                 if (requestId !== palletRequest) return;
                 showStockError(loadingEl, error.message, () => window.viewPalletDetail(palletId));
-                setPrintPalletButtonState(false);
+                setPalletPrintLinks();
             });
 
         showStockModal(palletDetailModal, palletDetailModalEl);
@@ -1079,13 +962,6 @@
     }
 
     document.addEventListener('click', function(event) {
-        const printPalletBtn = event.target.closest('#printPalletDetailBtn');
-        if (printPalletBtn) {
-            event.preventDefault();
-            printCurrentPalletDetail();
-            return;
-        }
-
         const partBtn = event.target.closest('.js-detail-part');
         if (partBtn) {
             event.preventDefault();

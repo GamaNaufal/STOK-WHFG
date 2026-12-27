@@ -106,18 +106,6 @@
                                transition: all 0.3s ease;">
                     <i class="bi bi-x-circle"></i> Batal
                 </button>
-                <button type="button" class="btn btn-lg" id="print-pallet-btn" data-permission="stock_input_print"
-                       style="background: linear-gradient(135deg, #f59e0b 0%, #f97316 100%);
-                           color: white;
-                           border: none;
-                               padding: 14px 28px;
-                               border-radius: 10px;
-                               font-weight: 600;
-                               font-size: 15px;
-                           transition: all 0.3s ease;
-                           box-shadow: 0 4px 12px rgba(245, 158, 11, 0.22);">
-                    <i class="bi bi-printer"></i> Print Keterangan Pallet
-                </button>
                 @if(auth()->user()->canAccess('stock_input_print'))
                     <a class="btn btn-lg btn-outline-primary" id="print-current-pallet-label" target="_blank" rel="noopener" hidden>
                         <i class="bi bi-printer" aria-hidden="true"></i> Cetak Label

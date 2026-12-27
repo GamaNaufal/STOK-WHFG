@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\Box;
 use App\Models\MasterLocation;
 use App\Models\Pallet;
+use App\Models\RoleFeatureAccess;
 use App\Models\StockInput;
 use App\Models\StockLocation;
 use App\Models\User;
@@ -91,10 +92,19 @@ class StockInputPostMergeLocationTest extends TestCase
         // Must succeed with 200, not fail with 500 Duplicate entry
         $response->assertStatus(200);
         $label = route('stock-pallets.label', ['pallet' => $newPallet, 'from' => 'input']);
-        $this->get(route('stock-input.index'))->assertOk()->assertSee('Cetak Label')->assertSee($label);
+        $print = route('stock-pallets.print', $newPallet);
+        $inputPrint = route('stock-pallets.print', ['pallet' => $newPallet, 'from' => 'input']);
+        $this->get(route('stock-input.index'))->assertOk()->assertSee('Cetak Label')->assertSee($label)
+            ->assertSee('Cetak Keterangan Pallet')->assertSee('href="'.$inputPrint.'"', false)->assertSee('A28');
+        $this->get($inputPrint)->assertOk()->assertSeeInOrder(['PLT-1206', 'A28', '12345678', 'PART-A'])
+            ->assertSee('class="pallet-input-table pallet-input-table-fill"', false)
+            ->assertDontSee('>Status</th>', false)->assertDontSee('Asal Pallet')->assertDontSee('>OK</td>', false);
+        $this->get($print)->assertOk()->assertSee('>Status</th>', false)->assertSee('Asal Pallet')->assertSee('>OK</td>', false)
+            ->assertDontSee('class="pallet-input-table pallet-input-table-fill"', false);
         $this->get($label)->assertOk()->assertSee('PT. YAMATOGOMU INDONESIA')
             ->assertSee('PLT-1206')->assertSee('A28');
         $this->getJson(route('api.stock.pallet-detail', $newPallet))->assertOk()
+            ->assertJsonPath('print_url', $print)
             ->assertJsonPath('label_url', route('stock-pallets.label', $newPallet));
 
         $draft = Pallet::create(['pallet_number' => 'PLT-LABEL-DRAFT']);
@@ -116,6 +126,56 @@ class StockInputPostMergeLocationTest extends TestCase
         $masterLoc->refresh();
         $this->assertTrue($masterLoc->is_occupied);
         $this->assertEquals($newPallet->id, $masterLoc->current_pallet_id);
+    }
+
+    public function test_print_splits_a_saved_pallet_at_76_boxes_without_needing_stock_view_access(): void
+    {
+        RoleFeatureAccess::updateOrCreate(['role' => 'warehouse_operator'], [
+            'permissions' => ['stock_input', 'stock_input_save', 'stock_input_print'],
+            'permissions_version' => 2,
+        ]);
+        $operator = $this->makeOperator();
+        $location = MasterLocation::create(['code' => 'A76', 'is_occupied' => false]);
+        $pallet = Pallet::create(['pallet_number' => 'PLT-PRINT-76']);
+        $boxes = collect(range(1, 77))->map(fn ($number) => [
+            'box_number' => sprintf('%08d', $number),
+            'part_number' => 'PART-A',
+            'qty_box' => 50,
+            'pcs_quantity' => 50,
+        ]);
+        $print = route('stock-pallets.print', ['pallet' => $pallet, 'from' => 'input']);
+
+        $this->actingAs($operator)->withSession([
+            'current_pallet_id' => $pallet->id,
+            'current_pallet_source' => 'new',
+            'scanned_boxes' => $boxes->take(76)->all(),
+        ])->postJson(route('stock-input.store'), [
+            'pallet_id' => $pallet->id,
+            'location_id' => $location->id,
+        ])->assertOk()->assertJsonPath('warehouse_location', 'A76');
+
+        $this->get(route('stock-input.index'))->assertOk()->assertSee($print);
+        $this->get($print)->assertOk()->assertSee('Halaman 1 / 1')->assertSee('00000076')->assertDontSee('00000077');
+        $this->getJson(route('api.stock.pallet-detail', $pallet))->assertForbidden();
+
+        $this->withSession([
+            'current_pallet_id' => $pallet->id,
+            'current_pallet_source' => 'existing',
+            'scanned_boxes' => [$boxes->last()],
+        ])->postJson(route('stock-input.store'), ['pallet_id' => $pallet->id])
+            ->assertOk()->assertJsonPath('warehouse_location', 'A76');
+
+        $this->get(route('stock-input.index'))->assertOk()->assertSee($print);
+        $this->get($print)->assertOk()
+            ->assertSeeInOrder(['00000076', 'Halaman 1 / 2', '00000077', 'Halaman 2 / 2'])
+            ->assertDontSee('class="pallet-input-table pallet-input-table-fill"', false)
+            ->assertViewHas('pages', fn ($pages) => $pages->map->count()->all() === [76, 1]);
+
+        $this->actingAs($this->makeOperator())->get($print)->assertForbidden();
+        $viewer = User::factory()->create(['role' => 'ppc']);
+        $this->actingAs($viewer)->getJson(route('api.stock.pallet-detail', $pallet))->assertOk()
+            ->assertJsonPath('print_url', route('stock-pallets.print', $pallet));
+        $this->get($print)->assertOk()->assertSee('00000077');
     }
 
     public function test_stock_input_rejects_with_friendly_message_if_location_still_has_active_pallet(): void
