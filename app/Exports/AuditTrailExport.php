@@ -2,7 +2,8 @@
 
 namespace App\Exports;
 
-use App\Models\StockInput;
+use App\Services\AuditTrailActivities;
+use App\Support\AuditCatalog;
 use App\Support\AuditLogPresenter;
 use Generator;
 use Illuminate\Database\Eloquent\Builder;
@@ -17,7 +18,8 @@ use PhpOffice\PhpSpreadsheet\Style\Border;
 
 class AuditTrailExport extends TextSafeExport implements FromCollection, WithHeadings, WithStyles, ShouldAutoSize
 {
-    protected $auditLogs;    protected $groupEndRows = []; // Track the last row of each audit log group
+    protected $auditLogs;
+    protected $groupEndRows = [];
     public function __construct($auditLogs = null)
     {
         $this->auditLogs = $auditLogs;
@@ -34,14 +36,14 @@ class AuditTrailExport extends TextSafeExport implements FromCollection, WithHea
     {
         return [
             'title' => 'Audit Trail', 'headings' => $this->headings(),
-            'widths' => [12, 10, 25, 25, 24, 12, 12, 20, 48, 24],
+            'widths' => [12, 10, 25, 25, 24, 12, 12, 20, 48, 24, 16, 22, 18, 22, 22, 16, 24, 18, 19, 42],
             'rows' => $this->streamRows($query, $search),
         ];
     }
 
     private function streamRows(Builder $query, bool $search): Generator
     {
-        $query = (clone $query)->select(['id', 'type', 'action', 'model_id', 'user_id', 'description', 'created_at', 'new_values'])
+        $query = (clone $query)->select(['id', 'type', 'action', 'model', 'model_id', 'user_id', 'description', 'created_at', 'new_values', 'old_values'])
             ->with('user:id,name');
         $batches = $search ? $this->searchBatches($query) : ReportCursor::newestBatches($query, 'created_at');
         foreach ($batches as $logs) {
@@ -79,98 +81,49 @@ class AuditTrailExport extends TextSafeExport implements FromCollection, WithHea
     private function rows(iterable $logs, bool $trackGroupRows = false): Generator
     {
         $currentRow = 2;
+        $logs = collect($logs);
+        $keys = app(AuditTrailActivities::class)->exportKeys($logs);
 
-        $stockInputIds = collect($logs)
-            ->where('type', 'stock_input')
-            ->pluck('model_id')
-            ->filter()
-            ->map(fn ($id) => (int) $id)
-            ->unique()
-            ->values();
-
-        $stockInputsById = $stockInputIds->isEmpty()
-            ? collect()
-            : StockInput::with('pallet.items')
-                ->whereIn('id', $stockInputIds)
-                ->get()
-                ->keyBy('id');
-        
         foreach ($logs as $log) {
-            // Parse new values
-            $newValues = !empty($log->new_values) ? json_decode($log->new_values, true) : [];
-            
-            // Check if ini batch withdrawal dengan multiple boxes
-            if ($log->type === 'stock_withdrawal' && !empty($newValues['boxes']) && is_array($newValues['boxes'])) {
-                // Create multiple rows - satu per box
-                foreach ($newValues['boxes'] as $index => $box) {
-                    yield [
-                        'Tanggal' => $log->created_at?->format('d/m/Y') ?? '',
-                        'Waktu' => $index === 0 ? ($log->created_at?->format('H:i:s') ?? '') : '',
-                        'Tipe Aksi' => $index === 0 ? $this->getTypeLabel($log->type) : '',
-                        'Status' => $index === 0 ? AuditLogPresenter::actionLabel($log->action) : '',
-                        'Operator' => $index === 0 ? ($log->user?->name ?? 'System') : '',
-                        'Qty (PCS)' => (int)($box['pcs_quantity'] ?? 0),
-                        'Qty (Box)' => 1,
-                        'Part Number' => $box['part_number'] ?? '-',
-                        'Keterangan' => $index === 0 ? ($log->description ?? '-') : '',
-                        'Lokasi Simpan' => $box['warehouse_location'] ?? '-',
-                    ];
-                    $currentRow++;
+            $new = $log->getNewValuesArray();
+            $old = $log->getOldValuesArray();
+            $values = (is_array($new) ? $new : []) + (is_array($old) ? $old : []);
+            $boxes = is_array($values['boxes'] ?? null) ? array_values(array_filter($values['boxes'], 'is_array')) : [];
+            $scope = AuditCatalog::SCOPES[AuditCatalog::scope($log)];
+            $process = AuditCatalog::PROCESSES[AuditCatalog::process($log)] ?? 'Riwayat lainnya';
+            $reference = is_scalar($values['delivery_order_id'] ?? null) ? 'DO #'.$values['delivery_order_id']
+                : ($values['plan_code'] ?? $values['reference'] ?? $values['batch_reference'] ?? '');
+            // Use only this transaction's snapshot. A pallet may now contain entirely different stock.
+            foreach ($boxes ?: [[]] as $index => $box) {
+                $data = $box + $values;
+                $dates = $boxes ? $box : ($log->type === 'stock_input' ? [] : $values);
+                $pcs = $boxes ? ($box['pcs_quantity'] ?? null) : ($values['pcs_quantity'] ?? $values['total_pcs_quantity'] ?? $values['total_pcs'] ?? null);
+                $count = $boxes ? 1 : ($values['box_quantity'] ?? $values['box_count'] ?? $values['total_boxes'] ?? $values['total_box_quantity'] ?? null);
+                $part = $data['part_number'] ?? null;
+                if ($part === null && is_array($data['part_numbers'] ?? null)) {
+                    $part = implode(', ', array_filter($data['part_numbers'], 'is_scalar'));
                 }
-            } elseif ($log->type === 'stock_input' && !empty($newValues['part_numbers']) && is_array($newValues['part_numbers'])) {
-                // Stock input dengan multiple part numbers - expand ke multiple rows
-                $partNumbers = $newValues['part_numbers'] ?? [];
-                
-                // Load actual pallet untuk ambil qty per part number
-                $stockInput = $stockInputsById->get((int) $log->model_id);
-                
-                $partQtys = [];
-                if ($stockInput && $stockInput->pallet && $stockInput->pallet->items->isNotEmpty()) {
-                    // Group items by part_number dan sum qty
-                    $itemsByPart = $stockInput->pallet->items->groupBy('part_number');
-                    foreach ($itemsByPart as $partNumber => $items) {
-                        $partQtys[$partNumber] = [
-                            'pcs' => (int)$items->sum('pcs_quantity'),
-                            'box' => (int)$items->sum('box_quantity'),
-                        ];
-                    }
-                }
-                
-                foreach ($partNumbers as $index => $partNumber) {
-                    // Ambil qty actual dari grouping, atau fallback ke distribusi
-                    $currentPcs = $partQtys[$partNumber]['pcs'] ?? 0;
-                    $currentBox = $partQtys[$partNumber]['box'] ?? 0;
-                    
-                    yield [
-                        'Tanggal' => $log->created_at?->format('d/m/Y') ?? '',
-                        'Waktu' => $index === 0 ? ($log->created_at?->format('H:i:s') ?? '') : '',
-                        'Tipe Aksi' => $index === 0 ? $this->getTypeLabel($log->type) : '',
-                        'Status' => $index === 0 ? AuditLogPresenter::actionLabel($log->action) : '',
-                        'Operator' => $index === 0 ? ($log->user?->name ?? 'System') : '',
-                        'Qty (PCS)' => (int)$currentPcs,
-                        'Qty (Box)' => (int)$currentBox,
-                        'Part Number' => $partNumber ?? '-',
-                        'Keterangan' => $index === 0 ? ($log->description ?? '-') : '',
-                        'Lokasi Simpan' => $index === 0 ? ($newValues['warehouse_location'] ?? '-') : '',
-                    ];
-                    $currentRow++;
-                }
-            } else {
-                // Single row untuk non-batch atau single item
-                $detail = $this->extractDetail($log->type, $newValues, $log);
-                
-                yield [
+                $row = [
                     'Tanggal' => $log->created_at?->format('d/m/Y') ?? '',
-                    'Waktu' => $log->created_at?->format('H:i:s') ?? '',
-                    'Tipe Aksi' => $this->getTypeLabel($log->type),
-                    'Status' => AuditLogPresenter::actionLabel($log->action),
-                    'Operator' => $log->user?->name ?? 'System',
-                    'Qty (PCS)' => (int)($detail['quantity'] ?? 0),
-                    'Qty (Box)' => (int)($detail['box_qty'] ?? 0),
-                    'Part Number' => $detail['part_number'] ?? '-',
-                    'Keterangan' => $log->description ?? '-',
-                    'Lokasi Simpan' => $detail['location'] ?? '-',
+                    'Waktu' => $index === 0 ? ($log->created_at?->format('H:i:s') ?? '') : '',
+                    'Tipe Aksi' => $index === 0 ? $this->getTypeLabel($log->type) : '',
+                    'Status' => $index === 0 ? AuditLogPresenter::actionLabel($log->action) : '',
+                    'Operator' => $index === 0 ? ($log->user?->name ?? 'Sistem / tidak tercatat') : '',
+                    'Qty (PCS)' => is_numeric($pcs) ? (int) $pcs : null,
+                    'Qty (Box)' => is_numeric($count) ? (int) $count : null,
+                    'Part Number' => $part ?? '-',
+                    'Keterangan' => $index === 0 ? ($log->description ?? '-') : '',
+                    'Lokasi Simpan' => $data['warehouse_location'] ?? $data['location'] ?? $data['to_location'] ?? $data['location_code'] ?? '-',
+                    'ID Box' => $data['box_number'] ?? $data['source_box_number'] ?? '',
+                    'Tanggal FIFO' => $dates['first_received_at'] ?? $dates['original_first_received_at'] ?? $dates['original_stored_at'] ?? $dates['stored_at'] ?? '',
+                    'Pallet' => $data['pallet_number'] ?? $data['to_pallet'] ?? '',
+                    'Scan final' => $data['scanned_at'] ?? '',
+                    'Petugas scan' => $data['scanner'] ?? '',
+                    'Lingkup' => $scope, 'Proses' => $process,
+                    'Nomor audit' => $log->id, 'Referensi' => $reference,
+                    'ID aktivitas' => $keys->get($log->id, $log->id ? 'record:'.$log->id : ''),
                 ];
+                yield array_map(fn ($value) => is_scalar($value) ? $value : '', $row);
                 $currentRow++;
             }
             if ($trackGroupRows) {
@@ -192,15 +145,16 @@ class AuditTrailExport extends TextSafeExport implements FromCollection, WithHea
             'Part Number',
             'Keterangan',
             'Lokasi Simpan',
+            'ID Box', 'Tanggal FIFO', 'Pallet', 'Scan final', 'Petugas scan', 'Lingkup', 'Proses', 'Nomor audit', 'Referensi', 'ID aktivitas',
         ];
     }
 
     public function styles(Worksheet $sheet)
     {
-        $lastRow = $this->auditLogs->count() + 1;
+        $lastRow = max(2, end($this->groupEndRows) ?: 2);
 
         // Apply borders to all cells
-        $sheet->getStyle('A1:J' . $lastRow)->applyFromArray([
+        $sheet->getStyle('A1:T' . $lastRow)->applyFromArray([
             'border' => [
                 'allBorders' => [
                     'borderStyle' => Border::BORDER_THIN,
@@ -249,7 +203,7 @@ class AuditTrailExport extends TextSafeExport implements FromCollection, WithHea
 
         // Apply thicker border di akhir setiap group/aksi
         foreach ($this->groupEndRows as $row) {
-            $sheet->getStyle('A' . $row . ':J' . $row)->applyFromArray([
+            $sheet->getStyle('A' . $row . ':T' . $row)->applyFromArray([
                 'border' => [
                     'bottom' => [
                         'borderStyle' => Border::BORDER_MEDIUM,
@@ -265,65 +219,6 @@ class AuditTrailExport extends TextSafeExport implements FromCollection, WithHea
         // Tidak perlu nambah row numbers lagi karena sudah hapus kolom 'No'
 
         return [];
-    }
-
-    private function extractDetail($type, $newValues, $log)
-    {
-        $detail = [];
-
-        switch ($type) {
-            case 'stock_input':
-                $detail = [
-                    'box_location' => $newValues['pallet_id'] ?? 'Input',
-                    'quantity' => (int)($newValues['pcs_quantity'] ?? 0),
-                    'box_qty' => (int)($newValues['box_quantity'] ?? 0),
-                    'part_number' => $newValues['part_number'] ?? '-',
-                    'location' => $newValues['warehouse_location'] ?? '-',
-                ];
-                break;
-
-            case 'stock_withdrawal':
-                // Single withdrawal (legacy)
-                $detail = [
-                    'box_location' => '-',
-                    'quantity' => (int)($newValues['pcs_quantity'] ?? 0),
-                    'box_qty' => (int)($newValues['box_quantity'] ?? 0),
-                    'part_number' => $newValues['part_number'] ?? '-',
-                    'location' => $newValues['warehouse_location'] ?? '-',
-                ];
-                break;
-
-            case 'delivery_pickup':
-                $detail = [
-                    'box_location' => 'DO #' . ($newValues['delivery_order_id'] ?? '-'),
-                    'quantity' => (int)($newValues['completed_boxes'] ?? 0),
-                    'box_qty' => (int)($newValues['total_boxes'] ?? 0),
-                    'part_number' => '-',
-                    'location' => '-',
-                ];
-                break;
-
-            case 'delivery_redo':
-                $detail = [
-                    'box_location' => 'Redo',
-                    'quantity' => 0,
-                    'box_qty' => 0,
-                    'part_number' => '-',
-                    'location' => '-',
-                ];
-                break;
-
-            default:
-                $detail = [
-                    'box_location' => '-',
-                    'quantity' => (int) ($newValues['pcs_quantity'] ?? 0),
-                    'box_qty' => (int) ($newValues['box_quantity'] ?? 0),
-                    'part_number' => $newValues['part_number'] ?? '-',
-                    'location' => $newValues['warehouse_location'] ?? $newValues['location'] ?? '-',
-                ];
-        }
-
-        return $detail;
     }
 
     private function getTypeLabel($type)
@@ -343,7 +238,7 @@ class AuditTrailExport extends TextSafeExport implements FromCollection, WithHea
             'user_management' => 'Kelola User',
             'profile' => 'Profil Pengguna',
             'role_feature_access' => 'Hak Akses Role',
-            default => ucfirst(str_replace('_', ' ', $type)),
+            default => AuditLogPresenter::typeLabel($type),
         };
     }
 }

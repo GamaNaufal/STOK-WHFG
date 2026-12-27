@@ -1,3 +1,11 @@
+function summarizeBatch(paste, result, size, done) {
+    const {batch_ng: ng, batch_duplicates: duplicates} = result;
+    if (!Number.isInteger(ng) || ng < 0 || !Number.isInteger(duplicates) || duplicates < 0 || ng + duplicates > size) {
+        throw new Error('Hasil daftar ID belum dapat dipastikan. Kirim ulang dengan tombol coba lagi.');
+    }
+    return {total: paste.total, ng: paste.ng + ng, duplicates: paste.duplicates + duplicates, done};
+}
+
 export function createOpnameQueue({send, acknowledge, state}) {
     const pending = [];
     let running = false, paused = false, error = '';
@@ -13,9 +21,12 @@ export function createOpnameQueue({send, acknowledge, state}) {
             while (pending.length && !paused) {
                 const {payload, paste, lastInPaste} = pending[0];
                 const result = await send(payload);
-                const pasteResult = paste ? {total: paste.total, ng: paste.ng + result.batch_ng, done: lastInPaste} : null;
+                const pasteResult = paste ? summarizeBatch(paste, result, payload.scans.length, lastInPaste) : null;
                 acknowledge(result, pasteResult);
-                if (paste) paste.ng = pasteResult.ng;
+                if (paste) {
+                    paste.ng = pasteResult.ng;
+                    paste.duplicates = pasteResult.duplicates;
+                }
                 pending.shift();
                 error = '';
                 publish();
@@ -36,7 +47,7 @@ export function createOpnameQueue({send, acknowledge, state}) {
     return {
         enqueue(payload) { return enqueueJobs([{payload}]); },
         enqueuePaste(scans, batchSize) {
-            const paste = {total: scans.length, ng: 0};
+            const paste = {total: scans.length, ng: 0, duplicates: 0};
             const jobs = [];
             for (let start = 0; start < scans.length; start += batchSize) {
                 jobs.push({payload: {scans: scans.slice(start, start + batchSize)}, paste, lastInPaste: start + batchSize >= scans.length});

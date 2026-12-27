@@ -218,7 +218,8 @@ class StockOpnameController extends Controller
         if ($batch) {
             $scans = $service->scanBatch($opname->id, $data['scans'], $request->user(), $revision);
             $scan = end($scans);
-            $batchResult['batch_ng'] = count(array_filter($scans, fn ($entry) => $entry->outcome === 'ng'));
+            $counts = array_count_values(array_column($scans, 'outcome'));
+            $batchResult = ['batch_ng' => $counts['ng'] ?? 0, 'batch_duplicates' => $counts['duplicate'] ?? 0];
         } else {
             $scan = $service->scan($opname->id, trim($data['box_number']), $data['request_token'], $request->user(), $revision);
         }

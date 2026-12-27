@@ -5,6 +5,7 @@ namespace App\Services;
 use Closure;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use RuntimeException;
 
 /** Maintains derived data. Audit writes only add to the database change journal. */
@@ -13,7 +14,11 @@ final class AuditReadIndexer
     private const MEMBER_COLUMNS = ['audit_id', 'activity_key', 'activity_at', 'preferred', 'box_count', 'expiry_header_type', 'search_text', 'search_description'];
     private const MAX_COMPACT_SNAPSHOT_BYTES = 131072;
 
-    public function __construct(private readonly AuditTrailActivities $source, private readonly AuditTrailSearch $search) {}
+    public function __construct(
+        private readonly AuditTrailActivities $source,
+        private readonly AuditTrailSearch $search,
+        private readonly AuditReadSearchAtoms $atoms,
+    ) {}
 
     public function begin(bool $restart = false): void
     {
@@ -29,11 +34,22 @@ final class AuditReadIndexer
                 DB::table('audit_read_references')->delete();
             }
             if ($state->trigram) {
-                DB::table($this->trigramTable())->delete();
+                DB::table($this->trigramTable(false))->delete();
             }
-            DB::table('audit_read_state')->where('id', 1)->update([
+            $values = [
                 'phase' => 'building', 'processed_id' => 0, 'build_end' => DB::table('audit_logs')->max('id') ?? 0,
-            ]);
+            ];
+            if (Schema::hasColumn('audit_read_state', 'compact_search')) {
+                $values['compact_search'] = (bool) $state->trigram;
+                if ($state->trigram && DB::getDriverName() === 'sqlite') {
+                    DB::table('audit_read_search_fts')->delete();
+                }
+            }
+            if (Schema::hasColumn('audit_read_state', 'search_atoms')) {
+                $this->atoms->clear();
+                $values['search_atoms'] = $values['compact_search'] ?? false;
+            }
+            DB::table('audit_read_state')->where('id', 1)->update($values);
         });
     }
 
@@ -50,6 +66,9 @@ final class AuditReadIndexer
                 ->orderBy('id')->limit($size)->pluck('id')->last();
             if ($last === null) {
                 $this->insertActivities();
+                if ($state->search_atoms ?? false) {
+                    $this->atoms->replaceActivities();
+                }
                 DB::table('audit_read_days')->insertUsing(['day', 'activity_count'], DB::table('audit_read_activities')
                     ->select('day')->selectRaw('COUNT(*)')->groupBy('day'));
                 DB::table('audit_read_state')->where('id', 1)->update(['phase' => 'ready']);
@@ -58,13 +77,16 @@ final class AuditReadIndexer
             }
 
             $entries = $this->source->indexEntries()->where('audit_logs.id', '>', $state->processed_id)->where('audit_logs.id', '<=', $last);
-            $this->insertMembers($entries, (bool) $state->trigram);
+            if (($state->search_atoms ?? false) && (int) $state->processed_id === 0) {
+                $this->atoms->seed(clone $entries);
+            }
+            $this->insertMembers($entries, $state);
             if ($state->references_index ?? false) {
                 $this->insertReferences(DB::table('audit_logs')->where('id', '>', $state->processed_id)->where('id', '<=', $last));
             }
             if ($state->trigram && DB::getDriverName() === 'sqlite') {
                 $this->insertTrigrams(DB::table('audit_read_members')->where('audit_id', '>', $state->processed_id)->where('audit_id', '<=', $last),
-                    (bool) ($state->fts_keys ?? false));
+                    $state);
             }
             DB::table('audit_read_state')->where('id', 1)->update(['processed_id' => $last]);
 
@@ -121,16 +143,20 @@ final class AuditReadIndexer
         $members = DB::table('audit_read_members')->whereIn('audit_id', $ids);
         $keys = (clone $members)->distinct()->pluck('activity_key');
         $members->delete();
-        if ($trigram) {
-            DB::table($this->trigramTable())->whereIn(DB::getDriverName() === 'sqlite' ? 'rowid' : 'audit_id', $ids)->delete();
+        if ($state->search_atoms ?? false) {
+            DB::table('audit_read_search_member_atoms')->whereIntegerInRaw('audit_id', $ids)->delete();
         }
-        $this->insertMembers($this->source->indexEntries()->whereIn('audit_logs.id', $ids), $trigram);
+        if ($trigram) {
+            DB::table($this->trigramTable((bool) ($state->compact_search ?? false)))
+                ->whereIn(DB::getDriverName() === 'sqlite' ? 'rowid' : 'audit_id', $ids)->delete();
+        }
+        $this->insertMembers($this->source->indexEntries()->whereIn('audit_logs.id', $ids), $state);
         if ($state->references_index ?? false) {
             DB::table('audit_read_references')->whereIn('audit_id', $ids)->delete();
             $this->insertReferences(DB::table('audit_logs')->whereIn('id', $ids));
         }
         if ($trigram && DB::getDriverName() === 'sqlite') {
-            $this->insertTrigrams(clone $members, (bool) ($state->fts_keys ?? false));
+            $this->insertTrigrams(clone $members, $state);
         }
         $keys = $keys->merge((clone $members)->distinct()->pluck('activity_key'))->unique();
         if ($keys->isEmpty()) {
@@ -139,8 +165,12 @@ final class AuditReadIndexer
 
         $activities = DB::table('audit_read_activities')->whereIn('activity_key', $keys);
         $oldDays = $this->totalsByDay(clone $activities);
+        $oldRepresentatives = ($state->search_atoms ?? false) ? (clone $activities)->pluck('representative_id')->all() : [];
         $activities->delete();
         $this->insertActivities($keys->all());
+        if ($state->search_atoms ?? false) {
+            $this->atoms->replaceActivities($keys->all(), $oldRepresentatives);
+        }
         $newDays = $this->totalsByDay($activities);
         foreach ($oldDays->keys()->merge($newDays->keys())->unique() as $day) {
             $delta = (int) $newDays->get($day) - (int) $oldDays->get($day);
@@ -159,7 +189,7 @@ final class AuditReadIndexer
         return $activities->groupBy('day')->select('day')->selectRaw('COUNT(*) AS amount')->pluck('amount', 'day');
     }
 
-    private function insertMembers(Builder $entries, bool $trigram): void
+    private function insertMembers(Builder $entries, object $state): void
     {
         $query = DB::query()->fromSub($entries, 'audit_entries')->selectRaw('id AS audit_id, activity_key, created_at AS activity_at,
             preferred, box_count, CASE WHEN type IN (\'expired_box\', \'export_expired_box\')
@@ -170,13 +200,16 @@ final class AuditReadIndexer
             return;
         }
 
+        $trigram = (bool) $state->trigram;
+        $compact = (bool) ($state->compact_search ?? false);
+        $dictionary = ($state->search_atoms ?? false) ? $this->atoms->dictionary(false) : [];
         $canIndexText = $trigram && AuditTrailSearch::mysqlTrigramSupported();
         // Limit transfer as well as inserts. Batches of historical snapshots can be large.
         $query->addSelect('description')->selectRaw('CASE WHEN OCTET_LENGTH(old_values) <= ? THEN old_values END AS old_values,
             CASE WHEN OCTET_LENGTH(new_values) <= ? THEN new_values END AS new_values,
             (COALESCE(OCTET_LENGTH(old_values), 0) > ? OR COALESCE(OCTET_LENGTH(new_values), 0) > ?) AS large_snapshot',
             array_fill(0, 4, self::MAX_COMPACT_SNAPSHOT_BYTES))
-            ->chunkById(500, function ($entries) use ($trigram, $canIndexText) {
+            ->chunkById(500, function ($entries) use ($trigram, $compact, $canIndexText, $dictionary) {
             $batch = $entries->map(function ($entry) {
                 if (mb_strlen($entry->activity_key) > 191) {
                     throw new \OverflowException('An audit activity reference exceeds the indexable length. Source queries remain available.');
@@ -191,30 +224,68 @@ final class AuditReadIndexer
             });
             DB::table('audit_read_members')->insert($batch->all());
             if ($trigram) {
-                $grams = $batch->map(function (array $member) use ($canIndexText) {
-                    $terms = $canIndexText ? $this->search->mysqlGrams($member['search_text'], $member['search_description']) : null;
+                $memberAtoms = [];
+                $grams = $batch->map(function (array $member) use ($canIndexText, $compact, $dictionary, &$memberAtoms) {
+                    [$text, $atomIds] = $this->atoms->split($member['search_text'], false, $dictionary);
+                    $terms = $canIndexText ? $this->search->mysqlGrams($text, $member['search_description']) : null;
+                    $row = ['audit_id' => $member['audit_id'], 'indexed' => $terms !== null, 'terms' => $terms];
+                    if ($compact) {
+                        $row['activity_key'] = $member['activity_key'];
+                        $row['search_text'] = $terms !== null ? $text : null;
+                        $row['search_description'] = $terms !== null ? $member['search_description'] : null;
+                    }
+                    if ($terms !== null && $atomIds !== []) {
+                        $memberAtoms[] = ['audit_id' => $member['audit_id'], 'atom_ids' => json_encode($atomIds, JSON_THROW_ON_ERROR)];
+                    }
 
-                    return ['audit_id' => $member['audit_id'], 'indexed' => $terms !== null, 'terms' => $terms];
+                    return $row;
                 });
                 DB::table('audit_read_mysql_grams')->insert($grams->all());
+                if ($memberAtoms !== []) {
+                    DB::table('audit_read_search_member_atoms')->insert($memberAtoms);
+                }
             }
         }, 'audit_entries.id', 'audit_id');
     }
 
-    private function trigramTable(): string
+    private function trigramTable(bool $compact): string
     {
-        return DB::getDriverName() === 'sqlite' ? 'audit_read_trigrams' : 'audit_read_mysql_grams';
+        if (DB::getDriverName() !== 'sqlite') {
+            return 'audit_read_mysql_grams';
+        }
+
+        return $compact ? 'audit_read_search_fts' : 'audit_read_trigrams';
     }
 
-    private function insertTrigrams(Builder $members, bool $withKeys): void
+    private function insertTrigrams(Builder $members, object $state): void
     {
+        $compact = (bool) ($state->compact_search ?? false);
+        $dictionary = ($state->search_atoms ?? false) ? $this->atoms->dictionary(true) : [];
+        if ($dictionary !== []) {
+            $members->select('audit_id', 'activity_key')->selectRaw('LOWER(search_text) AS search_text')->chunkById(500, function ($entries) use ($dictionary) {
+                $rows = $memberAtoms = [];
+                foreach ($entries as $entry) {
+                    [$text, $atomIds] = $this->atoms->split($entry->search_text, true, $dictionary);
+                    $rows[] = ['rowid' => $entry->audit_id, 'search_text' => $text, 'activity_key' => $entry->activity_key];
+                    if ($atomIds !== []) {
+                        $memberAtoms[] = ['audit_id' => $entry->audit_id, 'atom_ids' => json_encode($atomIds, JSON_THROW_ON_ERROR)];
+                    }
+                }
+                DB::table('audit_read_search_fts')->insert($rows);
+                if ($memberAtoms !== []) {
+                    DB::table('audit_read_search_member_atoms')->insert($memberAtoms);
+                }
+            }, 'audit_id');
+
+            return;
+        }
         $target = ['rowid', 'search_text'];
-        $members->select('audit_id', 'search_text');
-        if ($withKeys) {
+        $members->select('audit_id')->selectRaw($compact ? 'LOWER(search_text)' : 'search_text');
+        if ($compact || ($state->fts_keys ?? false)) {
             $target[] = 'activity_key';
             $members->addSelect('activity_key');
         }
-        DB::table('audit_read_trigrams')->insertUsing($target, $members);
+        DB::table($this->trigramTable($compact))->insertUsing($target, $members);
     }
 
     private function insertReferences(Builder $logs): void

@@ -250,6 +250,7 @@ class NotFullBoxRequestController extends Controller
                 ]);
                 AuditService::record('not_full_box', 'created', 'NotFullBoxRequest', $notFullRequest->id, Auth::id(), [], [
                     'status' => 'pending', 'box_number' => $notFullRequest->box_number,
+                    'fixed_qty' => $fixedQty, 'customer_name' => $deliveryOrder->customer_name,
                     'part_number' => $partNumber, 'pcs_quantity' => (int) $notFullRequest->pcs_quantity,
                     'delivery_order_id' => $deliveryOrder->id, 'request_type' => $notFullRequest->request_type,
                     'reason' => $notFullRequest->reason,
@@ -436,6 +437,9 @@ class NotFullBoxRequestController extends Controller
                 AuditService::record('not_full_box', 'approved', 'NotFullBoxRequest', $request->id, Auth::id(),
                     ['status' => 'pending'], [
                         'status' => 'approved', 'box_number' => $request->box_number,
+                        'fixed_qty' => $request->fixed_qty, 'request_type' => $request->request_type,
+                        'reason' => $request->reason, 'pallet_number' => $pallet->pallet_number,
+                        'stored_at' => $box->created_at?->toDateTimeString(),
                         'part_number' => $request->part_number, 'pcs_quantity' => (int) $request->pcs_quantity,
                         'delivery_order_id' => $request->delivery_order_id, 'warehouse_location' => $locationCode,
                     ], "Permintaan Box Not Full {$request->box_number} disetujui.");
@@ -472,6 +476,7 @@ class NotFullBoxRequestController extends Controller
                 AuditService::record('not_full_box', 'rejected', 'NotFullBoxRequest', $request->id, Auth::id(),
                     ['status' => 'pending'], [
                         'status' => 'rejected', 'box_number' => $request->box_number,
+                        'fixed_qty' => $request->fixed_qty, 'request_type' => $request->request_type, 'reason' => $request->reason,
                         'part_number' => $request->part_number, 'pcs_quantity' => (int) $request->pcs_quantity,
                         'delivery_order_id' => $request->delivery_order_id,
                     ], "Permintaan Box Not Full {$request->box_number} ditolak.");

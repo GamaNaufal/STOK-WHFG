@@ -115,6 +115,7 @@ class LocalStockBoxMoveService
     public function move(array $rows, array $destination, string $reference, User $actor): void
     {
         $target = Pallet::findOrFail($destination['id']);
+        $released = [];
         foreach (collect($rows)->groupBy('part') as $part => $boxes) {
             $this->adjustPart($target, (string) $part, $boxes->count(), $boxes->sum('pcs'));
         }
@@ -131,12 +132,15 @@ class LocalStockBoxMoveService
             }
 
             if (! $source->storedBoxes()->lockForUpdate()->first(['boxes.id'])) {
+                $released[$sourceId] = true;
                 MasterLocation::where('current_pallet_id', $source->id)->update(['is_occupied' => false, 'current_pallet_id' => null]);
                 $source->stockLocation()->delete();
                 $source->delete();
             }
         }
+        $destination['after_count'] = $destination['count'] + count($rows);
         foreach ($rows as $row) {
+            $row['source_released'] = isset($released[$row['source']['id']]);
             StockBoxMoveBatch::recordMove('Box', $row['id'], $row, $destination, $reference, $actor);
         }
     }

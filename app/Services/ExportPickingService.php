@@ -118,9 +118,21 @@ class ExportPickingService
                 }
                 ExportFulfillmentBox::whereKey($ids->all())->update(['picking_started_at' => now()]);
                 AuditService::record('export_picking', 'started', 'ExportPlannedPallet', $palletId, $actor->id,
-                    [], ['allocation_notice_id' => $noticeId, 'box_count' => $ids->count()], 'Persiapan picking ekspor dimulai.');
+                    [], ['allocation_notice_id' => $noticeId, 'box_count' => $ids->count(),
+                        'pallet_number' => $pallet->position, 'location_code' => $pallet->location_code,
+                        'boxes' => $this->auditBoxes($rows->whereIn('id', $ids))], 'Persiapan picking ekspor dimulai.');
             }
         });
+    }
+
+    private function auditBoxes(iterable $rows): array
+    {
+        $result = [];
+        foreach ($rows as $row) {
+            $result[] = ['box_number' => $row->box_number, 'part_number' => $row->stockBox?->part_number,
+                'pcs_quantity' => $row->pcs_quantity, 'stored_at' => $row->stockBox?->first_received_at?->toDateTimeString()];
+        }
+        return $result;
     }
 
     public function beginVerification(int $palletId, int $noticeId, string $fingerprint, User $actor): void
@@ -145,7 +157,9 @@ class ExportPickingService
             }
             ExportFulfillmentBox::whereKey($rows->pluck('id')->all())->update(['verification_token' => (string) Str::uuid()]);
             AuditService::record('export_picking', 'verification_started', 'ExportPlannedPallet', $palletId, $actor->id,
-                [], ['allocation_notice_id' => $noticeId, 'box_count' => $rows->count()], 'Verifikasi pallet ekspor dimulai.');
+                [], ['allocation_notice_id' => $noticeId, 'box_count' => $rows->count(),
+                    'pallet_number' => $pallet->position, 'location_code' => $pallet->location_code,
+                    'boxes' => $this->auditBoxes($rows)], 'Verifikasi pallet ekspor dimulai.');
         });
     }
 
@@ -361,7 +375,10 @@ class ExportPickingService
                 'export_fulfillment_box_id' => $row?->id, 'export_picking_issue_id' => $issue?->id,
                 'created_by' => $actor->id, 'box_number' => $data['box_number'], 'outcome' => $outcome]);
             AuditService::record('export_picking', $outcome, 'ExportPickingScan', $scan->id, $actor->id, [],
-                ['box_number' => $scan->box_number, 'pallet_id' => $palletId, 'allocation_notice_id' => $noticeId, 'issue_id' => $issue?->id], $message);
+                ['box_number' => $scan->box_number, 'pallet_id' => $palletId, 'allocation_notice_id' => $noticeId, 'issue_id' => $issue?->id,
+                    'pallet_number' => $pallet->position, 'location_code' => $pallet->location_code,
+                    'part_number' => $box?->part_number, 'pcs_quantity' => $box?->pcs_quantity,
+                    'first_received_at' => $box?->first_received_at?->toDateTimeString(), 'issue_type' => $issue?->issue_type], $message);
 
             return ['success' => ! $issue, 'blocked' => (bool) $issue, 'message' => $message];
         });

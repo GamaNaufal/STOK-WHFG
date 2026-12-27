@@ -112,7 +112,10 @@ class StockWithdrawalAuditSnapshotTest extends TestCase
         $this->assertSame($oldBox->id, $snapshot['boxes'][0]['box_id']);
         $oldBox->forceDelete();
         $this->assertSame($original, $log->fresh()->new_values);
-        $this->assertSame(['00000001', '949322-3750', '200', 'A23'], AuditLogPresenter::present($log->fresh())['tables'][0]['rows'][0]);
+        $row = AuditLogPresenter::present($log->fresh())['tables'][0]['rows'][0];
+        $this->assertSame(['00000001', '949322-3750', '200', 'A23', 'DIAG-01',
+            $oldBox->created_at->format('d/m/Y H:i:s'), '1'], array_slice($row, 0, 7));
+        $this->assertSame($f['operator']->name, $row[8]);
     }
 
     public function test_shared_box_uses_the_same_latest_valid_location_as_completion(): void

@@ -122,6 +122,7 @@ class MergePalletController extends Controller
 
         $newPallet->boxes()->attach($allBoxIds);
 
+        $byId = collect($allBoxes)->keyBy('id');
         foreach ($allBoxIds as $boxId) {
             $fromPallet = $boxOrigins[$boxId] ?? null;
             if (! $fromPallet) {
@@ -135,7 +136,9 @@ class MergePalletController extends Controller
                 'model_id' => $boxId,
                 'description' => 'Box dipindahkan dari '.$fromPallet.' ke '.$newPallet->pallet_number,
                 'old_values' => json_encode(['from_pallet' => $fromPallet]),
-                'new_values' => json_encode(['to_pallet' => $newPallet->pallet_number]),
+                'new_values' => json_encode(['to_pallet' => $newPallet->pallet_number,
+                    'box_number' => $byId[$boxId]['box_number'], 'part_number' => $byId[$boxId]['part_number'],
+                    'pcs_quantity' => $byId[$boxId]['pcs_quantity'], 'stored_at' => $byId[$boxId]['created_at'] ?? null]),
                 'user_id' => $request->user()?->id,
                 'ip_address' => request()->ip(),
             ]);
@@ -337,10 +340,25 @@ class MergePalletController extends Controller
             ->warehouse_location;
     }
 
-    private function createMergeAudit(Pallet $newPallet, array $palletNumbers, Request $request): void
+    private function createMergeAudit(Pallet $newPallet, array $palletNumbers, Request $request, array $boxes, array $origins, string $location, array $sources): void
     {
+        $locations = collect($sources)->mapWithKeys(fn ($source) => [
+            $source->pallet_number => $source->stockLocation?->warehouse_location,
+        ]);
+        $released = collect($sources)->filter(fn ($source) => $source->trashed())
+            ->map(fn ($source) => $locations->get($source->pallet_number))->filter()
+            ->reject(fn ($code) => $code === $location)->unique()->values();
+        $rows = collect($boxes)->unique('id')->map(fn ($box) => [
+            'box_number' => $box['box_number'], 'part_number' => $box['part_number'],
+            'pcs_quantity' => $box['pcs_quantity'], 'stored_at' => $box['created_at'] ?? null,
+            'from_pallet' => $origins[$box['id']] ?? null,
+            'from_location' => $locations->get($origins[$box['id']] ?? null),
+        ])->values();
         AuditLog::create([
             'type' => 'pallet_merged',
+            'new_values' => json_encode(['source_pallets' => $palletNumbers, 'pallet_number' => $newPallet->pallet_number,
+                'location_code' => $location, 'released_locations' => $released, 'boxes' => $rows, 'total_boxes' => $rows->count(),
+                'total_pcs' => $rows->sum('pcs_quantity')], JSON_THROW_ON_ERROR),
             'action' => 'merged',
             'model' => 'Pallet',
             'model_id' => $newPallet->id,
@@ -533,10 +551,10 @@ class MergePalletController extends Controller
             $this->cleanupSourcePallets($sourcePallets, $newPallet, $allBoxes);
 
             // 6. NOW assign the new pallet to the target location (safe: source rows already gone)
-            $this->assignNewLocation($targetMasterLocation, $newPallet);
+            $location = $this->assignNewLocation($targetMasterLocation, $newPallet);
 
             // 7. Create audit log
-            $this->createMergeAudit($newPallet, $palletNumbers, $request);
+            $this->createMergeAudit($newPallet, $palletNumbers, $request, $allBoxes, $boxOrigins, $location, $sourcePallets);
 
             DB::commit();
 

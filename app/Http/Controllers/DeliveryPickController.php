@@ -20,6 +20,7 @@ use App\Services\AuditService;
 use App\Services\LocationAssignmentService;
 use App\Services\PalletNumberService;
 use App\Services\PickingVerificationActivityService;
+use App\Services\PickingEvidence;
 use App\Services\StockFreeze;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\Request;
@@ -194,7 +195,7 @@ class DeliveryPickController extends Controller
         return view('operator.delivery.picking-verification', compact('orders'));
     }
 
-    private function createSessionItems(DeliveryOrder $order, DeliveryPickSession $session): void
+    private function createSessionItems(DeliveryOrder $order, DeliveryPickSession $session): array
     {
         $plan = $this->pickingPlanner->plansFor(collect([$order]), lockRows: true)[$order->id];
         if (! $plan['ready']) {
@@ -222,6 +223,8 @@ class DeliveryPickController extends Controller
                 ]);
             }
         }
+
+        return PickingEvidence::withOrigins(array_column($plan['lines'], 'fifo'));
     }
 
     private function startOrReusePickSession(DeliveryOrder $order, int $userId, bool $verification = false): DeliveryPickSession
@@ -321,12 +324,13 @@ class DeliveryPickController extends Controller
 
             $session->verification_last_activity_at = $verification ? now() : null;
             $session->save();
-            $this->createSessionItems($lockedOrder, $session);
+            $fifo = $this->createSessionItems($lockedOrder, $session);
 
             app(DeliveryAnnouncementService::class)->sync($lockedOrder);
             AuditService::record('delivery_pick', 'started', 'DeliveryPickSession', $session->id, $userId,
                 [], ['status' => 'scanning', 'delivery_order_id' => $lockedOrder->id,
-                    'verification' => $verification, 'box_count' => $session->items()->count()],
+                    'verification' => $verification, 'box_count' => $session->items()->count(),
+                    'customer_name' => $lockedOrder->customer_name, 'fifo' => $fifo],
                 "Sesi picking #{$session->id} dimulai untuk DO #{$lockedOrder->id}.");
 
             return $session;
@@ -689,6 +693,7 @@ class DeliveryPickController extends Controller
             AuditService::record('delivery_pick', 'scanned', 'DeliveryPickItem', $pickItem->id, $user->id,
                 ['status' => 'pending'], ['status' => 'scanned', 'delivery_order_id' => $session->delivery_order_id,
                     'box_number' => $box->box_number, 'part_number' => $box->part_number,
+                    'pick_session_id' => $session->id, 'stored_at' => $box->created_at?->toDateTimeString(),
                     'pcs_quantity' => (int) $box->pcs_quantity],
                 "Box {$box->box_number} discan pada sesi #{$session->id}.");
 
@@ -796,7 +801,8 @@ class DeliveryPickController extends Controller
                 $session->save();
                 AuditService::record('delivery_pick', 'verified', 'DeliveryPickSession', $session->id, $user->id,
                     [], ['delivery_order_id' => $session->delivery_order_id, 'box_number' => $box->box_number,
-                        'part_number' => $box->part_number, 'verified_count' => $verifiedBoxIds->count()],
+                        'part_number' => $box->part_number, 'verified_count' => $verifiedBoxIds->count(),
+                        'stored_at' => $box->created_at?->toDateTimeString(), 'pcs_quantity' => (int) $box->pcs_quantity],
                     "Box {$box->box_number} diverifikasi pada sesi #{$session->id}.");
             }
 
@@ -980,6 +986,8 @@ class DeliveryPickController extends Controller
 
                 $validatedStock = [];
                 $auditBoxes = [];
+                $scanners = DB::table('users')->whereIntegerInRaw('id', $sessionItems->pluck('scanned_by')->filter()->unique())
+                    ->pluck('name', 'id');
                 foreach ($sessionItems as $pickItem) {
                     $box = Box::whereKey($pickItem->box_id)->lockForUpdate()->first();
                     if (
@@ -1027,6 +1035,10 @@ class DeliveryPickController extends Controller
                         'part_number' => (string) $box->part_number,
                         'pcs_quantity' => (int) $box->pcs_quantity,
                         'warehouse_location' => $pallet->stockLocation->warehouse_location,
+                        'pallet_number' => $pallet->pallet_number,
+                        'stored_at' => $box->created_at?->toDateTimeString(),
+                        'scanned_at' => $pickItem->scanned_at?->toDateTimeString(),
+                        'scanner' => $scanners->get($pickItem->scanned_by),
                     ];
                 }
 
@@ -1208,11 +1220,13 @@ class DeliveryPickController extends Controller
                     'part_number' => (string) $box->part_number,
                     'pcs_quantity' => (int) $box->pcs_quantity,
                     'warehouse_location' => $locationCheck['location_code'] ?? null,
+                    'stored_at' => $box->created_at?->toDateTimeString(),
                 ])->all();
 
                 $consolidatedPallet = $this->restoreBoxesToConsolidatedPallet(
                     $redoContext['allSessionBoxes'],
                 );
+                $auditBoxes = array_map(fn ($row) => $row + ['pallet_number' => $consolidatedPallet->pallet_number], $auditBoxes);
                 // Keep shared legacy boxes on the same server-created restoration pallet.
                 $affectedPalletIds = [(int) $consolidatedPallet->id, ...$targetPalletIds];
 
@@ -1255,12 +1269,12 @@ class DeliveryPickController extends Controller
             $session->completion_status = 'redone';
             $session->save();
 
-            // Log delivery redo
-            AuditService::logDeliveryRedo($session->id, 'Pengambilan delivery di-redo oleh '.(Auth::user()?->name ?? 'system'));
-
             $order = $session->order;
             $order->status = 'processing';
             $order->save();
+            AuditService::logDeliveryRedo($session->id, 'Pengambilan delivery di-redo oleh '.(Auth::user()?->name ?? 'system'), [
+                'delivery_order_id' => $order->id, 'customer_name' => $order->customer_name, 'order_status' => $order->status,
+            ]);
             $reversedNumbers = Box::withTrashed()->whereIn('id', $withdrawals->pluck('box_id'))->pluck('box_number')->all();
             app(DeliveryAnnouncementService::class)->sync($order, reversed: $reversedNumbers);
 

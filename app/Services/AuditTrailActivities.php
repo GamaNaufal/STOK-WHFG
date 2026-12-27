@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\AuditLog;
+use App\Support\AuditCatalog;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Builder as EloquentBuilder;
 use Illuminate\Database\MySqlConnection;
@@ -75,11 +76,12 @@ class AuditTrailActivities
             return $page;
         }
 
-        $boxCount = $this->jsonValue('audit_logs', 'total_box_quantity');
-        $fallback = $this->jsonValue('audit_logs', 'box_count');
         $logs = AuditLog::with('user:id,name')->whereKey($page->getCollection()->pluck('representative_id')->all())
-            ->select(['id', 'created_at', 'type', 'action', 'model', 'user_id', 'description'])
-            ->selectRaw("COALESCE({$boxCount}, {$fallback}, 0) AS snapshot_box_count")
+            ->select(['id', 'created_at', 'type', 'action', 'model', 'model_id', 'user_id', 'description'])
+            ->selectRaw(collect(['total_box_quantity', 'box_count', 'total_boxes', 'box_quantity', 'total_pcs_quantity',
+                'pcs_quantity', 'total_pcs', 'delivery_order_id', 'part_number', 'plan_code', 'reference', 'warehouse_location',
+                'location', 'box_number', 'pallet_number', 'customer_name', 'from_location', 'to_location', 'found', 'present', 'missing'])
+                ->map(fn ($key) => $this->jsonValue('audit_logs', $key).' AS snapshot_'.$key)->implode(', '))
             ->when($zeroUngroupedBoxes, fn ($query) => $query->selectRaw('('.self::GROUP_CANDIDATE.') AS group_candidate'))
             ->get()->keyBy('id');
 
@@ -87,6 +89,7 @@ class AuditTrailActivities
             $log = $logs[$activity->representative_id];
             $log->activity_key = $activity->activity_key;
             $log->activity_box_count = $zeroUngroupedBoxes && ! $log->group_candidate ? 0 : (int) $activity->box_count;
+            $log->snapshot_box_count = $log->snapshot_total_box_quantity ?? $log->snapshot_box_count ?? $log->snapshot_total_boxes ?? $log->snapshot_box_quantity;
             $log->activity_member_count = (int) $activity->member_count;
 
             return $log;
@@ -153,11 +156,23 @@ class AuditTrailActivities
     /** Export all audit records that belong to the activities found by a search. */
     public function searchExport(array $filters): EloquentBuilder
     {
-        $activities = $this->matchingActivities($filters);
+        $activities = $this->matchingActivities($filters, exactReference: true);
         $ids = DB::query()->fromSub($this->entries(), 'entries')
             ->whereIn('activity_key', $activities)->select('id');
 
         return AuditLog::query()->whereIn('id', $ids);
+    }
+
+    /** Apply the same grouping to a bounded export batch, even across Excel sheet boundaries. */
+    public function exportKeys(Collection $logs): Collection
+    {
+        $ids = $logs->whereIn('type', self::GROUP_TYPES)->pluck('id')->filter();
+        if ($ids->isEmpty()) {
+            return collect();
+        }
+
+        return DB::query()->fromSub($this->entries(true)->whereIntegerInRaw('audit_logs.id', $ids), 'entries')
+            ->pluck('activity_key', 'id');
     }
 
     public function exportQuery(array $filters): EloquentBuilder
@@ -211,31 +226,26 @@ class AuditTrailActivities
         return $activities;
     }
 
-    public function summary(array $dates): array
+    public function summary(array $filters): array
     {
-        $activities = DB::query()->fromSub($this->entries(true), 'entries');
-        [$conditions, $bindings] = $this->filter($dates);
-        if ($conditions !== '') {
-            $activities->whereRaw($conditions, $bindings);
-        }
-        $activities->groupBy('activity_key')->select('activity_key');
-
+        $searching = ($filters['q'] ?? '') !== '';
+        $activities = $this->matchingActivities($filters, ! $searching, exactReference: true);
         $metrics = [
-            'stock_inputs' => 'stock_input',
-            'stock_withdrawals' => 'stock_withdrawal',
-            'delivery_redos' => 'delivery_redo',
+            'stock_inputs' => "type IN ('stock_input','export_stock_receipt','export_receiving_batch')",
+            'stock_withdrawals' => "type IN ('stock_withdrawal','delivery_pick','delivery_pickup','export_fulfillment') AND action = 'completed'",
+            'delivery_redos' => "type = 'delivery_redo' OR (type = 'stock_withdrawal' AND action = 'reversed')",
         ];
-        foreach ($metrics as $metric => $type) {
-            $activities->selectRaw("MAX(CASE WHEN type = ? THEN 1 ELSE 0 END) AS {$metric}", [$type]);
+        foreach ($metrics as $metric => $condition) {
+            $activities->selectRaw("MAX(CASE WHEN {$condition} THEN 1 ELSE 0 END) AS {$metric}");
         }
-        $singles = $this->singleRecords($dates)->selectRaw('COUNT(*) AS total_actions');
+        $singles = $this->singleRecords($filters)->selectRaw('COUNT(*) AS total_actions');
         $summary = DB::query()->fromSub($activities, 'activities')->selectRaw('COUNT(*) AS total_actions');
-        foreach ($metrics as $metric => $type) {
+        foreach ($metrics as $metric => $condition) {
             $summary->selectRaw("COALESCE(SUM({$metric}), 0) AS {$metric}");
-            $singles->selectRaw("COALESCE(SUM(CASE WHEN type = ? THEN 1 ELSE 0 END), 0) AS {$metric}", [$type]);
+            $singles->selectRaw("COALESCE(SUM(CASE WHEN {$condition} THEN 1 ELSE 0 END), 0) AS {$metric}");
         }
 
-        $totals = DB::query()->fromSub($summary->unionAll($singles), 'counts');
+        $totals = DB::query()->fromSub($searching ? $summary : $summary->unionAll($singles), 'counts');
         foreach (['total_actions', ...array_keys($metrics)] as $metric) {
             $totals->selectRaw("SUM({$metric}) AS {$metric}");
         }
@@ -264,6 +274,33 @@ class AuditTrailActivities
         $log->activity_member_count = $members->count();
 
         return $members;
+    }
+
+    /** Only follow explicit references. A reused label or a nearby timestamp cannot establish identity. */
+    public function related(AuditLog $log, Collection $members): Collection
+    {
+        $values = $log->getNewValuesArray();
+        $session = $log->model === 'DeliveryPickSession' ? $log->model_id
+            : (in_array($log->type, ['delivery_assignment', 'delivery_pick', 'delivery_issue'], true) ? ($values['pick_session_id'] ?? null) : null);
+        $query = AuditLog::with('user:id,name')->whereIntegerNotInRaw('id', $members->pluck('id'));
+        if (is_numeric($session) && $session > 0) {
+            $query->where('model', 'DeliveryPickSession')->where('model_id', $session)
+                ->where(fn ($q) => $q
+                    ->where(fn ($q) => $q->where('type', 'delivery_pick')->whereIn('action', ['started', 'cancelled', 'terminated', 'timed_out']))
+                    ->orWhere(fn ($q) => $q->where('type', 'stock_withdrawal')->whereIn('action', ['completed', 'reversed'])));
+            if ($log->type === 'delivery_issue' && $log->model_id) {
+                $query->orWhere(fn ($q) => $q->where('type', 'delivery_issue')->where('model_id', $log->model_id)->where('id', '!=', $log->id));
+            }
+        } elseif ($log->model_id && in_array($log->type, [
+            'not_full_box', 'export_not_full', 'delivery_issue', 'export_picking_issue', 'stock_opname', 'export_stock_opname',
+            'export_delivery_plan', 'export_pallet_plan', 'export_allocation_notice',
+        ], true)) {
+            $query->where('model', $log->model)->where('model_id', $log->model_id)->where('type', $log->type);
+        } else {
+            return collect();
+        }
+
+        return $query->orderByDesc('id')->limit(30)->get();
     }
 
     private function activitySource(string $key, string $type): Builder
@@ -302,8 +339,12 @@ class AuditTrailActivities
 
     public function filter(array $filters, string $prefix = ''): array
     {
-        $conditions = $bindings = [];
+        [$conditions, $bindings] = AuditCatalog::conditions($filters, $prefix);
         foreach (['type', 'action', 'user_id'] as $column) {
+            if ($column === 'user_id' && ($filters[$column] ?? '') === 'system') {
+                $conditions[] = $prefix.'user_id IS NULL';
+                continue;
+            }
             if (! empty($filters[$column])) {
                 $conditions[] = $prefix.$column.' = ?';
                 $bindings[] = $filters[$column];
@@ -351,7 +392,7 @@ class AuditTrailActivities
                     ->where('audit_logs.action', 'received')
                     ->where('audit_logs.model', 'ExportStockBox');
             })
-            ->select(['audit_logs.id', 'audit_logs.created_at', 'audit_logs.type', 'audit_logs.action', 'audit_logs.user_id'])
+            ->select(['audit_logs.id', 'audit_logs.created_at', 'audit_logs.type', 'audit_logs.action', 'audit_logs.user_id', 'audit_logs.model'])
             ->selectRaw("
                 CASE
                     WHEN type = 'other' AND action IN ('box_deleted_by_stock_view', 'pallet_deleted_by_stock_view')

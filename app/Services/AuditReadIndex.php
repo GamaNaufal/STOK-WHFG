@@ -6,6 +6,7 @@ use Illuminate\Database\MySqlConnection;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Database\QueryException;
 use Illuminate\Pagination\LengthAwarePaginator as Paginator;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
@@ -47,9 +48,30 @@ final class AuditReadIndex
             return $this->pageByDay($number, $limit);
         }
 
+        try {
+            return $this->filteredPage($state, $term, $conditions, $bindings, $number, $limit, $allowTrigram);
+        } catch (QueryException $exception) {
+            if ($allowTrigram && $term !== '' && $state->trigram && str_contains($exception->getMessage(), 'FTS query exceeds result cache limit')) {
+                return $this->paginate($filters, $limit, allowTrigram: false);
+            }
+
+            throw $exception;
+        }
+    }
+
+    private function filteredPage(object $state, string $term, string $conditions, array $bindings, int $number, int $limit, bool $allowTrigram): Paginator
+    {
         $activities = DB::table('audit_read_activities as activity')->select('activity.*');
         if ($term !== '') {
             $hits = $this->search->matchingKeys($term, $state, $allowTrigram);
+            $atoms = ($state->search_atoms ?? false) ? $this->search->matchingAtoms($term, $state, $allowTrigram) : collect();
+            if ($atoms->isNotEmpty()) {
+                $postings = DB::table('audit_read_search_atom_activities as posting')->whereIntegerInRaw('posting.atom_id', $atoms->pluck('id'));
+                if ($conditions === '' && ! (clone $hits)->exists()) {
+                    return $this->pageOfAtoms($postings, $atoms, $number, $limit);
+                }
+                $hits->union($postings->join('audit_read_activities as matched', 'matched.representative_id', '=', 'posting.representative_id')->select('matched.activity_key'));
+            }
             $activities->joinSub($hits, 'search_keys', 'search_keys.activity_key', '=', 'activity.activity_key');
         }
         if ($conditions !== '') {
@@ -64,15 +86,47 @@ final class AuditReadIndex
             }
         }
 
-        try {
-            return $this->pageOfMatches($activities, $number, $limit);
-        } catch (QueryException $exception) {
-            if ($allowTrigram && $term !== '' && $state->trigram && str_contains($exception->getMessage(), 'FTS query exceeds result cache limit')) {
-                return $this->paginate($filters, $limit, allowTrigram: false);
+        return $this->pageOfMatches($activities, $number, $limit);
+    }
+
+    private function pageOfAtoms(Builder $postings, Collection $atoms, int $page, int $limit): Paginator
+    {
+        if ($atoms->count() === 1) {
+            $total = (int) $atoms->first()->activity_count;
+            $ids = $page <= (int) ceil($total / $limit) ? $postings->orderByDesc('activity_at')
+                ->orderByDesc('representative_id')->forPage($page, $limit)->pluck('representative_id') : collect();
+
+            return $this->hydratePage($ids, $total, $limit, $page);
+        }
+
+        if ($page <= intdiv(10000, $atoms->count() * $limit)) {
+            $count = (clone $postings)->distinct();
+            if ($count->getConnection() instanceof MySqlConnection) {
+                // Count within the selected atom ranges instead of scanning the representative ID index.
+                $count->forceIndex('PRIMARY');
+            }
+            $total = $count->count('representative_id');
+            if ($page > (int) ceil($total / $limit)) {
+                return $this->hydratePage(collect(), $total, $limit, $page);
             }
 
-            throw $exception;
+            // Every activity on the requested page is in the first page × limit rows of at least one posting list.
+            $leading = null;
+            foreach ($atoms as $atom) {
+                $slice = (clone $postings)->where('posting.atom_id', $atom->id)->select('representative_id', 'activity_at')
+                    ->orderByDesc('activity_at')->orderByDesc('representative_id')->limit($page * $limit);
+                $branch = DB::query()->fromSub($slice, 'atom_slice')->select('representative_id', 'activity_at');
+                $leading = $leading === null ? $branch : $leading->unionAll($branch);
+            }
+            $ids = DB::query()->fromSub($leading, 'leading')->distinct()->orderByDesc('activity_at')
+                ->orderByDesc('representative_id')->forPage($page, $limit)->get(['representative_id', 'activity_at'])->pluck('representative_id');
+
+            return $this->hydratePage($ids, $total, $limit, $page);
         }
+
+        $unique = $postings->select('representative_id', 'activity_at')->distinct();
+
+        return $this->pageOfMatches(DB::query()->fromSub($unique, 'activity'), $page, $limit);
     }
 
     public function keyFor(int $auditId): ?string
@@ -127,9 +181,21 @@ final class AuditReadIndex
             && version_compare($connection->getServerVersion(), $connection->isMaria() ? '10.2' : '8.0.2', '<')) {
             return $order->paginate($limit);
         }
-        $rows = $order->selectRaw('COUNT(*) OVER () AS matched_total')->forPage($page, $limit)->get();
-        $total = $rows->first()?->matched_total ?? ($page === 1 ? 0 : $activities->count());
+        $ids = $order->select('activity.representative_id')->selectRaw('COUNT(*) OVER () AS matched_total')->forPage($page, $limit)->get();
+        $total = $ids->first()?->matched_total ?? ($page === 1 ? 0 : $activities->count());
 
-        return new Paginator($rows, (int) $total, $limit, $page, ['path' => Paginator::resolveCurrentPath()]);
+        return $this->hydratePage($ids->pluck('representative_id'), (int) $total, $limit, $page);
+    }
+
+    private function hydratePage(Collection $ids, int $total, int $limit, int $page): Paginator
+    {
+        $rows = collect();
+        if ($ids->isNotEmpty()) {
+            $selected = DB::table('audit_read_activities')->whereIntegerInRaw('representative_id', $ids)
+                ->get()->keyBy('representative_id');
+            $rows = $ids->map(fn ($id) => $selected[$id]);
+        }
+
+        return new Paginator($rows, $total, $limit, $page, ['path' => Paginator::resolveCurrentPath()]);
     }
 }

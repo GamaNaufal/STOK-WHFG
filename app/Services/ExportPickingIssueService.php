@@ -48,7 +48,7 @@ class ExportPickingIssueService
                 'status' => 'awaiting_return', 'revision' => $issue->revision + 1,
                 'context' => array_merge($issue->context ?? [], ['identity_cycle' => \App\Support\BoxIdentity::lastCycle($issue->box_number)])]);
             AuditService::record('export_picking_issue', 'approved', 'ExportPickingIssue', $issue->id, $actor->id, $before,
-                $issue->only(['status', 'revision', 'return_pallet_id', 'return_location_id', 'part_setting_id', 'pcs_quantity', 'notes']),
+                $issue->only(['status', 'revision', 'box_number', 'issue_type', 'return_location_code', 'return_pallet_id', 'return_location_id', 'part_setting_id', 'pcs_quantity', 'notes']),
                 'Approval ekspor dicatat. Blokir tetap aktif sampai operator mengonfirmasi penempatan pengembalian.');
             return $issue->fresh();
         });
@@ -73,7 +73,7 @@ class ExportPickingIssueService
                     'no_physical_box' => true, 'input_error_hash' => $hash,
                 ])]);
             AuditService::record('export_picking_issue', 'input_error_closed', 'ExportPickingIssue', $issue->id, $actor->id,
-                $before, $issue->only(['status', 'revision', 'notes', 'approved_by', 'approved_at']) + ['no_physical_box' => true],
+                $before, $issue->only(['status', 'revision', 'box_number', 'issue_type', 'notes', 'approved_by', 'approved_at']) + ['no_physical_box' => true],
                 'Admin menutup salah input tanpa box fisik. Tidak ada registrasi stok atau pengembalian box, blokir issue dilepas.');
             return $issue->fresh();
         });

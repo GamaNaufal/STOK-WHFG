@@ -730,23 +730,25 @@ class DeliveryAssignController extends Controller
             if (!empty($rows)) {
                 DB::table('delivery_pick_items')->insert($rows);
             }
+            if (!empty($assignedBoxIds)) {
+                AuditService::record(
+                    'delivery_assignment',
+                    'created',
+                    'DeliveryOrder',
+                    $deliveryOrderId,
+                    $userId,
+                    [],
+                    [
+                        'assigned_box_ids' => $assignedBoxIds,
+                        'boxes' => AuditService::boxSnapshot($assignedBoxIds),
+                        'pick_session_id' => $sessionId,
+                        'customer_name' => $order->customer_name,
+                    ],
+                    'Assign manual box ke delivery order'
+                );
+            }
             app(DeliveryAnnouncementService::class)->sync($order);
         });
-
-        if (!empty($assignedBoxIds)) {
-            AuditService::log(
-                'delivery_assignment',
-                'created',
-                'DeliveryOrder',
-                $deliveryOrderId,
-                [],
-                [
-                    'assigned_box_ids' => $assignedBoxIds,
-                    'pick_session_id' => $sessionId,
-                ],
-                'Assign manual box ke delivery order'
-            );
-        }
 
         return [
             'assigned_box_ids' => $assignedBoxIds,
@@ -1456,6 +1458,25 @@ class DeliveryAssignController extends Controller
                     }
                 }
             }
+            if (!empty($assignedExistingBoxIds) || !empty($createdNewBoxIds)) {
+                AuditService::record(
+                    'delivery_assignment',
+                    'created',
+                    'DeliveryOrder',
+                    $deliveryOrderId,
+                    $userId,
+                    [],
+                    [
+                        'assigned_existing_box_ids' => $assignedExistingBoxIds,
+                        'created_new_box_ids' => $createdNewBoxIds,
+                        'boxes' => AuditService::boxSnapshot(array_merge($assignedExistingBoxIds, $createdNewBoxIds)),
+                        'pick_session_id' => $sessionId,
+                        'customer_name' => $order->customer_name,
+                        'overage_adjustments' => $overageAdjustments,
+                    ],
+                    'Assign manual stock + direct input box ke delivery order'
+                );
+            }
             app(DeliveryAnnouncementService::class)->sync($order);
             });
         } catch (\RuntimeException $e) {
@@ -1466,23 +1487,6 @@ class DeliveryAssignController extends Controller
                 : 'Terjadi kesalahan database saat melakukan assignment.';
 
             return response()->json(['message' => $message], 422);
-        }
-
-        if (!empty($assignedExistingBoxIds) || !empty($createdNewBoxIds)) {
-            AuditService::log(
-                'delivery_assignment',
-                'created',
-                'DeliveryOrder',
-                $deliveryOrderId,
-                [],
-                [
-                    'assigned_existing_box_ids' => $assignedExistingBoxIds,
-                    'created_new_box_ids' => $createdNewBoxIds,
-                    'pick_session_id' => $sessionId,
-                    'overage_adjustments' => $overageAdjustments,
-                ],
-                'Assign manual stock + direct input box ke delivery order'
-            );
         }
 
         return response()->json([

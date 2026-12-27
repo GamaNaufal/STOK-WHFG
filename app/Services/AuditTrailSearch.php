@@ -4,6 +4,7 @@ namespace App\Services;
 
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Collection;
 
 class AuditTrailSearch
 {
@@ -104,19 +105,40 @@ class AuditTrailSearch
     public function matchingKeys(string $term, object $state, bool $allowTrigram): Builder
     {
         $trigram = $allowTrigram && $state->trigram;
+        $compact = (bool) ($state->compact_search ?? false);
         $direct = $trigram && ($state->fts_keys ?? false) && mb_strlen(mb_strtolower($term)) >= 3
             && ! preg_match('/^(?:#|DO(?:\s+#?\s*|#\s*)|TRX-)[0-9]{1,18}$/iD', $term)
-            && ! str_contains($term, "\0") && ! str_contains($term, chr(31));
-        $keys = $this->indexedMatchingKeys($term, $trigram, (bool) ($state->references_index ?? false), $direct);
+            && ! str_contains($term, "\0") && ! str_contains($term, chr(31))
+            && (! $compact || ! preg_match('/[^\x20-\x7e]/', $term));
+        $keys = $this->indexedMatchingKeys($term, $trigram, (bool) ($state->references_index ?? false), $direct, $compact);
         if ($direct) {
-            $keys->unionAll(DB::table('audit_read_trigrams')->select('activity_key')->whereRaw('audit_read_trigrams MATCH ?', [$this->sqlitePhrase($term)])
-                ->whereRaw("LOWER(search_text) LIKE ? ESCAPE '!'", [$this->pattern($term)]));
+            // On LOWER(text) with the case-sensitive tokenizer, a quoted ASCII phrase is the literal LIKE substring.
+            $fts = $compact ? 'audit_read_search_fts' : 'audit_read_trigrams';
+            $keys->unionAll(DB::table($fts)->select('activity_key')->whereRaw("{$fts} MATCH ?", [$this->sqlitePhrase($term)])
+                ->when(! $compact, fn ($query) => $query->whereRaw("LOWER(search_text) LIKE ? ESCAPE '!'", [$this->pattern($term)])));
         }
 
         return DB::query()->fromSub($keys, 'matching_activity_keys')->select('activity_key')->distinct();
     }
 
-    private function indexedMatchingKeys(string $term, bool $trigram, bool $references, bool $skipDocuments): Builder
+    public function matchingAtoms(string $term, object $state, bool $allowTrigram): Collection
+    {
+        if (! $allowTrigram || ! ($state->search_atoms ?? false) || strlen($term) < 3
+            || preg_match('/[^\x20-\x7e]/', $term)
+            || preg_match('/^(?:#|DO(?:\s+#?\s*|#\s*)|TRX-)[0-9]{1,18}$/iD', $term)) {
+            return collect();
+        }
+        $sqlite = DB::getDriverName() === 'sqlite';
+        if (! $sqlite && ! self::mysqlTrigramSupported()) {
+            return collect();
+        }
+
+        return DB::table('audit_read_search_atoms')->where('activity_count', '>', 0)
+            ->whereRaw($sqlite ? "value LIKE ? ESCAPE '!'" : "JSON_SEARCH(LOWER(value), 'one', ?, '!') IS NOT NULL", [$this->pattern($term)])
+            ->get(['id', 'activity_count']);
+    }
+
+    private function indexedMatchingKeys(string $term, bool $trigram, bool $references, bool $skipDocuments, bool $compact): Builder
     {
         if (preg_match('/^#([0-9]{1,18})$/D', $term, $id)) {
             return DB::table('audit_read_members')->where('audit_id', (int) $id[1])->select('activity_key');
@@ -153,23 +175,32 @@ class AuditTrailSearch
         } elseif ($sqlite) {
             $normalized = mb_strtolower($term);
             if ($trigram && mb_strlen($normalized) >= 3) {
-                $documents->join('audit_read_trigrams', 'audit_read_trigrams.rowid', '=', 'document.audit_id')
-                    ->whereRaw('audit_read_trigrams MATCH ?', [$this->sqlitePhrase($term)]);
+                $fts = $compact ? 'audit_read_search_fts' : 'audit_read_trigrams';
+                $documents->join($fts, $fts.'.rowid', '=', 'document.audit_id')
+                    ->whereRaw("{$fts} MATCH ?", [$this->sqlitePhrase($term)]);
             }
             $documents->whereRaw("LOWER(document.search_text) LIKE ? ESCAPE '!'", [$pattern]);
         } else {
-            $documents->where(fn ($query) => $query
+            $exact = fn ($query) => $query
                 ->whereRaw("LOWER(document.search_description) LIKE ? ESCAPE '!'", [$pattern])
-                ->orWhereRaw("JSON_SEARCH(LOWER(document.search_text), 'one', ?, '!') IS NOT NULL", [$pattern]));
+                ->orWhereRaw("JSON_SEARCH(LOWER(document.search_text), 'one', ?, '!') IS NOT NULL", [$pattern]);
+            $documents->where($exact);
             $tokens = $trigram && ! preg_match('/[^\x20-\x7e]/', $term) && self::mysqlTrigramSupported()
                 ? array_keys($this->asciiTokens($term)) : [];
             if ($tokens !== []) {
                 // Use the trailing gram for candidates, often the numeric suffix of a part or box code.
                 // The original string predicate remains the final check, including punctuation.
                 $boolean = '+'.end($tokens);
-                $candidates = DB::table('audit_read_mysql_grams')->select('audit_id')->whereRaw('MATCH (terms) AGAINST (? IN BOOLEAN MODE)', [$boolean])
-                    ->unionAll(DB::table('audit_read_mysql_grams')->where('indexed', false)->select('audit_id'));
-                $documents->joinSub($candidates, 'text_candidates', 'text_candidates.audit_id', '=', 'document.audit_id');
+                $unindexed = DB::table('audit_read_mysql_grams')->where('indexed', false)->select('audit_id');
+                if ($compact) {
+                    $other = $documents->joinSub($unindexed, 'text_candidates', 'text_candidates.audit_id', '=', 'document.audit_id');
+                    $documents = DB::table('audit_read_mysql_grams as document')->select('document.activity_key')
+                        ->whereRaw('MATCH (terms) AGAINST (? IN BOOLEAN MODE)', [$boolean])->where($exact)->unionAll($other);
+                } else {
+                    $candidates = DB::table('audit_read_mysql_grams')->select('audit_id')->whereRaw('MATCH (terms) AGAINST (? IN BOOLEAN MODE)', [$boolean])
+                        ->unionAll($unindexed);
+                    $documents->joinSub($candidates, 'text_candidates', 'text_candidates.audit_id', '=', 'document.audit_id');
+                }
             }
             $fallback = DB::table('audit_read_members as document')->join('audit_logs', 'audit_logs.id', '=', 'document.audit_id')
                 ->where('document.search_legacy', true)->select('document.activity_key')

@@ -4,6 +4,7 @@
             <{{ $tableHeading ?? 'h6' }} id="auditTableLabel{{ $log->id }}-{{ $loop->index }}">{{ $table['title'] }}</{{ $tableHeading ?? 'h6' }}>
             <span>{{ number_format(count($table['rows'])) }} baris</span>
         </div>
+        @if(!empty($table['caption']))<p>{{ $table['caption'] }}</p>@endif
         <p class="audit-detail-table-hint">Geser tabel untuk melihat semua kolom.</p>
         <div class="table-responsive audit-detail-table-scroll" tabindex="0" role="region" aria-labelledby="auditTableLabel{{ $log->id }}-{{ $loop->index }}">
             <table class="table table-sm audit-detail-table mb-0">
@@ -11,7 +12,9 @@
                 <thead><tr>@foreach($table['columns'] as $column)<th scope="col">{{ $column }}</th>@endforeach</tr></thead>
                 <tbody>
                     @foreach($table['rows'] as $row)
-                        <tr>@foreach($row as $value)<td>{{ $value }}</td>@endforeach</tr>
+                        <tr class="{{ $table['styles'][$loop->index] ?? '' }}">
+                            @foreach($row as $value)<td @class(['audit-reason' => isset($table['styles']) && $loop->last])>{{ $value }}</td>@endforeach
+                        </tr>
                     @endforeach
                 </tbody>
             </table>

@@ -61,7 +61,13 @@ class PageLoadingPerformanceTest extends TestCase
             DB::enableQueryLog();
             DB::flushQueryLog();
             try {
-                $this->get(route($list))->assertOk()->assertSee('js/report-support.js?v=', false)->assertDontSee($other->name);
+                $page = $this->get(route($list))->assertOk()->assertSee('js/report-support.js?v=', false)->assertDontSee($other->name);
+                if ($list === 'audit.index') {
+                    $page->assertSee('data-report-support-on-open', false)
+                        ->assertSee('data-report-support-autoload', false)
+                        ->assertSee('audit-metrics--placeholder', false)
+                        ->assertDontSee('Seluruh aktivitas tercatat');
+                }
                 foreach (DB::getQueryLog() as $query) {
                     $sql = strtolower($query['query']);
                     $this->assertStringNotContainsString('total_actions', $sql);

@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\AuditLog;
+use App\Models\Box;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Request;
@@ -74,13 +75,22 @@ class AuditService
         }
     }
 
-    /**
-     * Log stock input creation
-     */
+    /** Read the exact participants at write time. Never resolve historical stock from the current pallet. */
+    public static function boxSnapshot(array $ids): array
+    {
+        return Box::whereIntegerInRaw('id', $ids)->orderBy('created_at')->orderBy('id')
+            ->get(['id', 'box_number', 'identity_cycle', 'part_number', 'pcs_quantity', 'created_at'])
+            ->map(fn ($box) => [
+                'box_id' => $box->id, 'box_number' => $box->box_number, 'identity_cycle' => $box->identity_cycle,
+                'part_number' => $box->part_number, 'pcs_quantity' => $box->pcs_quantity,
+                'stored_at' => $box->created_at?->toDateTimeString(),
+            ])->all();
+    }
+
     public static function logStockInput($stockInput, $action = 'created', $oldValues = [])
     {
         // Load relations
-        $stockInput->loadMissing('palletItem');
+        $stockInput->loadMissing(['palletItem', 'pallet']);
         
         // Get part numbers (dari array atau fallback ke single palletItem)
         $partNumbers = $stockInput->part_numbers ?? [];
@@ -91,6 +101,8 @@ class AuditService
         
         $newValues = [
             'pallet_id' => $stockInput->pallet_id,
+            'pallet_number' => $stockInput->pallet?->pallet_number,
+            'boxes' => self::boxSnapshot($stockInput->stockInputBoxes()->pluck('box_id')->all()),
             'part_numbers' => $partNumbers,
             'part_number' => $partNumberString,
             'pcs_quantity' => $stockInput->pcs_quantity,
@@ -148,7 +160,7 @@ class AuditService
      * Record the caller's immutable snapshot inside its inventory transaction.
      * Never reload box/location relations here: completion may already have vacated them.
      *
-     * @param array<int, array{box_id: int, box_number: string, identity_cycle: int, part_number: string, pcs_quantity: int, warehouse_location: ?string}> $boxDetails
+     * @param array<int, array<string, mixed>> $boxDetails
      */
     public static function logBatchStockWithdrawal($session, array $boxDetails, $action = 'completed', $description = null): AuditLog
     {
@@ -160,12 +172,18 @@ class AuditService
         $totalBox = count($boxDetails);
         $partNumbers = array_values(array_unique(array_column($boxDetails, 'part_number')));
         $partNumberString = implode(', ', $partNumbers);
+        $locations = array_unique(array_filter(array_column($boxDetails, 'warehouse_location')));
+        $session->loadMissing('order:id,customer_name');
 
         $newValues = [
             'session_id' => $session->id,
             'delivery_order_id' => $session->delivery_order_id,
+            'customer_name' => $session->order?->customer_name,
+            'started_at' => $session->started_at?->toDateTimeString(),
+            'status' => $action === 'completed' ? 'completed' : 'reversed',
             'total_pcs_quantity' => $totalPcs,
             'total_box_quantity' => $totalBox,
+            'warehouse_location' => $locations ? implode(', ', $locations) : null,
             'part_numbers' => $partNumbers,
             'part_number' => $partNumberString,
             'boxes' => $boxDetails,
@@ -215,7 +233,7 @@ class AuditService
     /**
      * Log delivery redo
      */
-    public static function logDeliveryRedo($sessionId, $description)
+    public static function logDeliveryRedo($sessionId, $description, array $details = [])
     {
         return self::record(
             'delivery_redo',
@@ -224,7 +242,7 @@ class AuditService
             $sessionId,
             Auth::id(),
             [],
-            [],
+            $details,
             $description
         );
     }

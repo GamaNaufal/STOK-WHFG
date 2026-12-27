@@ -61,8 +61,8 @@ class ExportStockAllocationService
                     if (! $pallet->location || ! $claim || $claim->master_location_id !== $pallet->master_location_id) {
                         throw ValidationException::withMessages(['allocation' => 'Reservasi lokasi pallet tidak sesuai. Periksa perencanaan sebelum menerima box.']);
                     }
-                    foreach ($boxes as $box) {
-                        $this->reserve($delivery, $pallet, $item, $box, $actor, $notice, automatic: true);
+                    foreach ($boxes as $index => $box) {
+                        $this->reserve($delivery, $pallet, $item, $box, $actor, $notice, automatic: true, position: $index + 1);
                         $allocated++;
                         $changed[$delivery->id] = $delivery;
                     }
@@ -117,8 +117,8 @@ class ExportStockAllocationService
 
                 $notice = app(ExportStockAllocationNoticeService::class)->preparation($plan, $actor);
                 foreach ($items as $item) {
-                    foreach ($selections[$item->id] as $box) {
-                        $this->reserve($delivery, $pallet, $item, $box, $actor, $notice, automatic: true);
+                    foreach ($selections[$item->id] as $index => $box) {
+                        $this->reserve($delivery, $pallet, $item, $box, $actor, $notice, automatic: true, position: $index + 1);
                         $allocated++;
                     }
                 }
@@ -230,7 +230,7 @@ class ExportStockAllocationService
         ExportFulfillmentBox::whereKey($requiredIds->all())->update(['picking_required' => true]);
     }
 
-    public function reserve(ExportDeliveryPlan $delivery, ExportPlannedPallet $pallet, ExportPlannedPalletItem $item, ExportStockBox $box, User $actor, ?ExportStockAllocationNotice $notice, bool $automatic = false, bool $manualReplacement = false): void
+    public function reserve(ExportDeliveryPlan $delivery, ExportPlannedPallet $pallet, ExportPlannedPalletItem $item, ExportStockBox $box, User $actor, ?ExportStockAllocationNotice $notice, bool $automatic = false, bool $manualReplacement = false, ?int $position = null): void
     {
         if (($box->state === 'stored' && (! $box->currentPallet || $box->currentPallet->retired_at || ! $box->stored_at || ! $box->stored_by))
             || ($box->state === 'received' && $box->current_pallet_id !== null)) {
@@ -259,6 +259,15 @@ class ExportStockAllocationService
         $box->increment('revision');
         AuditService::record('export_stock_reservation', 'reserved', 'ExportStockBox', $box->id, $actor->id,
             [], ['box_number' => $box->box_number, 'commitment_id' => $commitment->id,
+                'plan_code' => $delivery->plan_code, 'customer_name' => $delivery->customer_name,
+                'pallet_number' => $pallet->position, 'location_code' => $pallet->location_code,
+                'part_number' => $box->part_number, 'pcs_quantity' => $box->pcs_quantity,
+                'selection_mode' => $manualReplacement ? 'manual' : ($automatic ? 'automatic' : 'reservation'),
+                'automatic_stock_source' => $delivery->automaticStockSource(),
+                'delivery_deadline' => $delivery->delivery_deadline?->toDateString(),
+                'owner_customer_name' => $policy->ready() ? $box->customer_owner_label : null,
+                'identity_cycle' => $box->identity_cycle, 'required_pcs_per_box' => $item->pcs_per_box,
+                'required_boxes' => $item->box_quantity, 'allocation_position' => $position,
                 'delivery_id' => $delivery->id, 'planned_pallet_id' => $pallet->id,
                 'automatic_general_stock' => $automaticGeneralStock,
                 'allocation_notice_id' => $commitment->allocation_notice_id,

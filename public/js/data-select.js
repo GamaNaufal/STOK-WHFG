@@ -128,6 +128,7 @@
                 syncValue();
                 input.select();
                 render();
+                select.dispatchEvent(new Event('data-select:open', { bubbles: true }));
             }
         }
 

@@ -1,5 +1,143 @@
 # Audit performa STOK WHFG
 
+## Uji browser pada skema 41.965 aktivitas
+
+Fixture MySQL terpisah mengikuti empat angka pada referensi tampilan
+Audit Trail. Komposisi aktivitas lain, tingkat pengelompokan, isi snapshot,
+24 petugas, dan sebaran waktu 90 hari adalah asumsi simulasi.
+
+| Jenis | Aktivitas | Baris audit |
+|---|---:|---:|
+| Input stok | 1.093 | 1.093 |
+| Pengambilan stok | 623 | 1.246 |
+| Redo delivery | 0 | 0 |
+| Perubahan box | 18.000 | 18.000 |
+| Perubahan lokasi | 8.000 | 8.000 |
+| Assignment delivery | 6.249 | 6.249 |
+| Pindah pallet | 3.200 | 6.400 |
+| Hapus box atau pallet | 2.800 | 5.600 |
+| Penempatan ekspor | 2.000 | 4.000 |
+| **Total** | **41.965** | **50.588** |
+
+Sebanyak 8.623 aktivitas menggabungkan dua log per aktivitas. Seeder
+memverifikasi empat angka sumber sebelum membangun indeks, lalu memeriksa
+status `ready`, total aktivitas, total anggota, dan jurnal perubahan.
+Pengisian dan pemeriksaan indeks pada lab memerlukan sekitar 24,5 detik.
+
+Pada instance MySQL loopback khusus benchmark yang berjalan di port 43395,
+perintah berikut membuat schema sintetis baru dengan nama acak.
+
+```powershell
+php scripts/seed-audit-volume-fixture.php 43395
+```
+
+Chrome headless membuka rute Laravel di loopback dengan MySQL 8.4.3. Setiap
+skenario diuji lima kali per jalur secara bergantian dengan cache HTTP
+browser dinonaktifkan. Waktu halaman diambil saat tabel tersedia pada
+`DOMContentLoaded`. Klik ringkasan diukur dari klik hingga kartu tampil.
+
+| Skenario | Jalur sumber, median | Indeks siap, median | Sampel pertama berindeks |
+|---|---:|---:|---:|
+| Buka tab Audit Trail | 2.229 ms | 1.319 ms | 1.595 ms |
+| Buka tab dengan ringkasan langsung (`with_support=1`) | 3.293 ms | 2.238 ms | 2.216 ms |
+| Pencarian `AREA-STAGING`, 8.393 hasil | 4.344 ms | 799 ms | 843 ms |
+| Halaman terakhir, 840 | 2.378 ms | 1.140 ms | 1.131 ms |
+| Klik **Muat ringkasan aktivitas** | 1.820 ms | 1.777 ms | 1.777 ms |
+
+Pada mode berindeks, lima pembukaan tab berada pada rentang 1.186–1.595 ms.
+Median SQL daftar awal turun dari 1.076 ms ke 32 ms. Ringkasan masih
+dihitung dari histori pada kedua jalur, sehingga pembukaan dengan ringkasan
+langsung lebih lama daripada pembukaan tab biasa. Total, empat angka kartu,
+urutan ID, dan isi baris yang tampil sama di kedua mode. Hasil ini mengukur
+fixture lokal dan tidak mengukur latensi jaringan atau server operasional.
+
+Uji ini dilakukan saat ringkasan masih dipicu lewat tombol. Pada tampilan
+saat ini, Audit Trail menampilkan tempat kartu terlebih dahulu dan meminta
+ringkasan otomatis setelah halaman dan tabel tampil.
+
+## Pencarian JSON Audit Trail pada satu juta log
+
+- SQLite memakai trigram peka huruf pada teks hasil `LOWER()`. Untuk istilah
+  ASCII yang dapat dicetak, frasa trigram mengikuti pencarian substring
+  literal. Tabel FTS menyimpan kunci kegiatan, sehingga pembacaan hasil awal
+  menghindari salinan teks FTS dan lookup dokumen per kandidat.
+- MySQL menyimpan dokumen pembanding dan kunci kegiatan bersama baris
+  `FULLTEXT`. Kandidat tetap diperiksa dengan predikat JSON dan deskripsi
+  SQL yang sama. Nilai yang tidak tercakup indeks tetap diperiksa melalui
+  proyeksi atau snapshot sumber.
+- Indeks memilih maksimal 256 nilai yang berulang dari sampel awal backfill.
+  Kegiatan yang memuat nilai tersebut dicatat satu kali per nilai, dengan
+  total eksak dan urutan waktu yang tersimpan. Satu nilai yang cocok dapat
+  membaca total dan halaman langsung jika pencarian teks, petugas, box,
+  dan referensi tidak menambah kecocokan. Hasil gabungan memakai deduplikasi
+  kegiatan. Nilai di luar kamus tetap dapat dicari melalui indeks teks.
+- Pengurutan hasil membawa ID representatif dan waktu kegiatan. Kolom
+  ringkasan aktivitas dibaca untuk ID pada halaman yang ditampilkan.
+
+| SQLite, 1 juta log | Jumlah kegiatan cocok | Sumber asli | Indeks, pertama | Indeks, median |
+|---|---:|---:|---:|---:|
+| `QA-NEEDLE` | 102 | 22.030 ms | 572 ms | 12 ms |
+| `PART-43` | 12.500 | 18.501 ms | 63 ms | 8 ms |
+| `PART-4` | 125.000 | 23.832 ms | 448 ms | 203 ms |
+| `warehouse record` | 799.898 | 17.454 ms | 27 ms | 9 ms |
+| Kernel Laravel, `PART-43` | 12.500 | — | 784 ms | 210 ms |
+| Kernel Laravel, `warehouse record` | 799.898 | — | 233 ms | 227 ms |
+
+| MySQL 8.4.3, 1 juta log | Jumlah kegiatan cocok | Sumber asli | Indeks, pertama |
+|---|---:|---:|---:|
+| `QA-NEEDLE` | 102 | 61.155 ms | 171 ms |
+| `PART-43` | 12.500 | 56.090 ms | 109 ms |
+| `PART-4` | 125.000 | 61.770 ms | 151 ms |
+| `warehouse record` | 799.898 | 47.655 ms | 32 ms |
+| Kernel Laravel, `PART-43` | 12.500 | — | 414 ms |
+| Kernel Laravel, `warehouse record` | 799.898 | — | 140 ms |
+
+Pada kueri gabungan `PART-4`, rencana MySQL semula memakai indeks
+representatif untuk `COUNT(DISTINCT ...)`. Rentang primary key yang diawali
+ID nilai mempersingkat penghitungan eksak dari 22.461 ms ke 144 ms pada
+sampel pertama SQL. Sampel layanan MySQL selain `QA-NEEDLE` diambil dari
+proses PHP baca saja setelah perbaikan indeks tersebut. Pengisian indeks
+MySQL pada fixture satu juta log memerlukan 432 detik.
+
+Total, ID terurut, jumlah anggota, dan jumlah box pada halaman yang diambil
+cocok dengan sumber. Putaran SQLite sebelum daftar nilai berulang mencatat
+akses pertama 4.195 ms untuk `PART-43` dan 8.510 ms untuk `warehouse record`
+pada fixture yang sama. Pengisian indeks akhir SQLite memerlukan 194 detik
+dan ukuran file gabungan histori dan indeks mencapai sekitar 1,27 GB.
+
+Regresi mencakup 122 tes dan 2.127 assertion, termasuk ekspor Excel. Uji
+MySQL terpisah mencocokkan 27 hasil halaman sebelum perubahan anggota grup,
+saat jurnal menunggu penyegaran, dan setelah penyegaran.
+
+Sampel pertama adalah eksekusi pertama setiap skenario dalam proses pengukuran.
+Cache OS dan buffer pool mengikuti kondisi host lab. Skenario HTTP
+mencakup kernel dan render Blade. Tiga sampel indeks dibandingkan dengan satu
+eksekusi sumber untuk setiap filter, termasuk kecocokan hasil kernel dengan
+skenario layanan yang memakai filter sama.
+
+Penerapan memakai migration `2026_12_24_000004_compact_audit_search_index`
+dan `2026_12_24_000005_index_repeated_audit_search_values` setelah migration
+indeks baca sebelumnya. Aktifkan kode rilis pada proses web dan worker,
+lalu gunakan `--rebuild` untuk mengisi bentuk indeks baru.
+Jurnal perubahan dan jalur sumber menjaga ketepatan hasil selama pemrosesan.
+Jalur kamus tersedia pada SQLite 3.47 atau lebih baru dengan FTS5 dan
+MySQL 8.0.21 atau lebih baru dengan indeks InnoDB `FULLTEXT` aktif. SQLite
+3.47 menambahkan opsi penyimpanan kolom `UNINDEXED` pada FTS5 contentless.
+[Catatan rilis SQLite 3.47](https://www.sqlite.org/releaselog/3_47_0.html)
+
+```powershell
+php artisan migrate --path=database/migrations/2026_12_24_000004_compact_audit_search_index.php
+php artisan migrate --path=database/migrations/2026_12_24_000005_index_repeated_audit_search_values.php
+php artisan audit:refresh-read-index --rebuild -v
+```
+
+Benchmark SQLite berikut memakai fixture sintetis baru.
+
+```powershell
+$env:WHFG_PERF_CASES = 'json,common,dense,multi,http-common,http-dense'
+php scripts/benchmark-audit-index.php 1000000 3 sqlite
+```
+
 ## Indeks baca Audit Trail, 24 Desember 2026
 
 Jalur daftar dan detail memakai indeks baca yang dibentuk dari aturan grup

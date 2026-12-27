@@ -67,7 +67,7 @@ class AuditBoxEditFilterTest extends TestCase
             ->assertSee('1 aktivitas sesuai filter')
             ->assertSee(route('audit.export', $datedFilters));
         $this->getJson(route('audit.support', ['component' => 'summary'] + $datedFilters))->assertOk()
-            ->assertJsonPath('html', fn ($html) => str_contains($html, '<dd><strong>2</strong><span>Seluruh aktivitas tercatat</span></dd>')
-                && str_contains($html, '<dd><strong>1</strong><span>Stok masuk</span></dd>'));
+            ->assertJsonPath('html', fn ($html) => str_contains($html, '<dd><strong>1</strong><span>Sesuai filter aktif</span></dd>')
+                && str_contains($html, '<dd><strong>0</strong><span>Stok masuk</span></dd>'));
     }
 }

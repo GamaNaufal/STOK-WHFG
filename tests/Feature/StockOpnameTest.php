@@ -89,13 +89,15 @@ class StockOpnameTest extends TestCase
         foreach (['domestic' => ['stock-opname', $local, $export], 'export' => ['export.stock-opname', $export, $local]] as $scope => [$base, $sameScope, $otherScope]) {
             $session = $this->start($scope);
             $url = route($base.'.scan', $session);
-            $this->get(route($base.'.show', $session))->assertOk()->assertSee('Tempel Daftar ID');
+            $this->get(route($base.'.show', $session))->assertOk()->assertSee('Tempel Daftar ID')
+                ->assertSee('data-duplicate="'.asset('audio/Duplikat.mp3').'"', false);
             $entries = array_map(fn ($number) => ['box_number' => $number, 'request_token' => (string) Str::uuid()],
                 [$sameScope->box_number, $otherScope->box_number, 'salah', $sameScope->box_number]);
 
             for ($attempt = 0; $attempt < 2; $attempt++) {
                 $this->postJson($url, ['scans' => $entries, 'tab' => 'ng'])->assertOk()
-                    ->assertJsonPath('outcome', 'duplicate')->assertJsonPath('batch_ng', 2)->assertJsonPath('summary.scans', 4)
+                    ->assertJsonPath('outcome', 'duplicate')->assertJsonPath('batch_ng', 2)
+                    ->assertJsonPath('batch_duplicates', 1)->assertJsonPath('summary.scans', 4)
                     ->assertJsonPath('summary.found', 1)->assertJsonPath('summary.ng', 2);
             }
             $this->assertSame(['ok', 'ng', 'ng', 'duplicate'], $session->scans()->orderBy('id')->pluck('outcome')->all());
@@ -110,7 +112,11 @@ class StockOpnameTest extends TestCase
             $this->postJson($url, ['scans' => [
                 ['box_number' => $sameScope->box_number, 'request_token' => (string) Str::uuid()],
             ]])->assertOk()->assertJsonPath('outcome', 'duplicate')->assertJsonPath('batch_ng', 0)
-                ->assertJsonPath('summary.ng', 2);
+                ->assertJsonPath('batch_duplicates', 1)->assertJsonPath('summary.ng', 2);
+
+            $this->postJson($url, ['scans' => [$entries[3], $entries[0]]])->assertOk()
+                ->assertJsonPath('outcome', 'ok')->assertJsonPath('batch_duplicates', 1)
+                ->assertJsonPath('summary.duplicates', 2)->assertJsonPath('summary.scans', 5);
 
             $this->actingAs(User::factory()->create(['role' => 'supervisi']));
             $this->get(route($base.'.show', $session))->assertOk()->assertDontSee('Tempel Daftar ID');

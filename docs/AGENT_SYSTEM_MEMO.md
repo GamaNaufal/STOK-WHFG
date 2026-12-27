@@ -1,6 +1,12 @@
 # Memo Sistem STOK WHFG untuk Agent
 
-Terakhir diverifikasi dari source code: 24 Desember 2026 (pembaruan inkremental).
+Terakhir diverifikasi dari source code: 28 Desember 2026 (pembaruan inkremental).
+
+**Audit Trail dan bukti pengambilan stok, 25 Desember 2026**
+
+Audit Trail menggunakan lingkup Lokal, Ekspor dan Umum, delapan proses,
+serta pilihan Aksi sesuai proses. Lihat bagian 18 untuk aturan penilaian
+FIFO, pembacaan histori lama, dan perbedaan jumlah aktivitas dengan baris Excel.
 
 **Jeda dan lanjut Stock Opname Lokal dan Ekspor, 24 Desember 2026**
 
@@ -39,10 +45,10 @@ Terakhir diverifikasi dari source code: 24 Desember 2026 (pembaruan inkremental)
   mengirimnya berurutan bersama scan satuan. Tiap kelompok tersimpan dalam
   satu transaksi dengan token per ID yang dipakai kembali saat retry. Hasil
   OK, NG dan duplikat serta petugas dicatat per ID seperti scan satuan.
-- Setelah seluruh daftar tersimpan, panel menampilkan jumlah ID dan hasil NG.
-  Suara diputar satu kali per daftar. Satu ID NG di kelompok mana pun memicu
-  suara NG, dan daftar tanpa hasil NG memicu suara OK. Duplikat tetap dihitung
-  sesuai hasil scan biasa. Retry mempertahankan hasil kelompok sebelumnya.
+- Sejak 28 Desember 2026 panel menampilkan jumlah ID, NG dan duplikat setelah
+  seluruh daftar tersimpan. Suara diputar satu kali per daftar. NG didahulukan,
+  lalu Duplikat, lalu OK. Antrean menjumlahkan `batch_ng` dan `batch_duplicates`
+  dari setiap kelompok dalam daftar yang sama, termasuk saat kirim ulang.
 - Verifikasi mencakup 22 tes Stock Opname di SQLite, 193 tes frontend dan
   build Vite. Chrome headless dengan halaman hasil render dan respons
   sintetis memeriksa 53 ID, keyboard, validasi, dan fokus scanner pada
@@ -1854,7 +1860,7 @@ Stock Opname Lokal / Ekspor 4 November 2026:
   history, tab belum terscan/NG/sesuai/perubahan/semua scan/semua box dan
   pagination memakai scope server. Audit start/complete wajib dalam transaksi.
 - UI mengikuti apple-design dan DESIGN_PREFERENCES: fokus scanner stabil,
-  indikator OK/NG/duplikat dengan teks, audio OK.mp3/NG.mp3 melalui ScanFeedback,
+  indikator OK/NG/duplikat dengan teks dan suara masing-masing melalui ScanFeedback,
   antrean scan serial + retry token sama, AJAX rincian, konfirmasi sebelum
   selesai. Antrean belum terkirim ditampilkan dan menahan refresh/selesai;
   beforeunload memperingatkan bila ada scan belum tersimpan.
@@ -3933,6 +3939,35 @@ File utama:
 
 ### 18. Laporan dan audit
 
+Verifikasi 25 Desember 2026. `AuditCatalog` memetakan tipe, aksi dan model ke
+lingkup serta proses. Parameter `scope`, `process`, `event` dipakai bersama
+pencarian, tanggal dan petugas. Tautan lama dengan `type`, `action` dan
+`quick_filter` tetap didukung. Ringkasan menerapkan seluruh filter dan menghitung
+kegiatan setelah pengelompokan. Pengeluaran dan pengembalian terpisah.
+Excel mempertahankan nomor catatan audit dan dapat menghasilkan beberapa
+baris untuk satu aktivitas atau satu catatan dengan banyak box. Hitung nilai
+unik kolom `ID aktivitas` untuk jumlah kegiatan atau `Nomor audit` untuk jumlah catatan.
+
+- Saat picking Lokal dimulai, `DeliveryPickingPlanner` dan `PickingEvidence`
+  mencatat keputusan dari kandidat yang dikunci, kebutuhan per part, jumlah
+  kandidat, box terpilih dan pembanding. Box alokasi DO didahulukan, disusul
+  stok bebas. Masing-masing diurutkan menurut `boxes.created_at` lalu ID.
+  Kombinasi box utuh harus memenuhi kebutuhan PCS secara tepat. Urutan
+  scan final dapat berbeda dari urutan pemilihan.
+- `AuditPickingReview` memeriksa ulang keputusan dari catatan awal sesi
+  dan mencocokkannya dengan `stock_withdrawal.completed` berdasarkan identitas,
+  siklus, part, tanggal dan jumlah. Rincian pengeluaran menyimpan pallet,
+  lokasi, waktu dan petugas scan. Redo menampilkan tujuan pengembalian aktual.
+- Ekspor menggunakan `first_received_at`. Catatan reservasi memuat sumber
+  stok, part, PCS per box, tujuan dan cara pemilihan. Penyelesaian RD
+  membandingkan kebutuhan dan realisasi per part. Tanggal box terpilih saja
+  belum membuktikan kepatuhan FIFO tanpa kandidat pembanding saat alokasi.
+- `AuditLogPresenter` dan ekspor membaca data yang tersimpan saat kejadian.
+  Histori asli tidak ditulis ulang. Jangan mengisi tanggal FIFO yang hilang
+  dari stok saat ini atau dari nomor box yang mungkin telah dipakai ulang.
+  Rincian lama yang tidak cukup untuk menilai FIFO diberi penjelasan.
+  Tautan hasil scan opname yang selesai mengikuti izin halaman opname.
+
 Verifikasi 24 Desember 2026. Audit Trail dapat memakai indeks baca yang
 dihitung ulang dari histori asli. Daftar mempertahankan jumlah aktivitas dan
 nomor halaman. Selama indeks belum siap atau masih menerima perubahan,
@@ -3940,6 +3975,11 @@ daftar dan rincian kembali ke sumber asli agar hasil tetap akurat. Pengisian
 awal dijalankan dengan `audit:refresh-read-index --build`, lalu scheduler
 melanjutkan penyegaran. Jalur ekspor tetap membaca histori asli. Lihat
 [pengukuran dan rollout](performance/audit.md#indeks-baca-audit-trail-24-desember-2026).
+
+Pencarian JSON memakai indeks teks ringkas dan daftar kegiatan per nilai
+berulang pada versi database yang mendukungnya. Keanggotaan dan total daftar
+tersebut diperbarui dalam transaksi proyeksi yang sama. Isi ekspor diverifikasi
+melalui jalur sumber. Lihat [benchmark satu juta log dan migration](performance/audit.md#pencarian-json-audit-trail-pada-satu-juta-log).
 
 Verifikasi performa 22 Desember 2026. Daftar Audit Trail menampilkan ringkasan
 aktivitas dan membuka snapshot di halaman detail berizin. Laporan Pengiriman
@@ -3985,8 +4025,14 @@ File utama:
 - `app/Exports/OperationalDashboardExport.php`
 - `app/Services/AuditService.php`
 
-## Audio Scan (diverifikasi 13 Oktober 2026)
+## Audio Scan (diverifikasi 28 Desember 2026)
 
+- Stock Opname Lokal dan Ekspor menyiapkan `public/audio/Duplikat.mp3` melalui
+  `data-duplicate` di `resources/views/stock-opname/show.blade.php`. Hasil scan
+  `duplicate` memutar Duplikat dengan penguatan 1× karena volume file sudah
+  tinggi. OK dan NG tetap memakai penguatan 2×. Ketiganya melewati kompresor
+  yang sama. Pemilihan teks dan suara mengikuti `resources/js/stock-opname/feedback.mjs`.
+  Halaman scan lain hanya menyiapkan OK dan NG.
 - Stock Input, Picking Verification, dan Scan Final Delivery menggunakan pemutar bersama `public/js/scan-feedback.js`, dimuat melalui `resources/views/shared/partials/scan-feedback.blade.php`.
 - Audio berasal dari `public/audio/OK.mp3` untuk input/scan berhasil dan `public/audio/NG.mp3` untuk input/scan gagal. File disertakan dalam repository dan diakses melalui URL `asset()`, sehingga deployment tidak bergantung pada folder Downloads komputer development.
 - Stock Input memutar OK setelah server menerima ID Box atau nomor part; seluruh pemanggilan suara error sebelumnya memakai NG. Pesan sedang memproses tidak memutar OK.

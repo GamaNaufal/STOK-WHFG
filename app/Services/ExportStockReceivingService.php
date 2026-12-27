@@ -133,7 +133,7 @@ class ExportStockReceivingService
         });
     }
 
-    private function placeValidated(int $boxId, array $data, User $actor, array $reusableLocations, bool $allowExpiredReturn, ?string $activityReference = null, array &$stockedParts = [], bool $receiptOnly = false, bool $batchMove = false, bool $queuedReturn = false): ExportStockBox
+    private function placeValidated(int $boxId, array $data, User $actor, array $reusableLocations, bool $allowExpiredReturn, ?string $activityReference = null, array &$stockedParts = [], bool $receiptOnly = false, ?array $batchMove = null, bool $queuedReturn = false): ExportStockBox
     {
         return app(ExportInventoryService::class)->transaction(function () use ($boxId, $data, $actor, $reusableLocations, $allowExpiredReturn, $activityReference, &$stockedParts, $receiptOnly, $batchMove, $queuedReturn) {
             $locationId = ! empty($data['location_id']) ? (int) $data['location_id'] : null;
@@ -290,19 +290,21 @@ class ExportStockReceivingService
                 }
             }
             app(ExportPickingService::class)->requireForSource($target->id);
-            $audit = $box->only(['current_pallet_id', 'state', 'revision']) + [
+            $audit = $box->only(['current_pallet_id', 'state', 'revision', 'part_number', 'pcs_quantity', 'identity_cycle']) + [
+                    'from_pallet' => $source?->number, 'to_pallet' => $target->number,
                     'box_number' => $box->box_number, 'from_location' => $source?->location_code,
                     'to_location' => $location->code, 'fulfillment_id' => $commitment?->id,
                     'first_received_at' => $box->first_received_at->toDateTimeString(), 'pallet_box_limit' => $target->spareBoxLimit(),
             ];
             if ($activityReference !== null) {
-                $audit += ['activity_reference' => $activityReference] + $box->only(['part_number', 'pcs_quantity']);
+                $audit['activity_reference'] = $activityReference;
             }
             if ($batchMove) {
                 StockBoxMoveBatch::recordMove('ExportStockBox', $box->id, [
                     'number' => $box->box_number, 'part' => $box->part_number, 'pcs' => $box->pcs_quantity,
+                    'source_released' => $source->retired_at !== null,
                     'source' => ['label' => $source->number, 'location' => $source->location_code],
-                ], ['label' => $target->number, 'location' => $target->location_code], $activityReference, $actor);
+                ], ['label' => $target->number, 'location' => $target->location_code] + $batchMove, $activityReference, $actor);
             } else {
                 AuditService::record('export_stock_placement', 'placed', 'ExportStockBox', $box->id, $actor->id,
                     $before, $audit, 'Penempatan fisik box ekspor dikonfirmasi.');
@@ -332,11 +334,12 @@ class ExportStockReceivingService
     }
 
     /** Move physically stored spare boxes after the admin review is revalidated under the inventory mutex. */
-    public function moveStoredBatch(array $rows, int $targetId, string $reference, User $actor): void
+    public function moveStoredBatch(array $rows, array $destination, string $reference, User $actor): void
     {
+        $destination['after_count'] = $destination['count'] + count($rows);
         foreach ($rows as $row) {
-            $this->placeValidated($row['id'], ['revision' => $row['version'], 'pallet_id' => $targetId,
-                'request_token' => (string) Str::uuid()], $actor, [], false, $reference, receiptOnly: true, batchMove: true);
+            $this->placeValidated($row['id'], ['revision' => $row['version'], 'pallet_id' => $destination['id'],
+                'request_token' => (string) Str::uuid()], $actor, [], false, $reference, receiptOnly: true, batchMove: $destination);
         }
     }
 

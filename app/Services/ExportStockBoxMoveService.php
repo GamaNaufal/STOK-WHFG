@@ -61,7 +61,7 @@ class ExportStockBoxMoveService
 
     public function move(array $rows, array $destination, string $reference, User $actor): void
     {
-        $this->receiving->moveStoredBatch($rows, $destination['id'], $reference, $actor);
+        $this->receiving->moveStoredBatch($rows, $destination, $reference, $actor);
     }
 
     private function boxReason(ExportStockBox $box): ?string

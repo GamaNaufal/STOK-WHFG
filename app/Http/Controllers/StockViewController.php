@@ -1206,6 +1206,7 @@ class StockViewController extends Controller
             }
 
             $oldValues = [
+                'box_number' => $box->box_number, 'identity_cycle' => $box->identity_cycle,
                 'part_number' => $box->part_number,
                 'pcs_quantity' => (int) $box->pcs_quantity,
                 'stored_at' => optional($box->created_at)->format('Y-m-d H:i:s'),
@@ -1227,6 +1228,7 @@ class StockViewController extends Controller
             $this->syncStockInputHeadersForBox((int) $box->id);
 
             $newValues = [
+                'box_number' => $box->box_number, 'identity_cycle' => $box->identity_cycle,
                 'part_number' => $box->part_number,
                 'pcs_quantity' => (int) $box->pcs_quantity,
                 'stored_at' => optional($box->created_at)->format('Y-m-d H:i:s'),

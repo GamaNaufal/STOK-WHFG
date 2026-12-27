@@ -72,6 +72,7 @@ class ExportNotFullService
                 ? $this->supplement($pallet, $item, $pcs)
                 : null;
             $snapshot = [
+                'plan_code' => $delivery->plan_code,
                 'pallet_number' => $pallet->position, 'location_id' => (int) $pallet->master_location_id,
                 'location_code' => $pallet->location_code, 'customer_name' => $delivery->customer_name,
                 'customer_id' => app(ExportCustomerStockPolicy::class)->customerId($delivery),

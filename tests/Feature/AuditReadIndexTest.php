@@ -71,6 +71,41 @@ class AuditReadIndexTest extends TestCase
         $this->assertDatabaseCount('audit_read_dirty', 0);
     }
 
+    public function test_repeated_values_count_activities_once_and_follow_member_changes(): void
+    {
+        $actor = User::factory()->create(['name' => 'Operator Gudang']);
+        $pairs = [];
+        foreach (range(1, 4) as $group) {
+            $batch = 'atom-batch-'.$group;
+            $pairs[] = $this->record('other', 'box_deleted_by_stock_view', '2026-10-02 12:00:00', [
+                'batch_reference' => $batch, 'part_number' => 'Shared %_ Label', 'reason' => 'Shared Audit Detail',
+            ]);
+            $this->record('other', 'pallet_deleted_by_stock_view', '2026-10-03 12:00:00', [
+                'batch_reference' => $batch, 'part_number' => 'Shared %_ Label', 'reason' => 'Shared Audit Detail',
+            ]);
+        }
+        $live = $this->record('other', 'updated', null, ['reason' => 'Ékspor "uniquely"'], user: $actor->id);
+        $exports = ['q' => 'shared %_ label', 'action' => 'pallet_deleted_by_stock_view'];
+        $activity = app(AuditTrailActivities::class);
+        $before = $activity->exportQuery($exports)->orderBy('id')->pluck('id')->all();
+        $this->build(50);
+
+        if (DB::table('audit_read_state')->first()->search_atoms ?? false) {
+            $label = DB::getDriverName() === 'sqlite' ? 'shared %_ label' : '["Shared %_ Label"]';
+            $this->assertDatabaseHas('audit_read_search_atoms', ['value' => $label, 'activity_count' => 4]);
+        }
+        $this->assertSame($before, $activity->exportQuery($exports)->orderBy('id')->pluck('id')->all());
+        $filters = [['q' => 'shared %_ label'], ['q' => 'shared'], $exports, ['q' => 'labelshared'], ['q' => 'uniquely"']];
+        $this->compare($filters, [1, 2, 3], 2);
+
+        $actor->update(['name' => 'Shared %_ Label']);
+        DB::table('audit_logs')->where('id', $pairs[0])->delete();
+        DB::table('audit_logs')->where('id', $pairs[1])->update(['new_values' => '{"reason":"new shared detail"}']);
+        $this->assertSame(2, app(AuditReadIndexer::class)->refresh(50));
+        $this->compare($filters, [1, 2, 3], 2);
+        $this->assertDatabaseHas('audit_logs', ['id' => $live]);
+    }
+
     public function test_dirty_raw_writes_fall_back_then_refresh_with_moving_groups_and_new_headers(): void
     {
         $first = $this->record('expired_box', 'sent_qa', '2026-10-01 12:00:00', ['id' => 71]);
@@ -108,11 +143,11 @@ class AuditReadIndexTest extends TestCase
         }
     }
 
-    private function build(): void
+    private function build(int $batch = 2): void
     {
         $indexer = app(AuditReadIndexer::class);
         $indexer->begin();
-        while ($indexer->buildBatch(2) > 0) {
+        while ($indexer->buildBatch($batch) > 0) {
         }
         $this->assertDatabaseHas('audit_read_state', ['phase' => 'ready']);
         $this->assertDatabaseCount('audit_read_dirty', 0);

@@ -128,6 +128,8 @@
 </div>
 @endsection
 @section('scripts')
-<script src="{{ asset('js/scan-feedback.js') }}?v={{ filemtime(public_path('js/scan-feedback.js')) }}" data-ok="{{ asset('audio/OK.mp3') }}" data-ng="{{ asset('audio/NG.mp3') }}"></script>
+<script src="{{ asset('js/scan-feedback.js') }}?v={{ filemtime(public_path('js/scan-feedback.js')) }}"
+    data-ok="{{ asset('audio/OK.mp3') }}" data-ng="{{ asset('audio/NG.mp3') }}"
+    data-duplicate="{{ asset('audio/Duplikat.mp3') }}"></script>
 @vite('resources/js/stock-opname.js')
 @endsection

@@ -56,6 +56,10 @@ config(['database.default' => 'audit_index_fixture', 'database.connections.audit
     'cache.default' => 'array', 'session.driver' => 'array', 'logging.default' => 'null']);
 Artisan::call('migrate', ['--force' => true]);
 $migration = require __DIR__.'/../database/migrations/2026_12_24_000003_create_audit_read_index.php';
+$compactMigration = require __DIR__.'/../database/migrations/2026_12_24_000004_compact_audit_search_index.php';
+$atomsMigration = require __DIR__.'/../database/migrations/2026_12_24_000005_index_repeated_audit_search_values.php';
+$atomsMigration->down();
+$compactMigration->down();
 $migration->down();
 $admin = User::factory()->create(['role' => 'admin']);
 if ($engine === 'sqlite') {
@@ -84,20 +88,28 @@ if ($engine === 'sqlite') {
         DB::statement($index->sql);
     }
 } else {
-    DB::statement(<<<'SQL'
+    for ($offset = 0; $offset < $rows; $offset += 50000) {
+        DB::statement(<<<'SQL'
         INSERT INTO audit_logs (id, type, action, model, model_id, user_id, created_at, new_values, old_values, description)
-        WITH RECURSIVE digits(n) AS (SELECT 0 UNION ALL SELECT n + 1 FROM digits WHERE n < 999),
-        ids AS (SELECT 1 + top.n * 1000000 + mid.n * 1000 + low.n AS id FROM digits top JOIN digits mid JOIN digits low WHERE top.n < ?),
+        WITH RECURSIVE digits(n) AS (SELECT 0 UNION ALL SELECT n + 1 FROM digits WHERE n < 499),
+        ids AS (SELECT ? + 1 + high.n * 100 + low.n AS id FROM digits high JOIN digits low ON low.n < 100),
         source AS (SELECT id, IF(MOD(id,10)<2,'other','stock_input') AS type, IF(MOD(id,10)<2,'box_deleted_by_stock_view','created') AS action,
             DATE_ADD(TIMESTAMP('2025-01-01'), INTERVAL MOD(FLOOR(id/5),8760) HOUR) AS activity_at,
             IF(MOD(id,10)<2, CONCAT('{"batch_reference":"batch-',FLOOR(id/10),'","boxes":[{"box_number":"BOX-',LPAD(id,9,'0'),'","part_number":"PART-',MOD(id,80),'"}]}'),
             CONCAT('{"box_number":"BOX-',LPAD(id,9,'0'),'","part_number":"PART-',MOD(id,80),'","warehouse_location":"AREA-',MOD(id,40),
               '","reason":"',IF(MOD(id,7919)=0,'QA-NEEDLE','warehouse record'),'"}')) AS snapshot FROM ids WHERE id <= ?)
-        SELECT id, type, action, IF(type='other','Box','StockInput'), id, ?, activity_at, snapshot, snapshot, 'Synthetic history' FROM source
-        SQL, [(int) ceil($rows / 1000000), $rows, $admin->id]);
+        SELECT id, type, action, IF(type='other','Box','StockInput'), id, ?, activity_at, snapshot, snapshot, 'Synthetic history' FROM source ORDER BY id
+        SQL, [$offset, $rows, $admin->id]);
+    }
 }
 
 $migration->up();
+if (getenv('WHFG_PERF_COMPACT_SEARCH') !== '0') {
+    $compactMigration->up();
+    if (getenv('WHFG_PERF_SEARCH_ATOMS') !== '0') {
+        $atomsMigration->up();
+    }
+}
 $indexer = app(AuditReadIndexer::class);
 $started = hrtime(true);
 $indexer->begin();
@@ -110,8 +122,10 @@ if ($engine === 'sqlite') {
     DB::statement('PRAGMA journal_mode = DELETE');
     DB::statement('PRAGMA synchronous = NORMAL');
 }
+$state = DB::table('audit_read_state')->first();
 echo json_encode(['database' => $engine, 'rows' => $rows, 'build_ms' => round((hrtime(true) - $started) / 1e6, 2),
-    'database_bytes' => isset($file) ? filesize($file) : null, 'trigram' => (bool) DB::table('audit_read_state')->value('trigram')], JSON_THROW_ON_ERROR).PHP_EOL;
+    'database_bytes' => isset($file) ? filesize($file) : null, 'trigram' => (bool) $state->trigram,
+    'compact_search' => (bool) ($state->compact_search ?? false), 'search_atoms' => (bool) ($state->search_atoms ?? false)], JSON_THROW_ON_ERROR).PHP_EOL;
 
 $cases = array_filter(explode(',', getenv('WHFG_PERF_CASES') ?: ''));
 $explain = array_filter(explode(',', getenv('WHFG_PERF_EXPLAIN') ?: ''));
@@ -130,7 +144,9 @@ DB::listen(function ($query) use (&$queries, &$sqlMs, &$plans) {
 $paths = ['first' => [], 'deep' => ['page' => max(1, (int) floor($rows * .84 / 50))],
     'day' => ['start_date' => '2025-04-12', 'end_date' => '2025-04-12'],
     'json' => ['q' => 'QA-NEEDLE'], 'missing' => ['q' => 'NO-SUCH-REFERENCE'], 'common' => ['q' => 'PART-43'],
-    'numeric' => ['q' => substr(sprintf('%09d', $rows - 1), -7)], 'http' => []];
+    'dense' => ['q' => 'warehouse record'], 'multi' => ['q' => 'PART-4'],
+    'numeric' => ['q' => substr(sprintf('%09d', $rows - 1), -7)],
+    'http' => [], 'http-common' => ['q' => 'PART-43'], 'http-dense' => ['q' => 'warehouse record']];
 $median = static function (array $measurements): ?float {
     if ($measurements === []) {
         return null;
@@ -140,12 +156,17 @@ $median = static function (array $measurements): ?float {
 
     return round(($measurements[$middle] + $measurements[intdiv(count($measurements) - 1, 2)]) / 2, 2);
 };
+$sourceSignatures = [];
 foreach ($paths as $case => $input) {
     if ($cases !== [] && ! in_array($case, $cases, true)) {
         continue;
     }
-    $comparison = null;
-    foreach ([false, true] as $indexed) {
+    $signatureKey = json_encode($input, JSON_THROW_ON_ERROR);
+    $comparison = $sourceSignatures[$signatureKey] ?? null;
+    foreach ([true, false] as $indexed) {
+        if (! $indexed && isset($sourceSignatures[$signatureKey]) && str_starts_with($case, 'http-')) {
+            continue;
+        }
         config(['app.audit_read_index' => $indexed]);
         $times = $databaseTimes = [];
         $peak = 0;
@@ -156,9 +177,9 @@ foreach ($paths as $case => $input) {
             memory_reset_peak_usage();
             $memory = memory_get_usage();
             $begin = hrtime(true);
-            if ($case === 'http') {
+            if (str_starts_with($case, 'http')) {
                 Auth::setUser($admin);
-                $request = Request::create('/audit-trail');
+                $request = Request::create('/audit-trail', 'GET', $input);
                 $response = $kernel->handle($request);
                 if ($response->getStatusCode() !== 200) {
                     throw new RuntimeException('Unexpected response '.$response->getStatusCode());
@@ -175,6 +196,9 @@ foreach ($paths as $case => $input) {
             $comparison ??= $signature;
             if ($comparison !== $signature) {
                 throw new RuntimeException('Audit history mismatch for '.$case);
+            }
+            if (! $indexed) {
+                $sourceSignatures[$signatureKey] = $signature;
             }
         }
         echo json_encode(['scenario' => $case, 'indexed' => $indexed, 'samples' => count($times), 'first_ms' => round($times[0], 2),

@@ -81,8 +81,10 @@ class StockBoxMoveBatch
     public static function recordMove(string $model, int $id, array $row, array $destination, string $reference, User $actor): void
     {
         AuditService::record('box_pallet_moved', 'box_moved_batch', $model, $id, $actor->id,
-            ['from_pallet' => $row['source']['label'], 'from_location' => $row['source']['location']],
+            ['from_pallet' => $row['source']['label'], 'from_location' => $row['source']['location'],
+                'target_box_count' => $destination['count']],
             ['box_number' => $row['number'], 'part_number' => $row['part'], 'pcs_quantity' => $row['pcs'],
+                'target_box_count' => $destination['after_count'], 'source_released' => $row['source_released'],
                 'to_pallet' => $destination['label'], 'to_location' => $destination['location'], 'activity_reference' => $reference],
             'Box '.$row['number'].' dipindahkan dari '.$row['source']['label'].' ke '.$destination['label'].'.');
     }

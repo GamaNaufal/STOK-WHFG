@@ -39,7 +39,7 @@ final class DeliveryPickingPlanner
                 $pool = $stock->get($part, collect());
                 $candidates = $pool->get($order->id, collect())->concat($pool->get(0, collect()))
                     ->reject(fn (Box $box) => isset($used[$box->id]));
-                [$boxes, $qty] = $this->selectBoxes($candidates, $required);
+                [$boxes, $qty] = self::selectBoxes($candidates, $required);
                 foreach ($boxes as $box) {
                     $used[$box->id] = true;
                 }
@@ -47,6 +47,9 @@ final class DeliveryPickingPlanner
                 $lines[$item->id] = [
                     'required' => $required, 'qty' => $qty, 'available' => (int) $candidates->sum('pcs_quantity'), 'boxes' => $boxes,
                 ];
+                if ($lockRows && $required > 0 && $qty === $required) {
+                    $lines[$item->id]['fifo'] = PickingEvidence::capture($part, $required, $candidates, $boxes);
+                }
             }
 
             $plans[$order->id] = [
@@ -90,11 +93,21 @@ final class DeliveryPickingPlanner
         }
 
         // Fetch each physical box once even if it appears on several pallets.
-        return $query->get(['boxes.id', 'boxes.part_number', 'boxes.pcs_quantity', 'boxes.assigned_delivery_order_id']);
+        $columns = ['boxes.id', 'boxes.part_number', 'boxes.pcs_quantity', 'boxes.assigned_delivery_order_id'];
+        if ($lockRows) {
+            array_push($columns, 'boxes.created_at', 'boxes.box_number', 'boxes.identity_cycle');
+        }
+
+        return $query->get($columns);
     }
 
-    /** @return array{list<Box>, int} Selected whole boxes and their total PCS. */
-    private function selectBoxes(Collection $candidates, int $required): array
+    /**
+     * The audit review can replay this pure selection against the recorded priority order.
+     * @template T of object
+     * @param Collection<int, T> $candidates
+     * @return array{list<T>, int}
+     */
+    public static function selectBoxes(Collection $candidates, int $required): array
     {
         if ($required === 0) {
             return [[], 0];

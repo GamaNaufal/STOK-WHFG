@@ -1,4 +1,5 @@
 import {scanToken} from './export-stock/scan-token.mjs';
+import {opnameFeedback} from './stock-opname/feedback.mjs';
 import {createOpnameQueue} from './stock-opname/scan-queue.mjs';
 
 const page = document.querySelector('[data-opname-page]');
@@ -99,25 +100,19 @@ if (page) {
                 });
                 const data = await read(response);
                 if (!['ok', 'ng', 'duplicate'].includes(data.outcome)) throw new Error('Hasil scan belum dapat dipastikan. Kirim ulang dengan tombol coba lagi.');
-                if (payload.scans && (!Number.isInteger(data.batch_ng) || data.batch_ng < 0 || data.batch_ng > payload.scans.length)) {
-                    throw new Error('Hasil daftar ID belum dapat dipastikan. Kirim ulang dengan tombol coba lagi.');
-                }
                 return {...data, viewVersion: version};
             },
             acknowledge: (data, paste) => {
                 if (data.viewVersion === viewVersion && !results.contains(document.activeElement)) results.innerHTML = data.html;
                 updateSummary(data.summary);
-                if (paste && !paste.done) return;
-
-                const outcome = paste ? (paste.ng > 0 ? 'ng' : 'ok') : data.outcome;
-                feedback.dataset.outcome = outcome;
-                feedback.querySelector('[data-opname-outcome]').textContent = {ok: 'OK', ng: 'NG', duplicate: 'Duplikat'}[outcome];
-                feedback.querySelector('[data-opname-message]').textContent = paste
-                    ? `${paste.total} ID diperiksa, ${paste.ng} NG.`
-                    : data.box_number+' · '+data.message;
+                const result = opnameFeedback(data, paste);
+                if (!result) return;
+                feedback.dataset.outcome = result.outcome;
+                feedback.querySelector('[data-opname-outcome]').textContent = result.label;
+                feedback.querySelector('[data-opname-message]').textContent = result.message;
                 feedback.querySelector('[data-opname-snapshot]').textContent = !paste && data.snapshot
                     ? (data.snapshot.document_part_number ?? data.snapshot.part_number)+' · '+data.snapshot.pcs_quantity+' PCS · '+data.snapshot.pallet+' · '+data.snapshot.location : '';
-                window.ScanFeedback?.[outcome === 'ng' ? 'error' : 'success']();
+                window.ScanFeedback?.[result.sound]?.();
             },
             state: ({pending, paused, error}) => {
                 queueStatus.textContent = paused ? error+' '+pending.length+' scan menunggu dikirim ulang, mulai dari '+pending[0]+'.'

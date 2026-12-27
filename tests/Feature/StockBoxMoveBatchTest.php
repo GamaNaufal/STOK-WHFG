@@ -97,10 +97,15 @@ class StockBoxMoveBatchTest extends TestCase
         $this->assertDatabaseHas('pallet_items', ['pallet_id' => $target->id, 'box_quantity' => 3, 'pcs_quantity' => 30]);
         $logs = AuditLog::where('action', 'box_moved_batch')->get();
         $this->assertCount(2, $logs);
+        $this->assertSame(1, $logs->first()->getOldValuesArray()['target_box_count']);
+        $this->assertSame(3, $logs->first()->getNewValuesArray()['target_box_count']);
+        $this->assertTrue($logs->firstWhere('model_id', $a->id)->getNewValuesArray()['source_released']);
+        $this->assertFalse($logs->firstWhere('model_id', $b->id)->getNewValuesArray()['source_released']);
         $this->get(route('audit.index', ['q' => $b->box_number, 'action' => 'box_moved_batch']))->assertOk()
             ->assertSee('Pindah Box Batch Lokal')->assertSee('2 box terkait')
             ->assertViewHas('auditLogs', fn ($page) => $page->total() === 1);
         $this->get(route('audit.show', ['log' => $logs->first()->id]))->assertOk()
+            ->assertSee('Jumlah box di pallet tujuan')->assertSee('Lokasi yang dibebaskan')
             ->assertSeeInOrder([$a->box_number, 'PLT-L-A', 'PLT-L-TUJUAN', $b->box_number, 'PLT-L-B', 'PLT-L-TUJUAN']);
     }
 
