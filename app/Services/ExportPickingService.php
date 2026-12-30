@@ -201,8 +201,7 @@ class ExportPickingService
             ->groupBy(fn ($row) => $row->stockBox->current_pallet_id);
         $sourceCounts = ExportStockPallet::whereKey($bySource->keys()->all())->withCount('boxes')->get()->keyBy('id');
         foreach ($bySource as $sourceId => $selected) {
-            $requiresScan = $sourceCounts->get($sourceId)?->boxes_count !== $selected->count()
-                || $selected->pluck('part_setting_id')->unique()->count() > 1;
+            $requiresScan = $sourceCounts->get($sourceId)?->boxes_count !== $selected->count();
             ExportFulfillmentBox::whereKey($selected->pluck('id')->all())->update(['picking_required' => $requiresScan]);
         }
     }

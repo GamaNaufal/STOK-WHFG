@@ -1,6 +1,51 @@
 # Memo Sistem STOK WHFG untuk Agent
 
-Terakhir diverifikasi dari source code: 28 Desember 2026 (pembaruan inkremental).
+Terakhir diverifikasi dari source code: 30 Desember 2026 (pembaruan inkremental).
+
+**Kalibrasi pallet dan reservasi parsial Ekspor, 30 Desember 2026**
+
+- Konfirmasi satuan dan Konfirmasi Semua mereservasi stok tersimpan yang
+  tersedia walaupun pallet belum lengkap. Tenggat RD, urutan pallet, sumber
+  customer/Umum, part, PCS per box dan FIFO tetap berlaku. Slot penggantian
+  dan Box Not Full yang menunggu persetujuan diperhitungkan. Stok menyusul
+  melengkapi kekurangan tanpa menjalankan ulang kalibrasi. Antrean menampilkan
+  kekurangan dan menahan persiapan serta cetak panduan sampai pallet lengkap.
+- Hanya Konfirmasi Semua memicu kalibrasi otomatis atas pallet yang baru
+  dikonfirmasi bersama. Pallet yang sudah dikonfirmasi satuan tetap pada
+  pembagian sebelumnya. Sistem mempertahankan ID Box terpilih, lokasi dan
+  jumlah box rencana per pallet, termasuk slot yang masih menunggu stok.
+  Komposisi tiap tujuan boleh berubah. Total part per kapasitas dalam RD tetap.
+  Contoh X 2, Y 36, Z 36 untuk tiga tujuan berisi 36 box menghasilkan Y utuh,
+  Z utuh, dan X 2 menunggu 34. Dua box X tidak tersedia untuk RD lain.
+- ExportPalletOptimizer membandingkan beberapa susunan berdasarkan jumlah
+  tujuan lengkap, kecocokan sumber utuh, sumber yang terpecah, perkiraan
+  box yang perlu disusun dan jumlah kunjungan sumber. Susunan awal dipertahankan
+  bila skor sama. Ini heuristik dan tidak menjamin optimum global.
+- Tombol Kalibrasi di Antrean Penempatan per RD menggunakan izin tindakan
+  export_pallet_calibrate di Delivery Schedule Ekspor. Kelola Akses dapat
+  memberikannya kepada peran yang memiliki akses induk. Konfirmasi Semua
+  tetap memakai izin finalisasi. Editor dimulai dari reservasi tersimpan.
+  User dapat memilih ID satuan atau kelompok sumber, memindahkan sisa kebutuhan,
+  mengubah jumlah box per pallet, menambah/menghapus pallet dan mengatur lokasi.
+  Kalibrasi Otomatis di editor hanya menghasilkan pratinjau.
+- Pallet terkonfirmasi satuan juga dapat diedit manual. Pallet dalam persiapan,
+  verifikasi, sudah ditempatkan, siap, atau ditahan proses khusus ditampilkan
+  terkunci. Tinjauan FIFO lama dan pengecualian customer tetap pada alurnya.
+  Penyimpanan memeriksa ulang versi, daftar ID, kekurangan, lokasi dan akses
+  dalam transaksi inventory Ekspor. Hasil mengubah item dan tujuan komitmen,
+  klaim lokasi, antrean dan rincian cetak. Posisi fisik tetap sampai penempatan.
+  Audit export_pallet_plan / calibrated menyimpan pembagian sebelum dan sesudah.
+- Dalam persiapan otomatis, satu sumber fisik yang seluruh isinya diambil
+  ke satu tujuan bebas scan satuan, termasuk campuran part. Pengambilan
+  sebagian tetap wajib scan. Mulai Persiapan memeriksa ulang isi fisik.
+  Verifikasi Pallet dan konfirmasi fisik tetap diperlukan.
+- Implementasi utama berada di ExportStockAllocationService,
+  ExportPalletPlanningService, ExportPalletCalibrationService,
+  ExportPalletOptimizer, ExportPickingService, ExportPalletCalibrationController,
+  resources/views/export/fulfillment/calibration.blade.php dan
+  resources/js/export-calibration.js. Tidak ada migrasi baru. Jalankan build
+  Vite saat deployment. Pengujian menggunakan SQLite in-memory dan Chrome
+  headless pada lebar 1.366 dan 390 piksel.
 
 **Audit Trail dan bukti pengambilan stok, 28 Desember 2026**
 
@@ -133,8 +178,8 @@ perbedaan jumlah aktivitas, catatan asli dan box.
   Angka kustom berlaku untuk pratinjau terkait. Cetak rencana delivery dan
   cetak operasional tetap menggunakan syarat final.
 - Antrean Penempatan hanya menawarkan persiapan untuk pallet terkonfirmasi.
-  Alokasi FIFO otomatis menunggu seluruh kekurangan pallet tersedia, lalu
-  membuat tugas persiapan. Penempatan, picking, dan konfirmasi siap fisik
+  Sejak 30 Desember, reservasi FIFO dapat berlangsung sebagian. Persiapan
+  menunggu seluruh kebutuhan pallet terpenuhi. Penempatan, picking, dan konfirmasi siap fisik
   berjalan per pallet. Pengeluaran seluruh RD tetap memerlukan rencana final
   dan konfirmasi siap fisik seluruh pallet.
 - Konfirmasi Semua aktif saat seluruh kebutuhan per part dan PCS/box tepat
@@ -364,16 +409,16 @@ perbedaan jumlah aktivitas, catatan asli dan box.
 - Finalisasi perencanaan dan konfirmasi stok menjalankan alokasi otomatis
   di bawah mutex inventory. Sistem memakai prioritas tenggat dan urutan pallet,
   sumber stok customer sesuai rencana, part, kapasitas PCS, dan FIFO. Kebutuhan
-  parsial tampil sebagai ketersediaan. Semua kekurangan pallet harus terpenuhi
-  sebelum komitmen otomatis dibuat untuk pallet itu. Pallet lain boleh menyusul.
+  parsial sejak 30 Desember langsung direservasi. Semua kekurangan pallet
+  harus terpenuhi sebelum persiapan dimulai. Pallet lain boleh menyusul.
 - Delivery Schedule Ekspor memiliki Antrean Penempatan di samping Status
   pemenuhan. Halaman mengelompokkan progres dan antrean per kode RD, menyediakan
   tautan dari detail delivery dan Mulai Persiapan untuk pallet yang siap.
   Persiapan otomatis langsung masuk antrean tanpa Oke FIFO. Transaksi dan
   tinjauan yang sudah terbentuk melalui alur lama masih bisa dilanjutkan.
-- Sesi Atur Penempatan memakai picking dan audit yang sudah ada. Sumber satu
-  part yang seluruh isi fisiknya diambil ke satu pallet tujuan bebas scan
-  satuan. Sumber campuran atau yang diambil sebagian mewajibkan scan ID box
+- Sesi Atur Penempatan memakai picking dan audit yang sudah ada. Sejak
+  30 Desember, sumber satu part atau campuran yang seluruh isi fisiknya diambil
+  ke satu tujuan bebas scan satuan. Pengambilan sebagian mewajibkan scan ID box
   terpilih. Persiapan memeriksa ulang isi sumber saat dimulai. Penempatan tetap
   memerlukan konfirmasi fisik. Box Not Full hanya boleh memakai box penuh
   yang bebas setelah menghitung kebutuhan box penuh delivery.

@@ -52,7 +52,8 @@ class ExportFulfillmentBox extends Model
             ->whereHas('stockBox', fn ($box) => $box->whereNotNull('current_pallet_id'))
             ->where(function ($required) {
                 $required->where('export_fulfillment_boxes.picking_required', true)
-                    ->orWhereHas('stockBox.currentPallet', fn ($pallet) => $pallet->mixed())
+                    ->orWhere(fn ($legacy) => $legacy->whereHas('allocationNotice', fn ($notice) => $notice->where('automatic_preparation', false))
+                        ->whereHas('stockBox.currentPallet', fn ($pallet) => $pallet->mixed()))
                     ->orWhere(function ($legacy) {
                         $legacy->whereHas('allocationNotice', fn ($notice) => $notice->where('automatic_preparation', false))
                             ->whereHas('plannedItem', fn ($item) => $item->whereExists(fn ($other) => $other

@@ -78,6 +78,7 @@ class AuditLogPresenter
             'archived' => 'Diarsipkan', 'restored' => 'Diaktifkan kembali', 'damage_replaced' => 'Box rusak diganti',
             'revision_pending' => 'Menunggu revisi', 'revision_cancelled' => 'Revisi dibatalkan',
             'pallet_confirmed' => 'Pallet dikonfirmasi', 'pallet_unconfirmed' => 'Konfirmasi pallet dibatalkan',
+            'calibrated' => 'Kalibrasi pallet',
             'pallet_revision_opened' => 'Revisi pallet dibuka', 'boxes_returned' => 'Box dikembalikan',
             'verification_started' => 'Verifikasi dimulai', 'verification_cancelled' => 'Verifikasi dibatalkan',
             'sent_qa', 'bulk_start' => 'Diserahkan ke QA', 'bulk_qa' => 'Hasil QA dicatat',

@@ -293,6 +293,9 @@ class ExportPalletPlanningService
             if ($final || $selected !== null) {
                 app(DeliveryAnnouncementService::class)->sync($delivery);
                 app(ExportStockAllocationService::class)->allocate($actor);
+                if ($action === 'confirm_all' && count($rows) - $confirmed->count() > 1) {
+                    app(ExportPalletCalibrationService::class)->afterConfirmation($plan, $confirmed->keys()->all(), $actor);
+                }
             }
             return $plan;
         });

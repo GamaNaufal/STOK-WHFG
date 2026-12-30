@@ -1,0 +1,52 @@
+.calibration .cal-grid {
+    display: grid;
+    grid-template-columns: minmax(19rem, 2fr) minmax(0, 3fr);
+    align-items: start;
+    gap: 1rem;
+}
+.calibration .plan-panel { min-width: 0; }
+.calibration .plan-panel-heading { flex-direction: row; }
+.warehouse-app .calibration .plan-table { min-width: 0; }
+.calibration .cal-list .plan-table :is(th,td) { padding: .6rem .75rem; }
+.calibration .cal-compact { display: none; }
+.calibration .cal-list .cal-origin th { white-space: normal; overflow-wrap: anywhere; }
+.calibration .cal-list thead th:first-child { width: 2.75rem; }
+.calibration .plan-panel-heading, .calibration .cal-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .65rem;
+    justify-content: space-between;
+}
+.calibration .cal-actions .form-select { width: auto; flex: 1 1 9rem; min-width: 0; }
+.cal-metrics { display: grid; grid-template-columns: repeat(auto-fit,minmax(9rem,1fr)); gap: 1rem; }
+.cal-metrics strong { display: block; font-size: 1.25rem; font-variant-numeric: tabular-nums; }
+#cal-targets, .cal-list { max-height: 60vh; overflow: auto; }
+.calibration .cal-card { padding: 1rem; border-bottom: 1px solid var(--bs-border-color); }
+.calibration .cal-card:last-child { border-bottom: 0; }
+.calibration .cal-card p { margin: .65rem 0; font-size: .9rem; overflow-wrap: anywhere; }
+.calibration .cal-card label { display: block; font-size: .875rem; }
+.calibration .cal-gap { padding: .65rem; margin-top: .75rem; background: var(--bs-tertiary-bg); border-radius: .65rem; }
+.cal-gap input { width: 5rem; }
+.calibration .cal-list th, .calibration .cal-list td { white-space: nowrap; vertical-align: middle; }
+.calibration .cal-list thead { position: sticky; top: 0; z-index: 1; }
+.calibration .cal-list .cal-origin th { background: var(--bs-tertiary-bg); font-weight: 600; }
+.calibration input[type=checkbox] { width: 1.15rem; height: 1.15rem; vertical-align: middle; accent-color: var(--bs-primary); cursor: pointer; }
+.calibration .cal-list label { cursor: pointer; padding: .35rem 0; }
+.calibration .cal-list tr:has(td input:checked) td { background: rgba(0,128,128,.08); }
+.calibration summary { cursor: pointer; font-weight: 600; }
+@media (max-width: 1100px) {
+    .calibration .cal-grid { grid-template-columns: minmax(0,1fr); }
+    #cal-targets { max-height: 22rem; }
+}
+@media (max-width: 580px) {
+    .calibration .cal-list tr > :is(:nth-child(3),:nth-child(4)) { display: none; }
+    .calibration .cal-compact { display: block; white-space: normal; overflow-wrap: anywhere; color: var(--ui-muted,#595d65); }
+    .calibration .cal-list .plan-table :is(th,td) { padding: .45rem .55rem; }
+    .calibration .cal-list label[for] { display: block; }
+    .calibration #move-target { flex-basis: 100%; order: -1; }
+}
+@media (pointer: coarse) {
+    .calibration :is(.btn,.form-control,.form-select,.cal-list label) { min-height: 44px; }
+    .calibration input[type=checkbox] { width: 1.5rem; height: 1.5rem; margin: .625rem; }
+}

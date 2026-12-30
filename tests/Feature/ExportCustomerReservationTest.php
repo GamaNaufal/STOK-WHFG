@@ -153,7 +153,7 @@ class ExportCustomerReservationTest extends TestCase
         $this->assertNull($alpha->fresh()->fulfillment);
         app(ExportStockReceivingService::class)->place($received->id, ['revision' => $received->revision,
             'request_token' => (string) Str::uuid(), 'pallet_id' => $beta->current_pallet_id], $this->admin);
-        $this->assertNull($received->fresh()->fulfillment);
+        $this->assertTrue($received->fresh()->fulfillment->automatic_general_stock);
         $this->assertNull($received->customerReservation);
         $this->get(route('export.delivery-plans.show', $delivery))->assertOk()->assertSee('>Box Umum</strong>', false);
 
@@ -607,9 +607,14 @@ class ExportCustomerReservationTest extends TestCase
         $notice=\App\Models\ExportStockAllocationNotice::where('export_pallet_plan_id',$plan->id)->where('plan_revision',$plan->revision)->firstOrFail();
         app(\App\Services\ExportStockAllocationNoticeService::class)->acknowledge($delivery->id,$notice->id,$plan->revision,$this->admin);
         $picking=app(\App\Services\ExportPickingService::class);
-        $pickingRows=$picking->rows($pallet->id,$notice->id,recommendationsOnly:true);
-        $picking->start($pallet->id,$notice->id,$picking->startFingerprint($pickingRows),$this->admin);
-        $picking->beginVerification($pallet->id, $notice->id, $picking->startFingerprint($pickingRows), $this->admin);
+        // A partial automatic reservation precedes the separate customer exception review.
+        $notices = $pallet->fulfillmentBoxes()->distinct()->pluck('allocation_notice_id');
+        $this->assertCount($automatic ? 1 : 2, $notices);
+        foreach ($notices as $noticeId) {
+            $pickingRows = $picking->rows($pallet->id, $noticeId, recommendationsOnly: true);
+            $picking->start($pallet->id, $noticeId, $picking->startFingerprint($pickingRows), $this->admin);
+            $picking->beginVerification($pallet->id, $noticeId, $picking->startFingerprint($pickingRows), $this->admin);
+        }
         foreach(ExportFulfillmentBox::with('stockBox')->get() as $f)app(ExportStockReceivingService::class)->place($f->export_stock_box_id,
             ['revision'=>$f->stockBox->revision,'request_token'=>(string)Str::uuid()],$this->admin);
         $this->post(route('export.fulfillment.ready',[$delivery,$pallet]),['revision'=>$plan->revision,'fulfillment_revision'=>$pallet->fulfillment_revision,

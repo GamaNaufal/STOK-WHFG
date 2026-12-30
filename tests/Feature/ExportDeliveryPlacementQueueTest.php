@@ -24,7 +24,7 @@ class ExportDeliveryPlacementQueueTest extends TestCase
         $this->actingAs($this->operator);
     }
 
-    private function delivery(string $code, array $requirements): ExportDeliveryPlan
+    private function delivery(string $code, array $requirements, string $action = 'finalize'): ExportDeliveryPlan
     {
         $parts = PartSetting::whereIn('id', collect($requirements)->flatMap(fn ($row) => array_keys($row)))->get()->keyBy('id');
         $items = [];
@@ -43,7 +43,7 @@ class ExportDeliveryPlacementQueueTest extends TestCase
         $delivery = app(ExportDeliveryPlanService::class)->save(['plan_code' => $code, 'customer_name' => 'Customer '.$code,
             'delivery_deadline' => '2026-12-18', 'source_type' => 'manual', 'items' => array_values($items)], $this->operator);
         app(ExportPalletPlanningService::class)->save($delivery->id, ['revision' => 0, 'delivery_revision' => 1,
-            'action' => 'finalize', 'pallets' => $pallets], $this->operator);
+            'action' => $action, 'pallets' => $pallets], $this->operator);
 
         return $delivery->fresh('palletPlan.pallets');
     }
@@ -72,6 +72,146 @@ class ExportDeliveryPlacementQueueTest extends TestCase
         $this->post($url, ['fingerprint' => $picking->startFingerprint($rows)])->assertRedirect();
 
         return $picking->rows($pallet->id, $noticeId, recommendationsOnly: true)->first()->verification_token;
+    }
+
+    public function test_calibration_keeps_fifo_ids_and_reserves_the_two_oldest_for_the_last_pallet(): void
+    {
+        $part = PartSetting::create(['part_number' => 'PART-99', 'qty_box' => 10]);
+        $boxes = fn ($n) => array_map(fn () => $this->receive($part), range(1, $n));
+        $this->stock('X', ...$boxes(2));
+        $this->stock('Y', ...$boxes(36));
+        $this->stock('Z', ...$boxes(36));
+        $rd = $this->delivery('RD-XYZ', array_fill(0, 3, [$part->id => 36]), 'confirm_all');
+        [$a, $b, $c] = $rd->palletPlan->pallets;
+        $sources = fn ($p) => $p->fulfillmentBoxes()->with('stockBox.currentPallet')->get()
+            ->countBy(fn ($f) => $f->stockBox->currentPallet->location_code)->sortKeys()->all();
+        $this->assertSame(['Y' => 36], $sources($a));
+        $this->assertSame(['Z' => 36], $sources($b));
+        $this->assertSame(['X' => 2], $sources($c));
+        $this->assertSame(range(1, 74), ExportFulfillmentBox::orderBy('export_stock_box_id')->pluck('export_stock_box_id')->all());
+        $notice = $c->fulfillmentBoxes()->first()->allocationNotice;
+        $picking = app(ExportPickingService::class);
+        $fingerprint = $picking->startFingerprint($picking->rows($c->id, $notice->id));
+        $this->postJson(route('export.fulfillment.placement.start', [$notice, $c]), compact('fingerprint'))->assertUnprocessable();
+        $this->get(route('export.fulfillment.placement.show', [$notice, $c]))->assertOk()
+            ->assertSee('Reservasi belum lengkap')->assertDontSee('Mulai Persiapan')->assertDontSee('Cetak panduan');
+        $this->get(route('export.fulfillment.placement.print', [$notice, $c]))->assertStatus(409);
+        $this->get(route('export.fulfillment.placement-queue'))->assertSee('Menunggu 34 box');
+        $other = $this->delivery('RD-FOLLOW', [[$part->id => 2]], 'confirm_all');
+        $this->assertSame(0, $other->palletPlan->pallets->sole()->fulfillmentBoxes()->count());
+        $this->stock('W', ...$boxes(34));
+        $this->assertSame(['W' => 34, 'X' => 2], $sources($c));
+        $this->assertSame(['Y' => 36], $sources($a));
+        $this->assertSame(['Z' => 36], $sources($b));
+        $this->assertSame(36, $picking->rows($c->id, $notice->id)->count());
+        $this->assertSame(0, $other->palletPlan->pallets->sole()->fulfillmentBoxes()->count());
+        $this->assertDatabaseHas('audit_logs', ['type' => 'export_pallet_plan', 'action' => 'calibrated']);
+    }
+
+    public function test_calibration_moves_part_compositions_without_changing_fifo_or_previously_confirmed_pallets(): void
+    {
+        $a = PartSetting::create(['part_number' => 'CAL-A', 'qty_box' => 10]);
+        $b = PartSetting::create(['part_number' => 'CAL-B', 'qty_box' => 20]);
+        $this->stock('CA', $this->receive($a), $this->receive($a), $this->receive($a));
+        $this->stock('CB', $this->receive($b), $this->receive($b));
+        $rd = $this->delivery('RD-CAL', [[$a->id => 1], [$a->id => 1, $b->id => 1], [$a->id => 1, $b->id => 1]], 'draft');
+        $planning = app(ExportPalletPlanningService::class);
+        $save = fn ($plan, $action) => $planning->save($rd->id, ['revision' => $plan->revision, 'delivery_revision' => 1,
+            'action' => $action, 'selected' => 1, 'pallets' => $planning->rows($plan)], $this->operator);
+        $plan = $save($rd->palletPlan, 'confirm');
+        $before = $plan->pallets->first()->fulfillmentBoxes()->sole()->toArray();
+        $plan = $save($plan, 'confirm_all');
+        $this->assertSame($before, $plan->pallets->first()->fulfillmentBoxes()->sole()->toArray());
+        $this->assertSame([1, 2, 2], $plan->pallets->map(fn ($p) => $p->items->sole()->box_quantity)->all());
+        $this->assertSame(2, $plan->pallets->flatMap->items->sum(fn ($i) => $i->part_setting_id === $b->id ? $i->box_quantity : 0));
+    }
+
+    public function test_manual_calibration_previews_without_writes_and_can_merge_into_a_new_location(): void
+    {
+        $a = PartSetting::create(['part_number' => 'MAN-A', 'qty_box' => 10]);
+        $b = PartSetting::create(['part_number' => 'MAN-B', 'qty_box' => 20]);
+        $this->stock('MIXED', $this->receive($a), $this->receive($b));
+        $this->stock('MIXED-B', $this->receive($a), $this->receive($b));
+        $rd = $this->delivery('RD-MAN', [[$a->id => 2], [$b->id => 2]]);
+        $location = ExportMasterLocation::create(['code' => 'MAN-NEW']);
+        $url = route('export.fulfillment.calibration.edit', $rd);
+        $this->get(route('export.fulfillment.placement-queue'))->assertSee($url);
+        $state = $this->get($url)->assertOk()->assertSee('00000001')->viewData('state');
+        $data = ['token' => $state['token'], 'rows' => $state['rows']];
+        $this->assertCount(4, $state['boxes']);
+        $this->assertSame(4, ExportFulfillmentBox::requiresPickingScan()->count());
+        $preview = $this->postJson(route('export.fulfillment.calibration.preview', $rd), $data)->assertOk()->json('rows');
+        $numbers = fn ($row) => array_map(fn ($id) => $state['boxes'][$id]['number'], $row['boxes']);
+        $this->assertSame(['00000001', '00000002'], $numbers($preview[0]));
+        $this->assertSame(['00000001', '00000003'], $numbers($this->get($url)->viewData('state')['rows'][0]));
+        $bad = $data;
+        $bad['rows'][1]['boxes'][0] = $data['rows'][0]['boxes'][0];
+        $this->putJson($url, $bad)->assertUnprocessable();
+        $bad['rows'][1]['boxes'][0] = 999;
+        $this->putJson($url, $bad)->assertUnprocessable();
+        $bad = $data;
+        $bad['rows'][1]['location'] = $bad['rows'][0]['location'];
+        $this->putJson($url, $bad)->assertUnprocessable();
+        $data['rows'] = [['id' => null, 'location' => $location->id, 'boxes' => array_keys($state['boxes']), 'missing' => []]];
+        $this->putJson($url, $data)->assertOk();
+        $this->putJson($url, $data)->assertUnprocessable();
+        $plan = $rd->fresh()->palletPlan;
+        $this->assertSame($location->id, $plan->reservations()->sole()->master_location_id);
+        $pallet = $plan->pallets()->sole();
+        $this->assertEqualsCanonicalizing([2, 2], $pallet->items()->pluck('box_quantity')->all());
+        $this->assertSame(4, $pallet->fulfillmentBoxes()->count());
+        $this->assertSame(0, ExportFulfillmentBox::requiresPickingScan()->count());
+        $this->assertDatabaseHas('audit_logs', ['action' => 'calibrated']);
+        $this->assertSame(2, ExportStockBox::distinct()->count('current_pallet_id'));
+        $notice = $pallet->fulfillmentBoxes()->first()->allocationNotice;
+        $picking = app(ExportPickingService::class);
+        $picking->start($pallet->id, $notice->id, $picking->startFingerprint($picking->rows($pallet->id, $notice->id)), $this->operator);
+        $this->verify($pallet, $notice->id);
+        $placements = ExportStockBox::all()->map(fn ($box) => ['id' => $box->id, 'revision' => $box->revision,
+            'request_token' => (string) Str::uuid()])->all();
+        $this->postJson(route('export.receiving.place-bulk'), ['return_notice' => $notice->id, 'return_pallet' => $pallet->id,
+            'delivery_schedule' => true, 'placements_json' => json_encode($placements)])->assertRedirect();
+        $this->assertSame(4, $pallet->fulfillmentBoxes()->whereNotNull('placed_at')->count());
+        $this->assertDatabaseCount('export_picking_scans', 0);
+    }
+
+    public function test_calibration_enforces_permissions_partial_slots_and_per_pallet_locks(): void
+    {
+        $a = PartSetting::create(['part_number' => 'LOCK-A', 'qty_box' => 10]);
+        $this->stock('SOURCE', $this->receive($a), $this->receive($a), $this->receive($a));
+        $rd = $this->delivery('RD-LOCK', [[$a->id => 1], [$a->id => 1], [$a->id => 2]], 'confirm_all');
+        $url = route('export.fulfillment.calibration.edit', $rd);
+        $access = RoleFeatureAccess::create(['role' => 'export_operator', 'permissions_version' => 2, 'permissions' => ['export_fulfillment']]);
+        $this->get($url)->assertForbidden();
+        $this->putJson($url, [])->assertForbidden();
+        $this->postJson(route('export.fulfillment.calibration.preview', $rd), [])->assertForbidden();
+        $this->get(route('export.fulfillment.placement-queue'))->assertDontSee($url);
+        $access->update(['permissions' => ['export_fulfillment', 'export_pallet_calibrate']]);
+        $state = $this->get($url)->assertOk()->viewData('state');
+        $first = $rd->palletPlan->pallets->first();
+        $notice = $first->fulfillmentBoxes()->sole()->allocationNotice;
+        $picking = app(ExportPickingService::class);
+        $picking->start($first->id, $notice->id, $picking->startFingerprint($picking->rows($first->id, $notice->id)), $this->operator);
+        $this->putJson($url, $state)->assertUnprocessable();
+        $state = $this->get($url)->assertOk()->viewData('state');
+        $this->assertCount(1, $state['locked']);
+        $this->assertCount(2, $state['rows']);
+        $bad = $state;
+        $bad['rows'][1]['missing'] = [];
+        $this->putJson($url, $bad)->assertUnprocessable();
+        $bad = $state;
+        $bad['rows'][0]['id'] = $first->id;
+        $this->putJson($url, $bad)->assertUnprocessable();
+        [$x, $y] = $state['rows'];
+        $state['rows'][0]['location'] = $y['location'];
+        $state['rows'][1]['location'] = $x['location'];
+        $state['rows'][0]['missing'] = $y['missing'];
+        $state['rows'][1]['missing'] = [];
+        $this->putJson($url, $state)->assertOk();
+        $this->assertNotNull($first->fulfillmentBoxes()->sole()->picking_started_at);
+        $this->assertSame($first->master_location_id, $first->fresh()->master_location_id);
+        $this->assertSame(2, ExportPlannedPallet::find($x['id'])->items()->sole()->box_quantity);
+        $this->assertSame($y['location'], ExportPlannedPallet::find($x['id'])->master_location_id);
     }
 
     public function test_verification_can_be_cancelled_without_rescan_and_unlocks_both_planning_actions(): void
@@ -245,7 +385,8 @@ class ExportDeliveryPlacementQueueTest extends TestCase
 
         $first = $this->receive($part);
         $this->stock('STAGED-SPARE-A', $first);
-        $this->assertNull($first->fresh()->fulfillment);
+        $this->assertSame($pallet->id, $first->fresh()->fulfillment->plannedItem->export_planned_pallet_id);
+        $this->get($queueUrl)->assertSee('1 box direservasi')->assertDontSee('Mulai Persiapan');
         $second = $this->receive($part);
         $this->stock('STAGED-SPARE-B', $second);
         $notice = $pallet->fulfillmentBoxes()->firstOrFail()->allocationNotice;
@@ -329,7 +470,7 @@ class ExportDeliveryPlacementQueueTest extends TestCase
         $this->assertSame(30, $rd->fresh()->total_pcs);
     }
 
-    public function test_receiving_only_lists_stock_and_reserves_a_complete_pallet_after_stock_placement(): void
+    public function test_receiving_reserves_partial_stock_and_waits_for_a_complete_pallet_to_start(): void
     {
         $partA = PartSetting::create(['part_number' => 'P-A', 'qty_box' => 10]);
         $partB = PartSetting::create(['part_number' => 'P-B', 'qty_box' => 20]);
@@ -342,7 +483,8 @@ class ExportDeliveryPlacementQueueTest extends TestCase
         $this->stock('STK-A-NEXT', $later);
         $b = $this->receive($partB);
 
-        $this->assertDatabaseCount('export_fulfillment_boxes', 0);
+        $this->assertDatabaseCount('export_fulfillment_boxes', 1);
+        $this->assertNotNull($first->fresh()->fulfillment);
         $this->get(route('export.fulfillment.index'))->assertOk()->assertSee(route('export.fulfillment.placement-queue'));
         $this->get(route('export.fulfillment.placement-queue'))->assertOk()
             ->assertSee($rd->plan_code)->assertSee($another->plan_code)->assertSee('1 / 2 box')
@@ -485,7 +627,7 @@ class ExportDeliveryPlacementQueueTest extends TestCase
             'part_number' => $part->part_number, 'pcs_quantity' => 20, 'box_number' => '90000001',
             'request_type' => 'supplement', 'notes' => 'Box sudah dikemas 20 PCS',
         ], $warehouse);
-        $this->assertDatabaseCount('export_fulfillment_boxes', 0);
+        $this->assertDatabaseCount('export_fulfillment_boxes', 1);
         $service->approve($request->id, ['revision' => 1, 'physical_confirmed' => 1], User::factory()->create(['role' => 'supervisi']));
         $this->assertNotNull($first->fresh()->fulfillment);
         $this->assertNull($second->fresh()->fulfillment);

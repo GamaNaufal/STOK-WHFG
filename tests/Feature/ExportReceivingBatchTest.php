@@ -267,7 +267,9 @@ class ExportReceivingBatchTest extends TestCase
         $this->scan($batch,'00000001')->assertOk(); $this->scan($batch,'00000002')->assertOk();
         $this->get(route('export.receiving.index'))->assertDontSee('BULK-PLAN');
         $this->process($batch)->assertRedirect();
-        $this->assertNull($old->fresh()->fulfillment);
+        $this->assertNotNull($old->fresh()->fulfillment);
+        $this->get(route('export.fulfillment.placement-queue',['delivery'=>$delivery->id]))
+            ->assertSee('1 box direservasi')->assertDontSee('Mulai Persiapan');
         $rows = collect($this->confirmations())->where('id', '!=', $old->id)->values()->all();
         $this->postJson(route('export.receiving.place-bulk'), ['return_batch' => $batch->id, 'destination' => 'pallet:'.$old->fresh()->current_pallet_id,
             'placements_json' => json_encode($rows)])->assertRedirect();

@@ -102,6 +102,12 @@ Route::middleware(['auth', 'active', 'features', \App\Http\Middleware\CheckStock
         Route::post('pallet-plans/{deliveryPlan}/stock-allocation/{notice}/acknowledge', [\App\Http\Controllers\ExportPalletPlanController::class, 'acknowledgeStock'])->whereNumber('notice')->name('pallet-plans.acknowledge-stock');
         Route::get('fulfillment', [\App\Http\Controllers\ExportFulfillmentController::class, 'index'])->name('fulfillment.index');
         Route::get('fulfillment/placement-queue', [\App\Http\Controllers\ExportFulfillmentController::class, 'placementQueue'])->name('fulfillment.placement-queue');
+        Route::controller(\App\Http\Controllers\ExportPalletCalibrationController::class)
+            ->prefix('fulfillment/placement-queue/{delivery}/calibration')->name('fulfillment.calibration.')->group(function () {
+                Route::get('/', 'edit')->whereNumber('delivery')->name('edit');
+                Route::post('preview', 'preview')->whereNumber('delivery')->name('preview');
+                Route::put('/', 'save')->whereNumber('delivery')->name('save');
+            });
         Route::get('fulfillment/returns/{deliveryPlan}/{position}', [\App\Http\Controllers\ExportFulfillmentController::class, 'returnForm'])->whereNumber(['deliveryPlan', 'position'])->name('fulfillment.returns.show');
         Route::post('fulfillment/returns/{deliveryPlan}/{position}', [\App\Http\Controllers\ExportFulfillmentController::class, 'confirmReturn'])->whereNumber(['deliveryPlan', 'position'])->name('fulfillment.returns.confirm');
         Route::get('fulfillment/placement-queue/{notice}/pallets/{pallet}', [\App\Http\Controllers\ExportReceivingTransactionController::class, 'recommendation'])->whereNumber(['notice', 'pallet'])->name('fulfillment.placement.show');

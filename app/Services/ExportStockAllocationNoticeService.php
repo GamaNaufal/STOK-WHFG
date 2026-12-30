@@ -21,7 +21,7 @@ class ExportStockAllocationNoticeService
         return $notice;
     }
 
-    /** Called inside the inventory transaction when a complete pallet can be reserved. */
+    /** Partial and complete reservations share a task. Only a complete pallet can start. */
     public function preparation(ExportPalletPlan $plan, User $actor): ExportStockAllocationNotice
     {
         return ExportStockAllocationNotice::firstOrCreate([

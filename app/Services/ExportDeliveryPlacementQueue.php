@@ -82,7 +82,7 @@ class ExportDeliveryPlacementQueue
                         return ['notice' => $notice, 'count' => $boxes->count(), 'started' => $started, 'fingerprint' => $fingerprint];
                     })->values();
 
-                return compact('pallet', 'paused', 'required', 'parts', 'tasks') + [
+                return compact('pallet', 'paused', 'required', 'reserved', 'parts', 'tasks') + [
                     'available' => $parts->sum('available'),
                     'placed' => $parts->sum('placed'),
                 ];

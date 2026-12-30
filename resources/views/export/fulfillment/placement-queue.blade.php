@@ -46,6 +46,10 @@
                 <span class="placement-delivery-name">
                     <span id="placement-delivery-{{ $delivery->id }}" role="heading" aria-level="2">
                         <a href="{{ route('export.fulfillment.show', $delivery) }}">{{ $delivery->plan_code }}</a>
+                        @if(auth()->user()->canAccess('export_pallet_calibrate'))
+                            <a class="btn btn-sm btn-outline-primary ms-2" href="{{ route('export.fulfillment.calibration.edit', $delivery) }}"
+                               aria-label="Kalibrasi {{ $delivery->plan_code }}">Kalibrasi</a>
+                        @endif
                     </span>
                     <span class="plan-help">{{ $delivery->customer_name }} · {{ $delivery->delivery_deadline->format('d/m/Y') }}</span>
                 </span>
@@ -81,6 +85,8 @@
                                                     <dl class="placement-stock-progress">
                                                         <dt>Stok tersedia</dt>
                                                         <dd>{{ $part['available'] }} / {{ $part['required'] }} box</dd>
+                                                        <dt>Direservasi</dt>
+                                                        <dd>{{ $part['reserved'] }} box</dd>
                                                         <dt>Sudah ditempatkan</dt>
                                                         <dd>{{ $part['placed'] }} / {{ $part['required'] }} box</dd>
                                                     </dl>
@@ -98,6 +104,10 @@
                                 @elseif($row['tasks']->isEmpty()) <span>Menunggu stok</span>
                                 @else
                                     @foreach($row['tasks'] as $task)
+                                        @if($task['notice']?->automatic_preparation && $row['reserved'] < $row['required'])
+                                            <div>{{ $row['reserved'] }} box direservasi · Menunggu {{ $row['required'] - $row['reserved'] }} box</div>
+                                            @continue
+                                        @endif
                                         <div>{{ $task['count'] }} box · {{ $task['notice'] && !$task['notice']->acknowledged_at ? 'Menunggu tinjauan FIFO' : ($task['started'] ? 'Persiapan berlangsung' : 'Menunggu penempatan') }}</div>
                                     @endforeach
                                 @endif

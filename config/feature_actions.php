@@ -74,6 +74,7 @@ return [
     'export_stock_pallet_limit' => ['export_stock_manage', 'Ubah batas kapasitas pallet ekspor', ['export.stock.pallet-manage', 'export.stock.pallet-limit'], 'Mengatur batas jumlah box pada pallet cadangan.'],
     'export_stock_delete_pallet' => ['export_stock_manage', 'Hapus pallet ekspor', ['export.stock.pallet-delete'], 'Menghapus pallet cadangan beserta isi yang diizinkan.'],
     'export_stock_history' => ['export_stock_manage', 'Lihat riwayat box ekspor', ['export.stock.box-history'], 'Membaca pergerakan, reservasi dan penanganan box.'],
+    'export_pallet_calibrate' => ['export_fulfillment', 'Kalibrasi Pallet', ['export.fulfillment.calibration.edit', 'export.fulfillment.calibration.preview', 'export.fulfillment.calibration.save'], 'Mengatur ID Box tereservasi, pallet dan lokasi tujuan dalam satu RD sebelum persiapan.'],
     'export_fulfillment_revise' => ['export_fulfillment', 'Revisi part dan jumlah pallet', ['export.fulfillment.revise', 'export.fulfillment.reduce', 'export.delivery-plans.revision-apply'], 'Menambah/mengurangi kebutuhan dan mengonfirmasi pelepasan atau pengembalian stok.'],
     'export_fulfillment_ready' => ['export_fulfillment', 'Konfirmasi pallet siap kirim', ['export.fulfillment.ready-form', 'export.fulfillment.ready'], 'Memastikan isi dan lokasi tepat lalu mengunci kesiapan pallet.'],
     'export_fulfillment_reopen' => ['export_fulfillment', 'Buka ulang kesiapan pallet', ['export.fulfillment.reopen'], 'Membuka kunci kesiapan agar lokasi/isi dapat diperiksa kembali.'],

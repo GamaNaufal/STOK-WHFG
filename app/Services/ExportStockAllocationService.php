@@ -23,7 +23,7 @@ class ExportStockAllocationService
     public function allocate(User $actor, ?array $partIds = null, ?ExportStockAllocationNotice $notice = null): int
     {
         if ($notice === null) {
-            return $this->allocateCompletePallets($actor, $partIds);
+            return $this->allocateStoredBoxes($actor, $partIds);
         }
 
         $deliveries = ExportDeliveryPlan::whereHas('palletPlan', fn ($q) => $q->whereKey($notice->export_pallet_plan_id)->where('status', 'final'))
@@ -79,7 +79,7 @@ class ExportStockAllocationService
         return $allocated;
     }
 
-    private function allocateCompletePallets(User $actor, ?array $partIds): int
+    private function allocateStoredBoxes(User $actor, ?array $partIds): int
     {
         $plans = ExportPalletPlan::currentForPlacement()
             ->where(fn ($plan) => $plan->where('status', 'final')->orWhereHas('pallets', fn ($pallets) => $pallets->whereNotNull('confirmed_at')))
@@ -101,27 +101,27 @@ class ExportStockAllocationService
                     continue;
                 }
                 $items = $pallet->items->filter(fn ($item) => $item->fulfillment_boxes_count < $item->box_quantity);
-                if ($items->isEmpty() || $items->contains(fn ($item) => $item->pending_replacements_count > 0 || $item->pending_not_full_requests_count > 0)
-                    || ($partIds !== null && ! $items->contains(fn ($item) => in_array((int) $item->part_setting_id, $partIds, true)))) {
+                if ($items->isEmpty() || ($partIds !== null && ! $items->contains(fn ($item) => in_array((int) $item->part_setting_id, $partIds, true)))) {
                     continue;
                 }
-                $selections = [];
+                $notice = null;
                 foreach ($items as $item) {
-                    $needed = $item->box_quantity - $item->fulfillment_boxes_count;
+                    $needed = $item->box_quantity - $item->fulfillment_boxes_count - $item->pending_replacements_count - $item->pending_not_full_requests_count;
+                    if ($needed <= 0) continue;
                     $boxes = $this->placementCandidates($item, $delivery)->limit($needed)->lockForUpdate()->get();
-                    if ($boxes->count() !== $needed) {
-                        continue 2;
-                    }
-                    $selections[$item->id] = $boxes;
-                }
-
-                $notice = app(ExportStockAllocationNoticeService::class)->preparation($plan, $actor);
-                foreach ($items as $item) {
-                    foreach ($selections[$item->id] as $index => $box) {
-                        $this->reserve($delivery, $pallet, $item, $box, $actor, $notice, automatic: true, position: $index + 1);
+                    if ($boxes->isEmpty()) continue;
+                    // A later receipt completes the same task, even after another pallet was confirmed.
+                    $notice ??= ExportStockAllocationNotice::where('export_pallet_plan_id', $plan->id)
+                        ->where('automatic_preparation', true)->whereHas('boxes', fn ($q) => $q
+                            ->whereNull('placed_at')->whereNull('picking_started_at')
+                            ->whereHas('plannedItem', fn ($i) => $i->where('export_planned_pallet_id', $pallet->id)))
+                        ->first() ?? app(ExportStockAllocationNoticeService::class)->preparation($plan, $actor);
+                    foreach ($boxes as $index => $box) {
+                        $this->reserve($delivery, $pallet, $item, $box, $actor, $notice, automatic: true, position: $item->fulfillment_boxes_count + $index + 1);
                         $allocated++;
                     }
                 }
+                if (! $notice) continue;
                 app(ExportPickingService::class)->applyPreparationScanRules($pallet, $notice->id);
                 $changed[$delivery->id] = $delivery;
             }

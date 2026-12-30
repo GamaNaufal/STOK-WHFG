@@ -35,7 +35,9 @@
         <div class="plan-inline-actions"><a class="btn btn-outline-primary" href="{{ $backUrl }}">Kembali ke antrean</a>@if(!empty($receipt['print_url']))<a class="btn btn-primary" href="{{ $receipt['print_url'] }}" target="_blank" rel="noopener" data-placement-guide-link="{{ $receipt['print_url'] }}">Cetak panduan</a>@endif</div>
     </header>
     @if($errors->any())<div class="alert alert-danger" role="alert"><ul class="mb-0">@foreach($errors->all() as $message)<li>{{ $message }}</li>@endforeach</ul></div>@endif
-    @if(!empty($receipt['picking_fingerprint']))
+    @if(!empty($receipt['waiting_stock']))
+        <p class="alert alert-info">Reservasi belum lengkap. Tunggu stok sebelum mengambil box.</p>
+    @elseif(!empty($receipt['picking_fingerprint']))
         <div class="alert alert-info">
             @if($receipt['picking_start_needed'] && auth()->user()->canAccessRoute($receipt['start_route']))
                 <form method="POST" action="{{ route($receipt['start_route'], ['notice' => $receipt['notice_id'], 'pallet' => $receipt['pallet_id']]) }}">

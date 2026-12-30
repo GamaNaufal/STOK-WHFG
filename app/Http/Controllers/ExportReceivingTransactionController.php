@@ -62,13 +62,16 @@ class ExportReceivingTransactionController extends Controller
             return ['number' => $source->number, 'location' => $source->location_code,
                 'count' => $rows->count(), 'scans' => $rows->where('requires_scan', true)->count()];
         });
+        $waiting = $notice->automatic_preparation && $pallet->items()->withCount('fulfillmentBoxes')->get()
+            ->contains(fn ($item) => $item->fulfillment_boxes_count !== $item->box_quantity);
 
         return $this->detail($boxes, [
             'code' => $service::code('recommendation', $notice->id, $pallet->id),
             'received_at' => $notice->acknowledged_at ?? $notice->created_at,
             'operator' => \App\Models\User::find($notice->acknowledged_by ?? $notice->created_by)?->name ?? 'Operator',
             'notice_id' => $notice->id, 'pallet_id' => $pallet->id,
-            'print_url' => route($inSchedule ? 'export.fulfillment.placement.print' : 'export.receiving.transactions.recommendation-print', $parameters),
+            'print_url' => $waiting ? null : route($inSchedule ? 'export.fulfillment.placement.print' : 'export.receiving.transactions.recommendation-print', $parameters),
+            'waiting_stock' => $waiting,
             'detail_url' => route($inSchedule ? 'export.fulfillment.placement.show' : 'export.receiving.transactions.recommendation', $parameters),
             'start_route' => $inSchedule ? 'export.fulfillment.placement.start' : 'export.receiving.transactions.start-picking',
             'in_schedule' => $inSchedule,
@@ -143,7 +146,9 @@ class ExportReceivingTransactionController extends Controller
 
     public function printRecommendation(Request $request, ExportStockAllocationNotice $notice, ExportPlannedPallet $pallet, ExportReceivingTransactionService $service, ExportStockViewService $view, ExportPlacementGuideService $guide)
     {
-        return $this->printGuide($request, $this->recommendation($notice, $pallet, $service, $view)->getData(), $guide);
+        $data = $this->recommendation($notice, $pallet, $service, $view)->getData();
+        abort_if(!empty($data['receipt']['waiting_stock']), 409, 'Tunggu stok lengkap sebelum mencetak panduan.');
+        return $this->printGuide($request, $data, $guide);
     }
 
     public function printPreviousDeliveryPlacement(Request $request, ExportPlannedPallet $pallet, ExportReceivingTransactionService $service, ExportStockViewService $view, ExportPlacementGuideService $guide)
