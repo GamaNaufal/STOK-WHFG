@@ -45,9 +45,27 @@ class StockOpnameController extends Controller
 
     public function notices(Request $request)
     {
-        $sessions = StockOpnameSession::whereNotNull('active_scope')->orderBy('active_scope')->get(['id', 'scope', 'status', 'scan_revision']);
+        $state = app(\App\Services\ReadCache::class)->remember('notices', 'state', fn () => $this->noticeState());
+        foreach ($state['announcements'] as $index => $announcement) {
+            $state['announcements'][$index]['announcedByCurrentUser'] = $announcement['author'] === $request->user()->id;
+            unset($state['announcements'][$index]['author']);
+        }
+        $state['serverTime'] = now()->getTimestampMs();
+
+        return response()->json($state)->header('Cache-Control', 'private, no-store');
+    }
+
+    private function noticeState(): array
+    {
+        // Read both scopes in one statement. At most one session and one timer per scope.
+        $pending = StockOpnameAnnouncement::whereNotNull('pending_scope')
+            ->selectRaw('id, scope, NULL AS status, NULL AS scan_revision, locks_at, announced_by, resume_session_id');
+        $rows = StockOpnameSession::whereNotNull('active_scope')
+            ->selectRaw('id, scope, status, scan_revision, NULL AS locks_at, NULL AS announced_by, NULL AS resume_session_id')
+            ->toBase()->unionAll($pending->toBase())->get();
+        $sessions = StockOpnameSession::hydrate($rows->whereNotNull('status')->sortBy('scope')->values()->all());
         $running = $sessions->where('status', 'active')->values();
-        $announcements = StockOpnameAnnouncement::whereNotNull('pending_scope')->orderBy('locks_at')->get();
+        $announcements = StockOpnameAnnouncement::hydrate($rows->whereNull('status')->sortBy('locks_at')->values()->all());
         $startedAnnouncements = collect();
         if ($running->isNotEmpty()) {
             $latest = StockOpnameAnnouncement::whereNull('pending_scope')
@@ -60,13 +78,13 @@ class StockOpnameController extends Controller
                 ->keyBy(fn ($announcement) => $announcement->resume_session_id ?? $announcement->stock_opname_session_id);
         }
 
-        return response()->json([
+        return [
             'announcements' => $announcements->map(fn (StockOpnameAnnouncement $announcement) => [
                 'id' => $announcement->id, 'scope' => $announcement->scope, 'label' => $announcement->scope_label,
                 'locksAt' => $announcement->locks_at->getTimestampMs(),
                 'resumeSessionId' => $announcement->resume_session_id === null ? null : (int) $announcement->resume_session_id,
-                'announcedByCurrentUser' => $announcement->announced_by === $request->user()->id,
-            ]),
+                'author' => $announcement->announced_by,
+            ])->all(),
             'activeSessions' => $running->map(fn (StockOpnameSession $session) => [
                 'id' => $startedAnnouncements->get($session->id)?->id ?? 'session-'.$session->id,
                 'scope' => $session->scope, 'label' => $session->scope_label,
@@ -74,8 +92,7 @@ class StockOpnameController extends Controller
             'sessionStates' => $sessions->map(fn (StockOpnameSession $session) => [
                 'id' => $session->id, 'scope' => $session->scope, 'status' => $session->status, 'revision' => $session->scan_revision,
             ]),
-            'serverTime' => now()->getTimestampMs(),
-        ])->header('Cache-Control', 'private, no-store');
+        ];
     }
 
     public function announce(Request $request, StockOpnameService $service)

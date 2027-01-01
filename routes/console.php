@@ -63,7 +63,7 @@ Artisan::command('delivery:expire-verifications', function () {
 Schedule::command('delivery:expire-verifications')->everyMinute()->withoutOverlapping();
 
 Artisan::command('expired-box:sync-statuses', function () {
-    app(\App\Services\ExpiredBoxService::class)->syncStatuses();
+    app(\App\Services\ExpiredBoxService::class)->syncForDashboard(scheduled: true);
     app(\App\Services\ExportExpiredBoxService::class)->syncStatuses();
     $this->info('Sinkronisasi status selesai untuk stok yang tidak terkunci.');
 })->purpose('Synchronize box age and one-month reactivation deadlines');

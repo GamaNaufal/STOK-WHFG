@@ -319,6 +319,11 @@ class ShipmentReportService
 
     public function operators(string $scope): Collection
     {
+        return app(ReadCache::class)->remember('operators', $scope, fn () => $this->loadOperators($scope), lock: true);
+    }
+
+    private function loadOperators(string $scope): Collection
+    {
         $users = User::query()->orderBy('name');
         if ($scope === 'export') {
             return $users->whereIn('id', $this->completedExportPlans()->select('plan.completed_by'))->get(['id', 'name']);
@@ -482,6 +487,11 @@ class ShipmentReportService
     }
 
     public function summary(string $scope): object
+    {
+        return app(ReadCache::class)->remember('shipments', $scope, fn () => $this->loadSummary($scope), lock: true);
+    }
+
+    private function loadSummary(string $scope): object
     {
         $totals = $this->shipmentLines($scope, 'totals')->groupBy('event_key')
             ->selectRaw(self::EVENT_STATUS." AS status, MAX(legacy) AS legacy,

@@ -1,6 +1,28 @@
 # Memo Sistem STOK WHFG untuk Agent
 
-Terakhir diverifikasi dari source code: 30 Desember 2026 (pembaruan inkremental).
+Terakhir diverifikasi dari source code: 1 Januari 2027 (pembaruan inkremental).
+
+**Cache tampilan dan sinkronisasi expired, 1 Januari 2027**
+
+- Pengaturan ada di config/read_cache.php. ReadCache dan ReadCacheInvalidation
+  menyimpan hasil baca untuk tampilan, mengganti versi setelah commit dan
+  melewati cache di dalam transaksi. DisplayCatalog menyediakan pilihan part,
+  nomor dokumen, customer dan kode lokasi. Jangan gunakan untuk validasi.
+- Dashboard menghitung grafik dan total dalam satu hasil per peran, filter
+  dan rentang tanggal selama 15 detik. Perbarui dashboard menghitung ulang.
+  Detail, audit dan Excel tetap membaca sumber. Angka sidebar mengikuti
+  kombinasi izin yang diperiksa pada setiap request. Ringkasan Pengiriman
+  dan pilihan operator dipisahkan per lingkup.
+- Scheduler tetap menyinkronkan status tiap menit. Dashboard Admin dan Admin
+  Warehouse dapat memakai penanda sinkronisasi Lokal berhasil selama 45 detik.
+  Freeze, deadline, FIFO dan validasi stok tetap mengikuti database.
+- Pengumuman Stock Opname membaca dua lingkup dengan UNION ALL. Store database
+  memakai kueri langsung. Store lain dapat menyimpan status bersama selama
+  2 detik. Waktu server dan kepemilikan pengumuman dibuat tiap request.
+- Penyelesaian Ekspor memakai data pemilik yang dimuat dalam transaksi,
+  dan membaca penerima sekali untuk snapshot. Pemeriksaan keberadaan tabel
+  reservasi customer hanya berlaku untuk request yang sama.
+- Panduan aktivasi, batasan dan pengukuran ada di [cache tampilan](performance/read-cache.md).
 
 **Kalibrasi pallet dan reservasi parsial Ekspor, 30 Desember 2026**
 

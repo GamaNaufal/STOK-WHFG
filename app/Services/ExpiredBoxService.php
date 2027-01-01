@@ -19,10 +19,17 @@ class ExpiredBoxService
         return Schema::hasTable('expired_box_reports');
     }
 
-    public function syncStatuses(): void
+    public function syncForDashboard(bool $scheduled = false): void
+    {
+        // The scheduler always runs. A recent successful run also covers dashboard opens.
+        app(ReadCache::class)->remember('expiry', 'domestic', fn () => $this->syncStatuses() ?: null,
+            lock: true, refresh: $scheduled);
+    }
+
+    public function syncStatuses(): bool
     {
         if (StockFreeze::active('domestic')) {
-            return;
+            return false;
         }
 
         $this->getExpirableBoxesQuery()
@@ -69,6 +76,8 @@ class ExpiredBoxService
                     });
                 }
             }, 'boxes.id', 'id');
+
+        return true;
     }
 
     private function statusFor(?Carbon $reactivatedUntil, float $ageMonths): string

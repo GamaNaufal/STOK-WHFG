@@ -4,7 +4,6 @@ namespace App\Http\Controllers;
 
 use App\Services\DeliveryAnnouncementService;
 use App\Models\ExportDeliveryPlan;
-use App\Models\PartSetting;
 use App\Services\ExportDeliveryAdjustmentService;
 use App\Services\ExportDeliveryPlanImportService;
 use App\Services\ExportDeliveryPlanService;
@@ -30,7 +29,8 @@ class ExportDeliveryPlanController extends Controller
 
     private function form(?ExportDeliveryPlan $plan = null)
     {
-        $parts = PartSetting::with('documentNumbers')->orderBy('part_number')->get(['id', 'part_number', 'qty_box']);
+        $catalog = app(\App\Services\DisplayCatalog::class);
+        $parts = $catalog->deliveryParts();
         $rows = $plan?->items->map(fn ($item) => [
             'part_number' => $item->document_part_number ?? $item->part_number,
             'scan_part_number' => $item->part_number,
@@ -39,11 +39,11 @@ class ExportDeliveryPlanController extends Controller
         ])->all() ?? [];
 
         $customerReady = app(\App\Services\ExportCustomerStockPolicy::class)->ready();
-        $masterCustomers = app(\App\Services\ExportCustomerService::class)->options();
+        $masterCustomers = $catalog->customers(aliases: true);
         $customerId = $plan ? app(\App\Services\ExportCustomerStockPolicy::class)->customerId($plan) : null;
         if ($customerReady) {
             if ($customerId && ! $masterCustomers->contains('id', $customerId)) $masterCustomers->push(\App\Models\ExportCustomer::findOrFail($customerId));
-            $masterCustomers->load('aliases');
+            $masterCustomers->loadMissing('aliases');
         }
         $finalPallets = $plan && $plan->palletPlan?->isFinalFor($plan) ? $plan->palletPlan->pallets : collect();
 

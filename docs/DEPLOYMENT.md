@@ -10,6 +10,9 @@ Hasil pemeriksaan rilis terbaru dan prasyarat yang belum selesai tercatat di
 
 ## Update rutin production dengan Docker
 
+Untuk cache tampilan, ikuti [pengaturan dan verifikasi cache](performance/read-cache.md).
+Gunakan pengaturan yang sama pada web, worker dan scheduler.
+
 Acuan ini memakai checkout host `/home/ygisys/www/fifowhfg/STOK-WHFG` dan
 container aplikasi `fifowhfg_app` dengan direktori aplikasi `/var/www/html`.
 Gunakan SHA commit yang disetujui untuk rilis saat itu.

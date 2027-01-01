@@ -45,7 +45,7 @@ class ExportStockReceivingController extends Controller
             $transaction->placed_boxes = (int) $transaction->total_boxes - (int) $transaction->pending_boxes - (int) $transaction->delivery_boxes;
         }
 
-        return view('export.receiving.index', compact('batch', 'state', 'transactions', 'sort') + ['masterCustomers' => app(\App\Services\ExportCustomerService::class)->options(),
+        return view('export.receiving.index', compact('batch', 'state', 'transactions', 'sort') + ['masterCustomers' => app(\App\Services\DisplayCatalog::class)->customers(),
             'customerReady' => app(\App\Services\ExportCustomerStockPolicy::class)->ready()]);
     }
 

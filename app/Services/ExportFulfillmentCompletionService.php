@@ -330,22 +330,26 @@ class ExportFulfillmentCompletionService
             $snapshot = app(ExportDeliveryPlanService::class)->snapshot($delivery);
             $snapshot['pallets'] = [];
             $snapshot['boxes'] = [];
+            $policy = app(ExportCustomerStockPolicy::class);
+            $customers = $policy->ready();
+            $recipient = $customers ? $policy->customerId($delivery) : null;
             foreach ($pallets as $pallet) {
                 [$physical, , $rows] = $this->contents($pallet);
                 $snapshot['pallets'][] = ['pallet_number' => $pallet->position, 'location' => $pallet->location_code,
                     'total_boxes' => $rows->count(), 'ready_at' => $pallet->ready_at->toDateTimeString(), 'ready_by' => $pallet->ready_by];
                 foreach ($rows as $f) {
                     $box = $f->stockBox;
-                    $customerSnapshot = app(ExportCustomerStockPolicy::class)->ready() ? ['owner_customer' => $box->customer_owner_label,
-                        'owner_customer_id' => app(ExportCustomerStockPolicy::class)->ownerId($box),
-                        'recipient_customer_id' => app(ExportCustomerStockPolicy::class)->customerId($delivery)] : [];
+                    // contents() loaded these relationships inside the inventory lock.
+                    $customerSnapshot = $customers ? ['owner_customer' => $box->customer_owner_label,
+                        'owner_customer_id' => $box->customerReservation?->export_customer_id,
+                        'recipient_customer_id' => $recipient] : [];
                     $snapshot['boxes'][] = ['box_number' => $box->box_number, 'box_id' => $box->id, 'identity_cycle' => (int) $box->identity_cycle, 'part_number' => $box->part_number,
                         'pcs_quantity' => $box->pcs_quantity, 'warehouse_location' => $pallet->location_code,
                         'pallet_number' => $pallet->position, 'first_received_at' => $box->first_received_at->toDateTimeString(),
                         'commitment_id' => $f->id, 'reserved_at' => $f->reserved_at?->toDateTimeString(), 'placed_at' => $f->placed_at?->toDateTimeString(),
                         'picking_required' => $f->picking_required, 'picking_verified_at' => $f->picking_verified_at?->toDateTimeString(),
                         'automatic_general_stock' => $f->automatic_general_stock] + $customerSnapshot;
-                    app(ExportCustomerStockPolicy::class)->closeException($f, 'consumed');
+                    $policy->closeException($f, 'consumed');
                     $box->update(['state' => 'shipped', 'current_pallet_id' => null, 'revision' => $box->revision + 1]);
                     $box->delete();
                 }

@@ -9,7 +9,16 @@ use Illuminate\Validation\ValidationException;
 
 class ExportCustomerStockPolicy
 {
-    public function ready(): bool { return Schema::hasTable('export_customer_stock_requests'); }
+    public function ready(): bool
+    {
+        $attributes = request()->attributes;
+        $key = 'whfg.export_customer_schema';
+        if (! $attributes->has($key)) {
+            $attributes->set($key, Schema::hasTable('export_customer_stock_requests'));
+        }
+
+        return $attributes->get($key);
+    }
 
     public function ownerId(ExportStockBox $box): ?int
     {

@@ -49,12 +49,12 @@ class DashboardStockSummaryTest extends TestCase
         $response = $this->actingAs($user)->get('/');
 
         $response->assertOk();
-        $stats = $response->viewData('stats');
+        $stats = $response->viewData('stockTotals')['domestic'];
 
-        $this->assertSame(0, (int) ($stats['pallets_with_location'] ?? -1));
-        $this->assertSame(0, (int) ($stats['total_box'] ?? -1));
-        $this->assertSame(0, (int) ($stats['total_pcs'] ?? -1));
-        $this->assertSame(0, (int) ($stats['total_items'] ?? -1));
+        $this->assertSame(0, (int) $stats->pallets);
+        $this->assertSame(0, (int) $stats->boxes);
+        $this->assertSame(0, (int) $stats->pcs);
+        $this->assertSame(0, (int) $stats->parts);
     }
 
     public function test_admin_dashboard_uses_legacy_pallet_items_only_for_pallet_without_box_history(): void
@@ -78,12 +78,12 @@ class DashboardStockSummaryTest extends TestCase
         $response = $this->actingAs($user)->get('/');
 
         $response->assertOk();
-        $stats = $response->viewData('stats');
+        $stats = $response->viewData('stockTotals')['domestic'];
 
-        $this->assertSame(1, (int) ($stats['pallets_with_location'] ?? 0));
-        $this->assertSame(2, (int) ($stats['total_box'] ?? 0));
-        $this->assertSame(40, (int) ($stats['total_pcs'] ?? 0));
-        $this->assertSame(1, (int) ($stats['total_items'] ?? 0));
+        $this->assertSame(1, (int) $stats->pallets);
+        $this->assertSame(2, (int) $stats->boxes);
+        $this->assertSame(40, (int) $stats->pcs);
+        $this->assertSame(1, (int) $stats->parts);
     }
 
     public function test_admin_dashboard_counts_shared_active_box_once(): void
@@ -121,11 +121,11 @@ class DashboardStockSummaryTest extends TestCase
         $response = $this->actingAs($user)->get('/');
 
         $response->assertOk();
-        $stats = $response->viewData('stats');
+        $stats = $response->viewData('stockTotals')['domestic'];
 
-        $this->assertSame(2, (int) ($stats['pallets_with_location'] ?? 0));
-        $this->assertSame(1, (int) ($stats['total_box'] ?? 0));
-        $this->assertSame(25, (int) ($stats['total_pcs'] ?? 0));
-        $this->assertSame(1, (int) ($stats['total_items'] ?? 0));
+        $this->assertSame(2, (int) $stats->pallets);
+        $this->assertSame(1, (int) $stats->boxes);
+        $this->assertSame(25, (int) $stats->pcs);
+        $this->assertSame(1, (int) $stats->parts);
     }
 }

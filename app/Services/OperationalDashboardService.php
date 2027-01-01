@@ -208,6 +208,17 @@ class OperationalDashboardService
     {
         $filters = $this->filters($request);
         [$start, $end, $rangeLabel] = $this->range($filters);
+        $load = fn () => $this->calculate($filters, $start, $end, $rangeLabel, $forExport, $includeDetails);
+        if ($forExport || $includeDetails || ! $request->user()) return $load();
+
+        // Only the aggregate dataset is shared. Links, permissions and HTML are rendered anew.
+        $variant = hash('sha256', serialize([$request->user()->role, $filters, $start?->toDateString(), $end?->toDateString()]));
+
+        return app(ReadCache::class)->remember('dashboard', $variant, $load, lock: true, refresh: $request->boolean('refresh'));
+    }
+
+    private function calculate(array $filters, ?Carbon $start, ?Carbon $end, string $rangeLabel, bool $forExport, bool $includeDetails): array
+    {
         $queries = $this->queries($filters, $start, $end);
         $domains = $stockTotals = [];
         foreach ($queries['scopes'] as $scope) {

@@ -92,7 +92,7 @@ class ExpiredBoxWorkspaceController extends Controller
                 $warningBoxes = $boxes;
             }
             $inventoryGroups = $boxes->groupBy(fn ($box) => ExpiredBoxHandling::groupKey($box->part_number, (int) $box->pcs_quantity));
-            $locations = ($this->export() ? ExportMasterLocation::query() : MasterLocation::query())->orderBy('code')->get(['id', 'code']);
+            $locations = app(\App\Services\DisplayCatalog::class)->locationLabels($this->export());
         } else {
             $transactions = $transactionModel::with('handlings')->when($tab === 'process',
                 fn ($query) => $query->whereHas('handlings', $open), fn ($query) => $query->whereDoesntHave('handlings', $open))

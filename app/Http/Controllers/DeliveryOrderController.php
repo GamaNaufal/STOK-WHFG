@@ -180,7 +180,7 @@ class DeliveryOrderController extends Controller
         $splitLockedByOrderId = array_fill_keys($splitLockedOrderIds, true);
 
         $plans = $planner->plansFor($approvedOrders, $globalActiveSession);
-        $partSettings = PartSetting::pluck('qty_box', 'part_number');
+        $partSettings = app(\App\Services\DisplayCatalog::class)->capacities();
 
         $approvedOrders->each(function ($order) use ($plans, $partSettings, $pendingAdditionalApprovalByOrderId, $splitLockedByOrderId, $globalActiveSession, $currentUserId) {
             $plan = $plans[$order->id];
@@ -527,8 +527,7 @@ class DeliveryOrderController extends Controller
             ->limit(50)
             ->get();
 
-        $partNumbers = PartSetting::orderBy('part_number', 'asc')
-            ->pluck('part_number');
+        $partNumbers = app(\App\Services\DisplayCatalog::class)->numbers();
 
         return view('operator.delivery.create', compact('myOrders', 'partNumbers'));
     }
@@ -657,8 +656,7 @@ class DeliveryOrderController extends Controller
             return redirect()->route('delivery.create')->with('error', 'Order tidak dalam status koreksi.');
         }
 
-        $partNumbers = PartSetting::orderBy('part_number', 'asc')
-            ->pluck('part_number');
+        $partNumbers = app(\App\Services\DisplayCatalog::class)->numbers();
 
         return view('operator.delivery.edit', compact('order', 'partNumbers'));
     }

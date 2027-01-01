@@ -128,7 +128,7 @@ class DashboardController extends Controller
         $analytics = $access->dashboardMode($userRole) === RoleFeatureAccess::DASHBOARD_ANALYTICS;
         if ($analytics) {
             if ($userRole === 'admin' && ! $request->expectsJson()) {
-                app(ExpiredBoxService::class)->syncStatuses();
+                app(ExpiredBoxService::class)->syncForDashboard();
             }
             return $this->operational($request, compact('userRole'));
         }
@@ -136,6 +136,15 @@ class DashboardController extends Controller
             return response()->view('export.dashboard')->header('Cache-Control', 'private, no-store');
         }
 
+        if ($userRole === 'admin_warehouse') app(ExpiredBoxService::class)->syncForDashboard();
+        $stats = app(\App\Services\ReadCache::class)->remember('dashboard', 'role:'.$userRole.':'.today()->toDateString(),
+            fn () => $this->roleStats($userRole), lock: true);
+
+        return response()->view('shared.dashboard', compact('stats', 'userRole'))->header('Cache-Control', 'private, no-store');
+    }
+
+    private function roleStats(string $userRole): array
+    {
         $stats = [];
         $stockSummaryTotals = $userRole === 'sales' ? [] : $this->buildStockSummaryTotals();
         $today = today();
@@ -192,7 +201,6 @@ class DashboardController extends Controller
         elseif ($userRole === 'admin_warehouse') {
             // Get expired box information
             $expiredService = app(ExpiredBoxService::class);
-            $expiredService->syncStatuses();
             $expiryCounts = $expiredService->getExpirableBoxesQuery()
                 ->whereIn('boxes.expired_status', ['warning', 'expired'])->groupBy('boxes.expired_status')
                 ->select('boxes.expired_status')->selectRaw('COUNT(*) AS box_count')->pluck('box_count', 'expired_status');
@@ -210,6 +218,6 @@ class DashboardController extends Controller
             ];
         }
 
-        return response()->view('shared.dashboard', compact('stats', 'userRole'))->header('Cache-Control', 'private, no-store');
+        return $stats;
     }
 }

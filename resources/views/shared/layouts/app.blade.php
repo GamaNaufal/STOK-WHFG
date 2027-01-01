@@ -62,7 +62,7 @@
     <!-- Bootstrap 5 JS -->
     <script src="{{ asset('vendor/bootstrap-5.3.0/dist/js/bootstrap.bundle.min.js') }}"></script>
     <script src="{{ asset('vendor/sweetalert2-11.26.25/dist/sweetalert2.all.min.js') }}"></script>
-    <script src="{{ asset('js/alert-helper.js') }}"></script>
+    <script src="{{ asset('js/alert-helper.js') }}?v={{ filemtime(public_path('js/alert-helper.js')) }}"></script>
     <script src="{{ asset('js/data-select.js') }}?v={{ filemtime(public_path('js/data-select.js')) }}"></script>
     @include('shared.layouts.partials.layout-shell-scripts')
     <script type="module">

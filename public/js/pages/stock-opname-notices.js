@@ -20,6 +20,7 @@
     let state;
     let clockOffset = 0;
     let fetching = false;
+    let lastRefresh = -Infinity;
     let lastStage = '';
     let restoreFocus;
 
@@ -170,8 +171,10 @@
     }
 
     async function refresh() {
-        if (document.hidden || fetching) return;
+        // focus and visibilitychange commonly fire together on tab switches.
+        if (document.hidden || fetching || performance.now() - lastRefresh < 500) return;
         fetching = true;
+        lastRefresh = performance.now();
         try {
             const response = await fetch(root.dataset.url, {
                 headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' }, cache: 'no-store', signal: AbortSignal.timeout(10000),

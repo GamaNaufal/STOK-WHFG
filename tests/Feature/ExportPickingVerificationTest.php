@@ -176,8 +176,8 @@ class ExportPickingVerificationTest extends TestCase
         $this->assertTrue($first->fulfillment->picking_required);
         $this->get(route('export.picking.index'))->assertOk()->assertSee('PICK-PLAN');
         $helper = $this->get(route('export.picking.show', ['pallet' => $pallet->id]))->assertOk()
-            ->assertSee('data-ok="'.asset('audio/OK.mp3').'"', false)
-            ->assertSee('data-ng="'.asset('audio/NG.mp3').'"', false)
+            ->assertSee('data-ok="'.asset('audio/OK.mp3').'?v='.filemtime(public_path('audio/OK.mp3')).'"', false)
+            ->assertSee('data-ng="'.asset('audio/NG.mp3').'?v='.filemtime(public_path('audio/NG.mp3')).'"', false)
             ->assertSee('data-export-pick-scan data-scan-feedback', false);
         $this->assertMatchesRegularExpression('/<tr data-pick-box-number="'.$first->box_number.'" class="">/', $helper->getContent());
         $this->postJson(route('export.picking.seek', ['pallet' => $pallet->id]), ['box_number' => $second->box_number])->assertOk()->assertJsonPath('success', false)->assertJsonPath('blocked', false);

@@ -6,9 +6,10 @@ use App\Models\DeliveryIssue;
 use App\Models\DeliveryOrder;
 use App\Models\StockLocation;
 use App\Observers\StockLocationObserver;
+use App\Services\ReadCache;
+use App\Services\ReadCacheInvalidation;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\View;
 use Illuminate\Support\ServiceProvider;
@@ -20,7 +21,7 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
-        //
+        $this->app->scoped(ReadCache::class);
     }
 
     /**
@@ -50,6 +51,7 @@ class AppServiceProvider extends ServiceProvider
         }
 
         StockLocation::observe(StockLocationObserver::class);
+        ReadCacheInvalidation::register();
 
         View::composer('warehouse.expired-box.*', function ($view) {
             $export = request()->routeIs('export.expired-box.*');
@@ -79,34 +81,25 @@ class AppServiceProvider extends ServiceProvider
                     'label' => $item['label'], 'group' => $item['group_label'], 'icon' => $item['icon'],
                     'route' => route($item['route']), 'keywords' => $item['keywords'],
                 ], $featureNavigation));
-                $cacheTtlSeconds = 30;
-                if (in_array(Auth::user()->role, ['admin', 'admin_warehouse', 'supervisi'], true)
-                    && (Auth::user()->canAccess('not_full_request') || Auth::user()->canAccess('not_full_approval'))) {
-                    $view->with('exportNotFullPending', \App\Models\ExportNotFullRequest::pending()->count());
+                $user = Auth::user();
+                $badges = [];
+                if (in_array($user->role, ['admin', 'admin_warehouse', 'supervisi'], true)
+                    && ($user->canAccess('not_full_request') || $user->canAccess('not_full_approval'))) {
+                    $badges['exportNotFullPending'] = fn () => \App\Models\ExportNotFullRequest::pending()->count();
                 }
-
-                // Delivery count for Warehouse Operator
-                if (Auth::user()->canAccess('delivery_schedule')) {
-                    $deliveryCount = Cache::remember('sidebar_delivery_count', $cacheTtlSeconds, function () {
-                        return DeliveryOrder::where('status', 'approved')->count();
-                    });
-                    $view->with('pendingDeliveryCount', $deliveryCount);
+                if ($user->canAccess('delivery_schedule')) {
+                    $badges['pendingDeliveryCount'] = fn () => DeliveryOrder::where('status', 'approved')->count();
                 }
-
-                // Pending Approval count for PPC
-                if (Auth::user()->canAccess('delivery_approval')) {
-                    $approvalCount = Cache::remember('sidebar_approval_count', $cacheTtlSeconds, function () {
-                        return DeliveryOrder::where('status', 'pending')->count();
-                    });
-                    $view->with('pendingApprovalCount', $approvalCount);
+                if ($user->canAccess('delivery_approval')) {
+                    $badges['pendingApprovalCount'] = fn () => DeliveryOrder::where('status', 'pending')->count();
                 }
-
-                // Scan Issues count for Admin Warehouse
-                if (Auth::user()->canAccess('delivery_issues')) {
-                    $scanIssueCount = Cache::remember('sidebar_scan_issue_count_v2', $cacheTtlSeconds, function () {
-                        return DeliveryIssue::where('status', 'pending')->count() + \App\Models\ExportPickingIssue::where('status', 'pending')->count();
-                    });
-                    $view->with('pendingScanIssueCount', $scanIssueCount);
+                if ($user->canAccess('delivery_issues')) {
+                    $badges['pendingScanIssueCount'] = fn () => DeliveryIssue::where('status', 'pending')->count()
+                        + \App\Models\ExportPickingIssue::where('status', 'pending')->count();
+                }
+                if ($badges) {
+                    $view->with(app(ReadCache::class)->remember('sidebar', implode('-', array_keys($badges)),
+                        fn () => array_map(fn ($count) => $count(), $badges)));
                 }
             }
 

@@ -34,7 +34,7 @@ class ExportCustomerStockController extends Controller
             try { app(ExportCustomerReservationService::class)->assertEditable($box); $box->customer_editable = true; }
             catch (ValidationException) { $box->customer_editable = false; }
         }
-        return view('export.stock.customer-reservations', compact('boxes', 'q', 'owner', 'process') + ['masterCustomers' => app(ExportCustomerService::class)->options(),
+        return view('export.stock.customer-reservations', compact('boxes', 'q', 'owner', 'process') + ['masterCustomers' => app(\App\Services\DisplayCatalog::class)->customers(),
             'ownerCustomers' => \App\Models\ExportCustomer::orderBy('name')->get(),
             'legacyAllocationCount' => app(ExportLegacyGeneralAllocationService::class)->pending()->count()]);
     }

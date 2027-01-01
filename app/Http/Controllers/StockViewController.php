@@ -792,8 +792,7 @@ class StockViewController extends Controller
         $allPallets = $items->pluck('pallet_number')->filter()->unique()->values();
         $allBoxNumbers = $items->pluck('box_number')->filter()->unique()->values();
         $allLocations = $items->pluck('location')->filter()->unique()->values();
-        $masterPartCapacities = PartSetting::query()
-            ->orderBy('part_number')->pluck('qty_box', 'part_number');
+        $masterPartCapacities = app(\App\Services\DisplayCatalog::class)->capacities();
         // pluck(part_number) returns strings even for all-numeric part labels.
         $masterPartNumbers = $masterPartCapacities->keys()->map(fn ($part) => (string) $part);
         $masterPartCapacities = $masterPartCapacities->all();
