@@ -37,7 +37,8 @@ class StockViewByPartExport extends TextSafeExport implements FromCollection, Wi
 
     private function rows(bool $trackGroupRows = false): \Generator
     {
-        $rows = collect($this->stocks)->sort(function ($left, $right) {
+        // The SQL cursor is already ordered across all pages. Keep collection callers compatible.
+        $rows = $this->stocks instanceof \Illuminate\Support\LazyCollection ? $this->stocks : collect($this->stocks)->sort(function ($left, $right) {
             return match ($this->sortMode) {
                 'part_desc' => $this->compareNullableString($right['part_number'] ?? null, $left['part_number'] ?? null),
                 'total_box_asc' => $this->compareNullableNumber($left['total_box'] ?? null, $right['total_box'] ?? null),

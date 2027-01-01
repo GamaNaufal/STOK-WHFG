@@ -18,6 +18,8 @@ use App\Models\StockInput;
 use App\Models\StockWithdrawal;
 use App\Models\User;
 use App\Services\AuditService;
+use App\Services\LocalStockQuery;
+use Illuminate\Pagination\LengthAwarePaginator;
 use App\Services\PalletDeliveryLockService;
 use App\Services\StockBoxBatchSelection;
 use App\Services\StockBoxDeletionBatch;
@@ -30,103 +32,10 @@ use Illuminate\Support\Facades\DB;
 
 class StockViewController extends Controller
 {
-    public function __construct(private readonly PalletDeliveryLockService $palletDeliveryLockService)
-    {
-    }
-
-    private function resolveDirectBoxTarget(string $search, $items): ?array
-    {
-        $needle = mb_strtolower(trim($search));
-        if ($needle === '') {
-            return null;
-        }
-
-        // 1. Exact match on box_number or box_id
-        $exactMatches = $items
-            ->filter(function ($item) use ($needle) {
-                $boxId = isset($item['box_id']) ? (string) $item['box_id'] : '';
-                $boxNumber = isset($item['box_number']) ? (string) $item['box_number'] : '';
-                if ($boxId === '' && $boxNumber === '') {
-                    return false;
-                }
-
-                return mb_strtolower($boxId) === $needle
-                    || mb_strtolower($boxNumber) === $needle;
-            })
-            ->values();
-
-        if ($exactMatches->count() === 1) {
-            $target = $exactMatches->first();
-            if (! empty($target['box_id'])) {
-                return [
-                    'box_id' => (int) $target['box_id'],
-                    'box_number' => (string) ($target['box_number'] ?? ''),
-                    'pallet_id' => ! empty($target['pallet_id']) ? (int) $target['pallet_id'] : null,
-                    'pallet_number' => (string) ($target['pallet_number'] ?? ''),
-                    'status_label' => $target['status_label'] ?? null,
-                ];
-            }
-        }
-
-        // 2. Partial match if exactly 1 box matches
-        if ($exactMatches->isEmpty()) {
-            $partialMatches = $items
-                ->filter(function ($item) use ($needle) {
-                    $boxId = isset($item['box_id']) ? (string) $item['box_id'] : '';
-                    $boxNumber = isset($item['box_number']) ? (string) $item['box_number'] : '';
-                    if ($boxId === '' && $boxNumber === '') {
-                        return false;
-                    }
-
-                    return ($boxId !== '' && mb_strpos(mb_strtolower($boxId), $needle) !== false)
-                        || ($boxNumber !== '' && mb_strpos(mb_strtolower($boxNumber), $needle) !== false);
-                })
-                ->values();
-
-            if ($partialMatches->count() === 1) {
-                $target = $partialMatches->first();
-                if (! empty($target['box_id'])) {
-                    return [
-                        'box_id' => (int) $target['box_id'],
-                        'box_number' => (string) ($target['box_number'] ?? ''),
-                        'pallet_id' => ! empty($target['pallet_id']) ? (int) $target['pallet_id'] : null,
-                        'pallet_number' => (string) ($target['pallet_number'] ?? ''),
-                        'status_label' => $target['status_label'] ?? null,
-                    ];
-                }
-            }
-        }
-
-        return null;
-    }
-
-    private function matchesGlobalSearch(?string $search, ?string $location, ?string $partNumber, ?string $palletNumber, ?string $boxNumber = null, $boxId = null): bool
-    {
-        if (! filled($search)) {
-            return true;
-        }
-
-        $needle = mb_strtolower(trim((string) $search));
-        if ($needle === '') {
-            return true;
-        }
-
-        $candidates = [
-            (string) ($location ?? ''),
-            (string) ($partNumber ?? ''),
-            (string) ($palletNumber ?? ''),
-            (string) ($boxNumber ?? ''),
-            (string) ($boxId ?? ''),
-        ];
-
-        foreach ($candidates as $candidate) {
-            if ($candidate !== '' && mb_stripos($candidate, $needle) !== false) {
-                return true;
-            }
-        }
-
-        return false;
-    }
+    public function __construct(
+        private readonly PalletDeliveryLockService $palletDeliveryLockService,
+        private readonly LocalStockQuery $stock,
+    ) {}
 
     private function canDeleteStock(?object $user): bool
     {
@@ -284,574 +193,79 @@ class StockViewController extends Controller
         return $sortMode;
     }
 
-    private function toTimestamp($value): ?int
-    {
-        if ($value instanceof \DateTimeInterface) {
-            return $value->getTimestamp();
-        }
-
-        if (is_numeric($value)) {
-            return (int) $value;
-        }
-
-        if (is_string($value) && trim($value) !== '') {
-            $timestamp = strtotime($value);
-
-            return $timestamp !== false ? $timestamp : null;
-        }
-
-        return null;
-    }
-
-    private function compareNullableString($left, $right, string $direction = 'asc'): int
-    {
-        $leftValue = mb_strtolower(trim((string) ($left ?? '')));
-        $rightValue = mb_strtolower(trim((string) ($right ?? '')));
-
-        if ($leftValue === '' && $rightValue === '') {
-            return 0;
-        }
-
-        if ($leftValue === '') {
-            return 1;
-        }
-
-        if ($rightValue === '') {
-            return -1;
-        }
-
-        $comparison = strcmp($leftValue, $rightValue);
-
-        return $direction === 'desc' ? -$comparison : $comparison;
-    }
-
-    private function compareNullableNumber($left, $right, string $direction = 'asc'): int
-    {
-        $leftIsMissing = ! is_numeric($left);
-        $rightIsMissing = ! is_numeric($right);
-
-        if ($leftIsMissing && $rightIsMissing) {
-            return 0;
-        }
-
-        if ($leftIsMissing) {
-            return 1;
-        }
-
-        if ($rightIsMissing) {
-            return -1;
-        }
-
-        $comparison = ((float) $left) <=> ((float) $right);
-
-        return $direction === 'desc' ? -$comparison : $comparison;
-    }
-
-    private function compareNullableTimestamp($left, $right, string $direction = 'asc'): int
-    {
-        $leftTimestamp = $this->toTimestamp($left);
-        $rightTimestamp = $this->toTimestamp($right);
-
-        if ($leftTimestamp === null && $rightTimestamp === null) {
-            return 0;
-        }
-
-        if ($leftTimestamp === null) {
-            return 1;
-        }
-
-        if ($rightTimestamp === null) {
-            return -1;
-        }
-
-        $comparison = $leftTimestamp <=> $rightTimestamp;
-
-        return $direction === 'desc' ? -$comparison : $comparison;
-    }
-
-    private function buildPartGroups($items)
-    {
-        return collect($items)
-            ->groupBy('part_number')
-            ->map(fn ($itemGroup) => ['part_number' => $itemGroup->first()['part_number'], 'items' => $itemGroup]
-                + $this->summarizeStockGroup($itemGroup));
-    }
-
-    private function buildPalletGroups($items, array $mergedPalletIds = [])
-    {
-        $mergedPallets = array_fill_keys($mergedPalletIds, true);
-
-        return collect($items)
-            ->groupBy('pallet_id')
-            ->map(function ($itemGroup) use ($mergedPallets) {
-                $firstItem = $itemGroup->first();
-                return [
-                    'pallet_id' => $firstItem['pallet_id'],
-                    'pallet_number' => $firstItem['pallet_number'],
-                    'location' => $firstItem['location'] ?? 'Unknown',
-                    'items' => $itemGroup,
-                    'is_merged' => isset($mergedPallets[$firstItem['pallet_id']]),
-                ] + $this->summarizeStockGroup($itemGroup);
-            });
-    }
-
-    private function summarizeStockGroup($items): array
-    {
-        $box = $pcs = $expiredBox = $expiredPcs = 0;
-        $first = $latest = null;
-        $firstTimestamp = $latestTimestamp = null;
-        foreach ($items as $item) {
-            $box += $item['box_quantity'];
-            $pcs += $item['pcs_quantity'];
-            if ($item['is_expired'] ?? false) {
-                $expiredBox += $item['box_quantity'];
-                $expiredPcs += $item['pcs_quantity'];
-            }
-            $created = $this->toTimestamp($item['created_at'] ?? null);
-            if ($first === null || $created < $firstTimestamp) {
-                $first = $item;
-                $firstTimestamp = $created;
-            }
-            $updated = $this->toTimestamp($item['updated_at'] ?? null);
-            if ($latest === null || $updated > $latestTimestamp) {
-                $latest = $item;
-                $latestTimestamp = $updated;
-            }
-        }
-
-        return ['total_box' => (int) $box, 'total_pcs' => $pcs, 'expired_box' => (int) $expiredBox,
-            'expired_pcs' => (int) $expiredPcs, 'sort_created_at' => $first['created_at'] ?? null,
-            'sort_updated_at' => $latest['updated_at'] ?? ($latest['created_at'] ?? null)];
-    }
-    private function buildNotFullRows($items)
-    {
-        return collect($items)
-            ->map(function ($item) {
-                return [
-                    'box_id' => $item['box_id'] ?? null,
-                    'pallet_id' => $item['pallet_id'],
-                    'box_number' => $item['box_number'] ?? '-',
-                    'part_number' => $item['part_number'],
-                    'pcs_quantity' => $item['pcs_quantity'],
-                    'location' => $item['location'] ?? 'Unknown',
-                    'pallet_number' => $item['pallet_number'],
-                    'created_at' => $item['created_at'],
-                    'updated_at' => $item['updated_at'] ?? $item['created_at'],
-                    'reason' => $item['not_full_reason'] ?? null,
-                    'is_expired' => (bool) ($item['is_expired'] ?? false),
-                ];
-            })->values();
-    }
-
-    private function sortItemsByBoxId($items, string $sortMode = 'box_id_asc')
-    {
-        return $this->sortRowsForView('box_id', $items, $sortMode);
-    }
-
-    private function sortRowsForView(string $viewMode, $rows, string $sortMode)
-    {
-        $sortedRows = collect($rows)->sort(function ($left, $right) use ($viewMode, $sortMode) {
-            return match ($viewMode) {
-                'part' => match ($sortMode) {
-                    'part_desc' => $this->compareNullableString($right['part_number'] ?? null, $left['part_number'] ?? null),
-                    'total_box_asc' => $this->compareNullableNumber($left['total_box'] ?? null, $right['total_box'] ?? null),
-                    'total_box_desc' => $this->compareNullableNumber($right['total_box'] ?? null, $left['total_box'] ?? null),
-                    'total_pcs_asc' => $this->compareNullableNumber($left['total_pcs'] ?? null, $right['total_pcs'] ?? null),
-                    'total_pcs_desc' => $this->compareNullableNumber($right['total_pcs'] ?? null, $left['total_pcs'] ?? null),
-                    'created_oldest' => $this->compareNullableTimestamp($left['sort_created_at'] ?? null, $right['sort_created_at'] ?? null),
-                    'created_newest' => $this->compareNullableTimestamp($right['sort_created_at'] ?? null, $left['sort_created_at'] ?? null),
-                    'updated_oldest' => $this->compareNullableTimestamp($left['sort_updated_at'] ?? null, $right['sort_updated_at'] ?? null),
-                    'updated_newest' => $this->compareNullableTimestamp($right['sort_updated_at'] ?? null, $left['sort_updated_at'] ?? null),
-                    default => $this->compareNullableString($left['part_number'] ?? null, $right['part_number'] ?? null),
-                },
-                'box_id' => match ($sortMode) {
-                    'box_id_asc' => $this->compareNullableNumber($left['box_id'] ?? null, $right['box_id'] ?? null),
-                    'box_id_desc' => $this->compareNullableNumber($right['box_id'] ?? null, $left['box_id'] ?? null),
-                    'box_number_asc' => $this->compareNullableString($left['box_number'] ?? null, $right['box_number'] ?? null),
-                    'box_number_desc' => $this->compareNullableString($right['box_number'] ?? null, $left['box_number'] ?? null),
-                    'part_asc' => $this->compareNullableString($left['part_number'] ?? null, $right['part_number'] ?? null),
-                    'part_desc' => $this->compareNullableString($right['part_number'] ?? null, $left['part_number'] ?? null),
-                    'pallet_asc' => $this->compareNullableString($left['pallet_number'] ?? null, $right['pallet_number'] ?? null),
-                    'pallet_desc' => $this->compareNullableString($right['pallet_number'] ?? null, $left['pallet_number'] ?? null),
-                    'pcs_asc' => $this->compareNullableNumber($left['pcs_quantity'] ?? null, $right['pcs_quantity'] ?? null),
-                    'pcs_desc' => $this->compareNullableNumber($right['pcs_quantity'] ?? null, $left['pcs_quantity'] ?? null),
-                    'location_asc' => $this->compareNullableString($left['location'] ?? null, $right['location'] ?? null),
-                    'location_desc' => $this->compareNullableString($right['location'] ?? null, $left['location'] ?? null),
-                    'created_oldest' => $this->compareNullableTimestamp($left['created_at'] ?? null, $right['created_at'] ?? null),
-                    'created_newest' => $this->compareNullableTimestamp($right['created_at'] ?? null, $left['created_at'] ?? null),
-                    'updated_oldest' => $this->compareNullableTimestamp($left['updated_at'] ?? null, $right['updated_at'] ?? null),
-                    'updated_newest' => $this->compareNullableTimestamp($right['updated_at'] ?? null, $left['updated_at'] ?? null),
-                    default => $this->compareNullableNumber($left['box_id'] ?? null, $right['box_id'] ?? null),
-                },
-                'pallet' => match ($sortMode) {
-                    'pallet_desc' => $this->compareNullableString($right['pallet_number'] ?? null, $left['pallet_number'] ?? null),
-                    'location_asc' => $this->compareNullableString($left['location'] ?? null, $right['location'] ?? null),
-                    'location_desc' => $this->compareNullableString($right['location'] ?? null, $left['location'] ?? null),
-                    'total_box_asc' => $this->compareNullableNumber($left['total_box'] ?? null, $right['total_box'] ?? null),
-                    'total_box_desc' => $this->compareNullableNumber($right['total_box'] ?? null, $left['total_box'] ?? null),
-                    'total_pcs_asc' => $this->compareNullableNumber($left['total_pcs'] ?? null, $right['total_pcs'] ?? null),
-                    'total_pcs_desc' => $this->compareNullableNumber($right['total_pcs'] ?? null, $left['total_pcs'] ?? null),
-                    'created_oldest' => $this->compareNullableTimestamp($left['sort_created_at'] ?? null, $right['sort_created_at'] ?? null),
-                    'created_newest' => $this->compareNullableTimestamp($right['sort_created_at'] ?? null, $left['sort_created_at'] ?? null),
-                    'updated_oldest' => $this->compareNullableTimestamp($left['sort_updated_at'] ?? null, $right['sort_updated_at'] ?? null),
-                    'updated_newest' => $this->compareNullableTimestamp($right['sort_updated_at'] ?? null, $left['sort_updated_at'] ?? null),
-                    default => $this->compareNullableString($left['pallet_number'] ?? null, $right['pallet_number'] ?? null),
-                },
-                'not_full' => match ($sortMode) {
-                    'box_number_asc' => $this->compareNullableString($left['box_number'] ?? null, $right['box_number'] ?? null),
-                    'box_number_desc' => $this->compareNullableString($right['box_number'] ?? null, $left['box_number'] ?? null),
-                    'part_asc' => $this->compareNullableString($left['part_number'] ?? null, $right['part_number'] ?? null),
-                    'part_desc' => $this->compareNullableString($right['part_number'] ?? null, $left['part_number'] ?? null),
-                    'pallet_asc' => $this->compareNullableString($left['pallet_number'] ?? null, $right['pallet_number'] ?? null),
-                    'pallet_desc' => $this->compareNullableString($right['pallet_number'] ?? null, $left['pallet_number'] ?? null),
-                    'pcs_asc' => $this->compareNullableNumber($left['pcs_quantity'] ?? null, $right['pcs_quantity'] ?? null),
-                    'pcs_desc' => $this->compareNullableNumber($right['pcs_quantity'] ?? null, $left['pcs_quantity'] ?? null),
-                    'location_asc' => $this->compareNullableString($left['location'] ?? null, $right['location'] ?? null),
-                    'location_desc' => $this->compareNullableString($right['location'] ?? null, $left['location'] ?? null),
-                    'created_oldest' => $this->compareNullableTimestamp($left['created_at'] ?? null, $right['created_at'] ?? null),
-                    'created_newest' => $this->compareNullableTimestamp($right['created_at'] ?? null, $left['created_at'] ?? null),
-                    'updated_oldest' => $this->compareNullableTimestamp($left['updated_at'] ?? null, $right['updated_at'] ?? null),
-                    'updated_newest' => $this->compareNullableTimestamp($right['updated_at'] ?? null, $left['updated_at'] ?? null),
-                    default => $this->compareNullableString($left['box_number'] ?? null, $right['box_number'] ?? null),
-                },
-                default => 0,
-            };
-        })->values();
-
-        return $sortedRows;
-    }
-
-    private function getCanonicalPalletByVisibleBoxId(): array
-    {
-        return DB::table('pallet_boxes as pb')
-            ->join('pallets as p', 'p.id', '=', 'pb.pallet_id')
-            ->leftJoin('stock_locations as sl', 'sl.pallet_id', '=', 'p.id')
-            ->join('boxes as b', 'b.id', '=', 'pb.box_id')
-            ->whereNull('p.deleted_at')
-            ->whereNull('b.deleted_at')
-            ->where('b.is_withdrawn', false)
-            ->where(function ($q) {
-                $q->whereNull('b.expired_status')->orWhere('b.expired_status', '!=', 'handled');
-            })
-            ->groupBy('pb.box_id')
-            ->select(
-                'pb.box_id',
-                DB::raw('COALESCE(MIN(CASE WHEN sl.warehouse_location IS NOT NULL AND sl.warehouse_location != "Unknown" THEN pb.pallet_id END), MIN(pb.pallet_id)) as canonical_pallet_id')
-            )
-            ->pluck('canonical_pallet_id', 'pb.box_id')
-            ->map(fn ($id) => (int) $id)
-            ->all();
-    }
-
-    private function buildStockItems(?string $search = null)
-    {
-        $canonicalPalletByBoxId = $this->getCanonicalPalletByVisibleBoxId();
-
-        $palletQuery = Pallet::query()
-            ->select(['id', 'pallet_number'])
-            ->with([
-                'stockLocation:id,pallet_id,warehouse_location',
-                'items:id,pallet_id,part_number,box_quantity,pcs_quantity,created_at,updated_at',
-                'boxes' => function ($query) {
-                    $query->withTrashed()
-                        ->select([
-                            'boxes.id',
-                            'boxes.box_number',
-                            'boxes.part_number',
-                            'boxes.pcs_quantity',
-                            'boxes.is_not_full',
-                            'boxes.not_full_reason',
-                            'boxes.is_withdrawn',
-                            'boxes.expired_status',
-                            'boxes.reactivated_until',
-                            'boxes.created_at',
-                            'boxes.updated_at',
-                            'boxes.deleted_at',
-                        ]);
-                },
-            ])
-            ->where(function ($q) {
-                $q->whereHas('stockLocation', function ($q2) {
-                    $q2->where('warehouse_location', '!=', 'Unknown');
-                })->orWhereHas('boxes', function ($q2) {
-                    $q2->whereNull('boxes.deleted_at')
-                        ->where('boxes.is_withdrawn', false)
-                        ->where(function ($q3) {
-                            $q3->whereNull('boxes.expired_status')->orWhere('boxes.expired_status', '!=', 'handled');
-                        });
-                });
-            });
-
-        $items = [];
-
-        $palletQuery->chunkById(200, function ($pallets) use (&$items, $search, $canonicalPalletByBoxId) {
-            foreach ($pallets as $pallet) {
-                $location = $pallet->stockLocation->warehouse_location ?? 'Unknown';
-                $hasAnyBoxHistory = $pallet->boxes->isNotEmpty();
-
-                // Physical stock includes expired boxes for visibility, but never withdrawn/deleted boxes.
-                $visibleBoxes = $pallet->boxes
-                    ->whereNull('deleted_at')
-                    ->where('is_withdrawn', false)
-                    ->reject(fn ($box) => $box->expired_status === 'handled')
-                    ->filter(function ($box) use ($canonicalPalletByBoxId, $pallet) {
-                        $boxId = (int) $box->id;
-                        $canonicalPalletId = (int) ($canonicalPalletByBoxId[$boxId] ?? $pallet->id);
-
-                        return $canonicalPalletId === (int) $pallet->id;
-                    });
-
-                if ($visibleBoxes->isNotEmpty()) {
-                    if ($search) {
-                        $visibleBoxes = $visibleBoxes->filter(function ($box) use ($search, $pallet, $location) {
-                            return $this->matchesGlobalSearch(
-                                $search,
-                                $location,
-                                $box->part_number,
-                                $pallet->pallet_number,
-                                $box->box_number,
-                                $box->id
-                            );
-                        });
-                    }
-
-                    foreach ($visibleBoxes as $box) {
-                        $items[] = [
-                            'box_id' => $box->id,
-                            'pallet_id' => $pallet->id,
-                            'pallet_number' => $pallet->pallet_number,
-                            'location' => $location,
-                            'part_number' => $box->part_number,
-                            'box_number' => $box->box_number,
-                            'box_quantity' => 1,
-                            'pcs_quantity' => (int) $box->pcs_quantity,
-                            'created_at' => $box->created_at,
-                            'updated_at' => $box->updated_at,
-                            'is_expired' => $box->isExpiryUnavailable(),
-                            'status_label' => $box->isExpiryUnavailable() ? 'Expired' : ($box->expired_status === 'warning' ? 'Warning' : 'Aktif'),
-                            'is_not_full' => (bool) $box->is_not_full,
-                            'not_full_reason' => $box->not_full_reason,
-                        ];
-                    }
-                } elseif (! $hasAnyBoxHistory) {
-                    // Fallback only for legacy pallets that truly have no box history.
-                    $legacyItems = $pallet->items->filter(function ($item) {
-                        return $item->pcs_quantity > 0 || $item->box_quantity > 0;
-                    });
-
-                    if ($search) {
-                        $legacyItems = $legacyItems->filter(function ($item) use ($search, $pallet, $location) {
-                            return $this->matchesGlobalSearch(
-                                $search,
-                                $location,
-                                $item->part_number,
-                                $pallet->pallet_number
-                            );
-                        });
-                    }
-
-                    foreach ($legacyItems as $item) {
-                        $items[] = [
-                            'box_id' => null,
-                            'pallet_id' => $pallet->id,
-                            'pallet_number' => $pallet->pallet_number,
-                            'location' => $location,
-                            'part_number' => $item->part_number,
-                            'box_number' => null,
-                            'box_quantity' => (int) $item->box_quantity,
-                            'pcs_quantity' => (int) $item->pcs_quantity,
-                            'created_at' => $item->created_at,
-                            'updated_at' => $item->updated_at,
-                            'is_not_full' => false,
-                            'not_full_reason' => null,
-                        ];
-                    }
-                }
-            }
-        });
-
-        // Include visible orphan boxes, including expired stock without a current pallet.
-        $orphanBoxQuery = Box::query()
-            ->whereNull('deleted_at')
-            ->where('is_withdrawn', false)
-            ->where(function ($q) {
-                $q->whereNull('expired_status')->orWhere('expired_status', '!=', 'handled');
-            });
-
-        $indexedBoxIds = [];
-        if ($search) {
-            // Preserve the legacy search fallback for boxes that match SQL's collation
-            // but did not match the canonical pallet row in PHP.
-            foreach ($items as $item) {
-                if ($item['box_id'] !== null) {
-                    $indexedBoxIds[$item['box_id']] = true;
-                }
-            }
-            $orphanBoxQuery->where(function ($q) use ($search) {
-                $q->where('box_number', 'like', "%{$search}%")
-                    ->orWhere('part_number', 'like', "%{$search}%")
-                    ->orWhere('id', $search);
-            });
-        } else {
-            // Every visible box linked to a live pallet is already in the canonical list.
-            $orphanBoxQuery->whereDoesntHave('pallets');
-        }
-
-        foreach ($orphanBoxQuery->lazyById(500) as $box) {
-            if (isset($indexedBoxIds[$box->id])) {
-                continue;
-            }
-            $expired = $box->isExpiryUnavailable();
-            $items[] = [
-                'box_id' => $box->id,
-                'pallet_id' => null,
-                'pallet_number' => 'Tanpa Pallet',
-                'location' => 'Belum Dialokasikan',
-                'part_number' => $box->part_number,
-                'box_number' => $box->box_number,
-                'box_quantity' => 1,
-                'pcs_quantity' => (int) $box->pcs_quantity,
-                'created_at' => $box->created_at,
-                'updated_at' => $box->updated_at,
-                'is_expired' => $expired,
-                'status_label' => $expired ? 'Expired' : ($box->expired_status === 'warning' ? 'Warning' : 'Aktif'),
-                'is_not_full' => (bool) $box->is_not_full,
-                'not_full_reason' => $box->not_full_reason ?? 'Orphan Box',
-            ];
-        }
-
-        return collect($items)->sortBy('created_at');
-    }
-
     public function index(Request $request)
     {
-        $search = $request->input('search');
-        $viewMode = $request->input('view_mode', 'part'); // Default view by part
+        $filters = $request->validate(['search' => 'nullable|string', 'sort' => 'nullable|string',
+            'view_mode' => 'nullable|string', 'page' => 'nullable|integer|min:1']);
+        $search = $filters['search'] ?? null;
+        $mode = $filters['view_mode'] ?? 'part';
+        if (! in_array($mode, ['part', 'pallet', 'box_id', 'not_full'], true)) $mode = 'part';
 
-        $items = $this->buildStockItems($search);
-        $directBoxTarget = filled($search) ? $this->resolveDirectBoxTarget((string) $search, $items) : null;
-
-        // Auto-switch to box_id view mode if user searched a box without specifying view_mode and there are no part matches
-        if (! $request->filled('view_mode') && filled($search) && $items->isNotEmpty()) {
-            $hasPartMatches = $items->contains(function ($item) use ($search) {
-                return mb_stripos((string) ($item['part_number'] ?? ''), trim((string) $search)) !== false;
-            });
-            if (! $hasPartMatches) {
-                $viewMode = 'box_id';
+        $data = ReportSnapshot::read(function () use ($request, $filters, $search, $mode) {
+            $items = $this->stock->items($search, notFull: $mode === 'not_full');
+            $summary = $this->stock->summary($items, $search);
+            $viewMode = ! $request->filled('view_mode') && filled($search) && $summary->records && ! $summary->has_part
+                ? 'box_id' : $mode;
+            $sortMode = $this->normalizeSortMode($viewMode, $filters['sort'] ?? null);
+            $total = (int) match ($viewMode) {
+                'part' => $summary->parts, 'pallet' => $summary->pallets, default => $summary->records,
+            };
+            $size = LocalStockQuery::PAGE_SIZE;
+            $page = min((int) ($filters['page'] ?? 1), max(1, (int) ceil($total / $size)));
+            $rows = $total ? $this->stock->ordered($items, $viewMode, $sortMode)->forPage($page, $size)
+                ->get()->map($this->stock->row(...)) : collect();
+            if ($viewMode === 'pallet' && $rows->isNotEmpty()) {
+                $merged = AuditLog::where('model', 'Pallet')->where('type', 'pallet_merged')
+                    ->whereIn('model_id', $rows->pluck('pallet_id')->filter())->pluck('model_id')->flip();
+                $rows = $rows->map(fn ($row) => $row + ['is_merged' => $merged->has($row['pallet_id'])]);
             }
-        }
+            $pages = (new LengthAwarePaginator($rows, $total, $size, $page, ['path' => $request->url()]))
+                ->appends(['view_mode' => $viewMode, 'search' => $search, 'sort' => $sortMode])->fragment('stock-results');
 
-        $sortMode = $this->normalizeSortMode($viewMode, $request->input('sort'));
-        $sortOptions = $this->getSortOptionsByViewMode($viewMode);
+            return compact('search', 'viewMode', 'sortMode', 'pages') + [
+                'sortOptions' => $this->getSortOptionsByViewMode($viewMode),
+                'groupedByPart' => $viewMode === 'part' ? $rows : collect(),
+                'groupedByPallet' => $viewMode === 'pallet' ? $rows : collect(),
+                'groupedByBoxId' => $viewMode === 'box_id' ? $rows : collect(),
+                'notFullBoxes' => $viewMode === 'not_full' ? $rows : collect(),
+                'totalPallets' => (int) $summary->pallets, 'summaryTotalParts' => (int) $summary->parts,
+                'summaryTotalBox' => (int) $summary->boxes, 'summaryTotalPcs' => (int) $summary->pcs,
+                'summaryExpiredBox' => (int) $summary->expired_boxes, 'summaryExpiredPcs' => (int) $summary->expired_pcs,
+                'directBoxTarget' => $page === 1 && filled($search) && $total ? $this->stock->directBox($items, $search) : null,
+            ];
+        });
 
-        if ($viewMode === 'not_full') {
-            $items = $items->filter(fn ($item) => ! empty($item['is_not_full']))->values();
-        }
-        // Calculate total pallets from the filtered items
-        $totalPallets = $items->pluck('pallet_id')->unique()->count();
-
-        // Data for "By Part" view
-        $groupedByPart = collect();
-        if ($viewMode === 'part') {
-            $groupedByPart = $this->sortRowsForView('part', $this->buildPartGroups($items), $sortMode);
-        }
-
-        $groupedByBoxId = collect();
-        if ($viewMode === 'box_id') {
-            $groupedByBoxId = $this->sortItemsByBoxId($items, $sortMode);
-        }
-
-        // Data for "By Pallet" view
-        $groupedByPallet = collect();
-        if ($viewMode === 'pallet') {
-            $palletIds = $items->pluck('pallet_id')->unique()->values();
-            $mergedPalletIds = AuditLog::where('model', 'Pallet')
-                ->where('type', 'pallet_merged')
-                ->whereIn('model_id', $palletIds)
-                ->pluck('model_id')
-                ->unique()
-                ->toArray();
-
-            $groupedByPallet = $this->sortRowsForView('pallet', $this->buildPalletGroups($items, $mergedPalletIds), $sortMode);
-        }
-
-        $notFullBoxes = collect();
-        if ($viewMode === 'not_full') {
-            $notFullBoxes = $this->sortRowsForView('not_full', $this->buildNotFullRows($items), $sortMode);
-        }
-
-        // Calculate totals for summary cards regardless of view mode
-        // We use the raw items collection to calculate these compatible with both views
-        $expiredItems = $items->where('is_expired', true);
-        $summaryExpiredBox = $expiredItems->sum('box_quantity');
-        $summaryExpiredPcs = $expiredItems->sum('pcs_quantity');
-        $summaryTotalBox = $items->sum('box_quantity');
-        $summaryTotalPcs = $items->sum('pcs_quantity');
-        $summaryTotalParts = $items->pluck('part_number')->unique()->count();
-        $allParts = $items->pluck('part_number')->filter()->unique()->values();
-        $allPallets = $items->pluck('pallet_number')->filter()->unique()->values();
-        $allBoxNumbers = $items->pluck('box_number')->filter()->unique()->values();
-        $allLocations = $items->pluck('location')->filter()->unique()->values();
-        $masterPartCapacities = app(\App\Services\DisplayCatalog::class)->capacities();
-        // pluck(part_number) returns strings even for all-numeric part labels.
-        $masterPartNumbers = $masterPartCapacities->keys()->map(fn ($part) => (string) $part);
-        $masterPartCapacities = $masterPartCapacities->all();
-
-        return view('shared.stock-view.index', compact(
-            'groupedByPart',
-            'groupedByBoxId',
-            'groupedByPallet',
-            'notFullBoxes',
-            'search',
-            'viewMode',
-            'totalPallets',
-            'summaryTotalBox',
-            'summaryExpiredBox',
-            'summaryExpiredPcs',
-            'summaryTotalPcs',
-            'summaryTotalParts',
-            'allParts',
-            'allPallets',
-            'allBoxNumbers',
-            'allLocations',
-            'directBoxTarget',
-            'masterPartNumbers',
-            'masterPartCapacities',
-            'sortMode',
-            'sortOptions'
-        ));
+        $capacities = $request->user()->canAccess('stock_edit')
+            ? app(\App\Services\DisplayCatalog::class)->capacities() : collect();
+        return view('shared.stock-view.index', $data + [
+            'masterPartNumbers' => $capacities->keys()->map(fn ($part) => (string) $part),
+            'masterPartCapacities' => $capacities->all(),
+        ]);
     }
 
-    // API: Get stock grouped by part number
+    public function suggestions(Request $request)
+    {
+        $data = $request->validate(['q' => 'nullable|string|max:255', 'not_full' => 'nullable|boolean']);
+
+        return response()->json($this->stock->suggestions(trim($data['q'] ?? ''), $request->boolean('not_full')))
+            ->header('Cache-Control', 'private, no-store');
+    }
+
     public function apiGetStockByPart()
     {
-        // This endpoint supplies available stock to withdrawal forms; keep expired stock excluded.
-        $items = $this->buildStockItems()->reject(fn ($item) => !empty($item['is_expired']));
+        // This endpoint supplies withdrawal forms. Expired stock remains excluded.
+        $items = $this->stock->items()->where('is_expired', 0);
+        $parts = $this->stock->ordered($items, 'part', 'part_asc')->get()
+            ->map(fn ($row) => ['part_number' => $row->part_number, 'total_box' => (int) $row->total_box,
+                'total_pcs' => (int) $row->total_pcs]);
 
-        $groupedByPart = $items->groupBy('part_number')->map(function ($itemGroup) {
-            $totalPcs = $itemGroup->sum('pcs_quantity');
-            $totalBox = $itemGroup->sum('box_quantity');
-
-            return [
-                'part_number' => $itemGroup->first()['part_number'],
-                'total_box' => (int) $totalBox,
-                'total_pcs' => $totalPcs,
-            ];
-        })->sortBy(function ($row) {
-            return mb_strtolower((string) ($row['part_number'] ?? ''));
-        }, SORT_STRING)->values();
-
-        return response()->json($groupedByPart);
+        return response()->json($parts);
     }
 
-    // API: Get detailed information for a specific part number
     public function apiGetPartDetail($partNumber)
     {
-        $items = $this->buildStockItems()
-            ->filter(function ($item) use ($partNumber) {
-                return $item['part_number'] === $partNumber;
-            })
-            ->values();
+        $items = $this->stock->items(part: $partNumber)->orderBy('created_at')->orderBy('row_id')
+            ->get()->map($this->stock->row(...));
 
         if ($items->isEmpty()) {
             return response()->json(['error' => 'Part not found'], 404);
@@ -870,7 +284,7 @@ class StockViewController extends Controller
                 'box_quantity' => $item['box_quantity'],
                 'pcs_quantity' => $item['pcs_quantity'],
                 'location' => $item['location'] ?? 'Unknown',
-                'created_at' => $item['created_at']->format('d M Y H:i'),
+                'created_at' => $item['created_at']?->format('d M Y H:i'),
                 'stored_at_raw' => optional($item['created_at'])->format('Y-m-d H:i:s'),
                 'is_expired' => (bool) ($item['is_expired'] ?? false),
                 'status_label' => $item['status_label'] ?? 'Aktif',
@@ -1789,7 +1203,7 @@ class StockViewController extends Controller
         $sortMode = $this->normalizeSortMode('part', $request->query('sort'));
 
         return ReportSnapshot::read(function () use ($search, $sortMode) {
-            $stocks = $this->buildPartGroups($this->buildStockItems($search));
+            $stocks = $this->stock->ordered($this->stock->items($search), 'part', $sortMode)->cursor()->map($this->stock->row(...));
             $sheet = (new StockViewByPartExport($stocks, $sortMode))->stream();
 
             return (new StreamingWorkbook)->download([$sheet], 'stock_by_part_'.now()->format('Ymd_His').'.xlsx');
@@ -1804,7 +1218,8 @@ class StockViewController extends Controller
         $search = $request->query('search');
         $sortMode = $this->normalizeSortMode('box_id', $request->query('sort'));
         return ReportSnapshot::read(function () use ($search, $sortMode) {
-            $sheet = (new StockViewByBoxIdExport($this->buildStockItems($search), $sortMode))->stream();
+            $stocks = $this->stock->ordered($this->stock->items($search), 'box_id', $sortMode)->cursor()->map($this->stock->row(...));
+            $sheet = (new StockViewByBoxIdExport($stocks, $sortMode))->stream();
 
             return (new StreamingWorkbook)->download([$sheet], 'stock_by_box_id_'.now()->format('Ymd_His').'.xlsx');
         });
@@ -1820,7 +1235,7 @@ class StockViewController extends Controller
 
         return ReportSnapshot::read(function () use ($search, $sortMode) {
             // The pallet workbook has no merged marker, so it needs no merge history lookup.
-            $stocks = $this->buildPalletGroups($this->buildStockItems($search));
+            $stocks = $this->stock->ordered($this->stock->items($search), 'pallet', $sortMode)->cursor()->map($this->stock->row(...));
             $sheet = (new StockViewByPalletExport($stocks, $sortMode))->stream();
 
             return (new StreamingWorkbook)->download([$sheet], 'stock_by_pallet_'.now()->format('Ymd_His').'.xlsx');

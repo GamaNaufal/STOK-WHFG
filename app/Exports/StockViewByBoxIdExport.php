@@ -37,7 +37,8 @@ class StockViewByBoxIdExport extends TextSafeExport implements FromCollection, W
 
     private function rows(bool $trackGroupRows = false): \Generator
     {
-        $rows = collect($this->stocks)->sort(function ($left, $right) {
+        // The SQL cursor is already ordered across all pages. Keep collection callers compatible.
+        $rows = $this->stocks instanceof \Illuminate\Support\LazyCollection ? $this->stocks : collect($this->stocks)->sort(function ($left, $right) {
             return match ($this->sortMode) {
                 'box_id_desc' => $this->compareNullableNumber($right['box_id'] ?? null, $left['box_id'] ?? null),
                 'box_number_asc' => $this->compareNullableString($left['box_number'] ?? null, $right['box_number'] ?? null),

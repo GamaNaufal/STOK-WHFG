@@ -50,12 +50,19 @@ class StockViewNavigationTest extends TestCase
         foreach (['part', 'pallet', 'box_id', 'not_full'] as $mode) {
             $r = $this->get(route('stock-view.index', ['view_mode' => $mode, 'search' => 'PART-TEST', 'sort' => 'created_newest']));
             $r->assertOk()->assertViewHas('viewMode', $mode)->assertViewHas('search', 'PART-TEST')->assertViewHas('sortMode', 'created_newest');
-            if ($mode !== 'not_full') {
+            $r->assertViewHas('summaryExpiredBox', $mode === 'not_full' ? 0 : 1);
+            if ($mode === 'box_id') {
                 $r->assertSee('12345680', false);
+            } elseif ($mode === 'part' || $mode === 'pallet') {
+                $this->assertSame(1, $r->viewData($mode === 'part' ? 'groupedByPart' : 'groupedByPallet')->first()['expired_box']);
             }
             $empty = $this->get(route('stock-view.index', ['view_mode' => $mode, 'search' => 'NONE']));
             $empty->assertOk()->assertViewHas('summaryTotalBox', 0);
         }
+        $this->getJson(route('stock-view.suggestions', ['q' => '12345680']))
+            ->assertExactJson([['value' => '12345680', 'types' => ['ID Box']]]);
+        $this->getJson(route('stock-view.suggestions', ['q' => '12345680', 'not_full' => 1]))
+            ->assertExactJson([]);
         foreach (['part', 'box-id', 'pallet'] as $mode) {
             $r = $this->get(route('stock-view.export-'.$mode, ['search' => 'PART-TEST']));
             $r->assertOk();

@@ -100,3 +100,15 @@
 .warehouse-app .stock-results[data-stock-view="not_full"] .stock-identity {
     background: #f3eaff; color: #6b21a8;
 }
+
+.warehouse-app .stock-results { scroll-margin-top: 5rem; }
+.warehouse-app .stock-pages {
+    display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap;
+    gap: .75rem; padding: 1rem; font-variant-numeric: tabular-nums;
+}
+.warehouse-app .stock-pages .btn { display: inline-flex; align-items: center; min-height: 44px; }
+.warehouse-app #stock-page { width: 5.5rem; min-height: 44px; }
+@media (max-width: 767px) {
+    .warehouse-app .stock-pages { justify-content: center; }
+    .warehouse-app .stock-pages form { order: -1; width: 100%; justify-content: center; }
+}

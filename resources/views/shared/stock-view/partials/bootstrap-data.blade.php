@@ -2,12 +2,9 @@
 {!! json_encode([
     'canEditBox' => Auth::user()->canAccess('stock_edit'),
     'canDeleteStock' => Auth::user()->canAccess('stock_delete'),
-    'allParts' => $allParts,
+    'suggestionsUrl' => route('stock-view.suggestions'),
     'masterParts' => $masterPartNumbers,
     'masterPartCapacities' => $masterPartCapacities ?? [],
-    'allPallets' => $allPallets,
-    'allBoxNumbers' => $allBoxNumbers,
-    'allLocations' => $allLocations,
     'search' => $search,
     'directBoxTarget' => $directBoxTarget,
     'viewMode' => $viewMode,

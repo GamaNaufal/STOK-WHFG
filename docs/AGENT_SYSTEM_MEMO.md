@@ -2,6 +2,20 @@
 
 Terakhir diverifikasi dari source code: 1 Januari 2027 (pembaruan inkremental).
 
+**Lihat Stok Lokal dan laporan gudang, 1 Januari 2027**
+
+- LocalStockQuery menyusun stok untuk halaman, rincian part, daftar part
+  pengambilan dan Excel. Box dihitung satu kali pada pallet aktif dengan ID
+  terkecil yang memiliki lokasi selain Unknown, lalu ID aktif terkecil bila
+  lokasi belum diketahui. Box tanpa pallet aktif tetap masuk daftar. Ringkasan
+  legacy hanya digunakan bila pallet berlokasi dan tidak memiliki riwayat
+  pallet_boxes. Daftar part untuk pengambilan tetap mengecualikan expired.
+- StockViewController menampilkan 50 baris per halaman. Kartu total dan Excel
+  meliputi seluruh hasil filter. GET stock-view/suggestions mengikuti izin
+  stock_view dan mengembalikan maksimal delapan saran. Pembacaan stok tetap
+  langsung dari database. WarehouseReportController menggabungkan opsi
+  status dan total per status. Lihat [pengujian tahap 3](performance/stock-pagination.md).
+
 **Cache tampilan dan sinkronisasi expired, 1 Januari 2027**
 
 - Pengaturan ada di config/read_cache.php. ReadCache dan ReadCacheInvalidation

@@ -5,7 +5,7 @@
 @section('styles')
 @include('shared.stock-view.partials.styles')
 <link href="{{ asset('css/stock-view-toolbar.css') }}" rel="stylesheet">
-<link href="{{ asset('css/stock-view-results.css') }}" rel="stylesheet">
+<link href="{{ asset('css/stock-view-results.css') }}?v={{ filemtime(public_path('css/stock-view-results.css')) }}" rel="stylesheet">
 <link href="{{ asset('css/stock-bulk-delete.css') }}?v={{ filemtime(public_path('css/stock-bulk-delete.css')) }}" rel="stylesheet">
 @endsection
 
@@ -141,7 +141,7 @@
 <div class="row">
     <div class="col-12">
         @if(($viewMode === 'part' && $groupedByPart->count() > 0) || ($viewMode === 'box_id' && $groupedByBoxId->count() > 0) || ($viewMode === 'pallet' && $groupedByPallet->count() > 0) || ($viewMode === 'not_full' && $notFullBoxes->count() > 0))
-            <div class="card border-0 shadow-sm stock-results" data-stock-view="{{ $viewMode }}" style="border-radius: 12px; overflow: hidden;">
+            <div id="stock-results" tabindex="-1" class="card border-0 shadow-sm stock-results" data-stock-view="{{ $viewMode }}" style="border-radius: 12px; overflow: hidden;">
                 <div class="app-section-heading" style="background: linear-gradient(135deg, #0C7779 0%, #249E94 100%);
                             color: white; 
                             padding: 20px 24px; 
@@ -347,7 +347,7 @@
                                                     data-part-number="{{ $partData['part_number'] }}"
                                                     data-total-box="{{ $partData['total_box'] }}"
                                                     data-total-pcs="{{ $partData['total_pcs'] }}"
-                                                    data-pallet-count="{{ $partData['items']->count() }}"
+                                                    data-pallet-count="{{ $partData['item_count'] }}"
                                                     style="background: linear-gradient(135deg, #0C7779 0%, #249E94 100%); 
                                                            color: white; 
                                                            border: none; 
@@ -504,7 +504,7 @@
                                             {{ $box['location'] }}
                                         </td>
                                         <td style="padding: 16px 20px; color: #6b7280;">
-                                            {{ $box['created_at']->format('d M Y H:i') }}
+                                            {{ $box['created_at']?->format('d M Y H:i') }}
                                         </td>
                                         <td style="padding: 16px 20px; text-align: center;">
                                             <div class="d-inline-flex gap-1 flex-wrap justify-content-center">
@@ -529,6 +529,30 @@
                     </table>
                 </div>
                 <p class="stock-scroll-hint">Geser tabel untuk melihat seluruh kolom. Identitas stok tetap terlihat pada layar kecil.</p>
+                @if($pages->hasPages())
+                    <nav class="stock-pages border-top" aria-label="Halaman hasil stok">
+                        <span>{{ number_format($pages->firstItem(), 0, ',', '.') }}–{{ number_format($pages->lastItem(), 0, ',', '.') }}
+                            dari {{ number_format($pages->total(), 0, ',', '.') }} hasil</span>
+                        <div class="d-flex flex-wrap gap-2 align-items-center justify-content-center">
+                            @if($pages->previousPageUrl())
+                                <a class="btn btn-outline-primary" rel="prev" href="{{ $pages->previousPageUrl() }}">Sebelumnya</a>
+                            @endif
+                            <form method="GET" action="{{ route('stock-view.index') }}#stock-results" class="d-flex gap-2 align-items-center">
+                                <input type="hidden" name="view_mode" value="{{ $viewMode }}">
+                                <input type="hidden" name="sort" value="{{ $sortMode }}">
+                                <input type="hidden" name="search" value="{{ $search }}">
+                                <label for="stock-page" class="visually-hidden">Nomor halaman</label>
+                                <input class="form-control" type="number" id="stock-page" name="page" required
+                                       min="1" max="{{ $pages->lastPage() }}" value="{{ $pages->currentPage() }}">
+                                <span>dari {{ $pages->lastPage() }}</span>
+                                <button class="btn btn-light" type="submit">Buka</button>
+                            </form>
+                            @if($pages->nextPageUrl())
+                                <a class="btn btn-outline-primary" rel="next" href="{{ $pages->nextPageUrl() }}">Berikutnya</a>
+                            @endif
+                        </div>
+                    </nav>
+                @endif
             </div>
         @else
             <div class="card border-0 shadow-sm" style="border-radius: 12px;">

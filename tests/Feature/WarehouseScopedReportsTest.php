@@ -14,6 +14,7 @@ class WarehouseScopedReportsTest extends TestCase
     use RefreshDatabase, \Tests\Concerns\SeedsExistingExportStock;
     private User $operator;
     private User $reporter;
+    private int $receiptBatchId;
     protected function setUp(): void
     {
         parent::setUp();$this->withoutVite();$this->travelTo(now()->setDate(2026,10,30)->setTime(10,0));
@@ -27,6 +28,7 @@ class WarehouseScopedReportsTest extends TestCase
         $delivery=app(ExportDeliveryPlanService::class)->save(['plan_code'=>'RPT-DELIVERY','customer_name'=>'Customer Report','delivery_deadline'=>'2026-11-20','source_type'=>'manual','items'=>[['part_number'=>'RPT-A','pcs_quantity'=>30]]],$this->operator);
         $plan=app(ExportPalletPlanningService::class)->save($delivery->id,['revision'=>0,'delivery_revision'=>1,'action'=>'finalize','pallets'=>[['master_location_id'=>$location->id,'items'=>[['part_setting_id'=>$part->id,'box_quantity'=>3]]]]],$this->operator);
         $bulk=app(ExportReceivingBatchService::class);$batch=$bulk->start($this->operator)->fresh();
+        $this->receiptBatchId = $batch->id;
         foreach(['00000001','00000002','00000003']as$number)$batch=$bulk->scan($batch->id,['box_number'=>$number,'part_number'=>'RPT-A','revision'=>$batch->revision,'scan_token'=>(string)Str::uuid()],$this->operator);
         $bulk->process($batch->id,$batch->revision,$this->operator);
         foreach (ExportStockBox::get() as $box) {
@@ -163,10 +165,30 @@ class WarehouseScopedReportsTest extends TestCase
     public function test_receipt_transaction_search_and_report_reads_do_not_change_inventory_or_audits(): void
     {
         $this->fixture();$service=app(WarehouseReportService::class);$before=[ExportStockBox::withTrashed()->count(),AuditLog::count()];
-        $this->assertSame(3,$service->query($this->filters('receipts',['q'=>'TRX-000001']))->count());
+        // MySQL does not reset AUTO_INCREMENT when the previous test rolls back.
+        $reference = sprintf('TRX-%06d', $this->receiptBatchId);
+        $this->assertSame(3,$service->query($this->filters('receipts',['q'=>$reference]))->count());
+        $this->assertSame(0,$service->query($this->filters('receipts',['q'=>$reference.'9']))->count());
         $this->assertSame(1,$service->query($this->filters('stock',['q'=>'Pallet cadangan']))->count());
         foreach(array_keys(WarehouseReportService::KINDS)as$kind)$this->get(route('reports.records',['scope'=>'export','kind'=>$kind]))->assertOk();
         $this->assertSame($before,[ExportStockBox::withTrashed()->count(),AuditLog::count()]);
+    }
+
+    public function test_receipt_totals_follow_the_selected_status_and_keep_other_options_in_the_same_day(): void
+    {
+        $this->fixture();
+        $filters = ['scope' => 'export', 'kind' => 'receipts', 'status' => 'shipped',
+            'start_date' => '2026-10-30', 'end_date' => '2026-10-30'];
+        $this->get(route('reports.records', $filters))->assertOk()
+            ->assertViewHas('rows', fn ($rows) => $rows->total() === 2 && $rows->count() === 2)
+            ->assertViewHas('totals', fn ($totals) => (int) $totals->records === 2
+                && (int) $totals->boxes === 2 && (int) $totals->pcs === 20)
+            ->assertViewHas('statusOptions', fn ($options) => isset($options['received'], $options['shipped']));
+
+        $filters['start_date'] = $filters['end_date'] = '2026-10-29';
+        $this->get(route('reports.records', $filters))->assertOk()
+            ->assertViewHas('rows', fn ($rows) => $rows->total() === 0)
+            ->assertViewHas('totals', fn ($totals) => (int) $totals->pcs === 0);
     }
 
     public function test_excel_treats_customer_formula_text_as_literal_text(): void

@@ -152,12 +152,12 @@ class WarehouseReportService
             'fulfillment'=>$this->exportFulfillment(),'returns'=>$this->exportReturns()} : match($kind){
             'stock'=>$this->domesticStock(),'fulfillment'=>$this->domesticFulfillment(),'returns'=>$this->domesticReturns(), default=>throw new \LogicException('Domestic receipt/shipment reports retain their existing controller.')};
         $query=DB::query()->fromSub($base,'records');
-        foreach(['start_date'=>'>=','end_date'=>'<='] as $key=>$operator)if($filters[$key]!=='')$query->where('occurred_at',$operator,$filters[$key].($key==='start_date'?' 00:00:00':' 23:59:59'));
-        // Delivery deadlines are date-only and use the selected calendar dates inclusively.
-        if($kind==='fulfillment'){
-            $query=DB::query()->fromSub($base,'records');
-            if($filters['start_date']!=='')$query->whereDate('occurred_at','>=',$filters['start_date']);
-            if($filters['end_date']!=='')$query->whereDate('occurred_at','<=',$filters['end_date']);
+        // Keep indexed date columns bare. A date-only deadline sorts before midnight in SQLite.
+        if ($filters['start_date'] !== '') {
+            $query->where('occurred_at', '>=', $filters['start_date'].($kind === 'fulfillment' ? '' : ' 00:00:00'));
+        }
+        if ($filters['end_date'] !== '') {
+            $query->where('occurred_at', '<', \Illuminate\Support\Carbon::parse($filters['end_date'])->addDay()->toDateString());
         }
         foreach(['warehouse_location'=>'location','customer_name'=>'customer_name']as$key=>$column)if($filters[$key]!=='')$query->where($column,'like','%'.$filters[$key].'%');
         if($filters['user_id']!=='')$query->where('actor_id',$filters['user_id']);

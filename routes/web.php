@@ -284,6 +284,8 @@ Route::middleware(['auth', 'active', 'features', \App\Http\Middleware\CheckStock
     // Stock View Routes (Warehouse Operator, PPC, Admin Warehouse, Supervisi, Admin)
     Route::group([], function () {
         Route::get('/stock-view', [StockViewController::class, 'index'])->name('stock-view.index');
+        Route::get('/stock-view/suggestions', [StockViewController::class, 'suggestions'])
+            ->middleware(\App\Http\Middleware\ReadOnlySession::class)->name('stock-view.suggestions');
         Route::get('/stock-view/export-part', [StockViewController::class, 'exportByPart'])->name('stock-view.export-part');
         Route::get('/stock-view/export-box-id', [StockViewController::class, 'exportByBoxId'])->name('stock-view.export-box-id');
         Route::get('/stock-view/export-pallet', [StockViewController::class, 'exportByPallet'])->name('stock-view.export-pallet');

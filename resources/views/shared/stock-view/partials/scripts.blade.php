@@ -1,4 +1,5 @@
 <script type="module">
+    import {initStockSuggestions} from '{{ asset('js/pages/local-stock-suggestions.mjs') }}?v={{ filemtime(public_path('js/pages/local-stock-suggestions.mjs')) }}';
     import {fetchRead} from '{{ asset('js/fetch-read.js') }}?v={{ filemtime(public_path('js/fetch-read.js')) }}';
     const bootstrapDataEl = document.getElementById('stockViewBootstrap');
     let bootstrapData = {};
@@ -17,11 +18,7 @@
     const editBoxModal = editBoxModalEl ? new bootstrap.Modal(editBoxModalEl) : null;
     const boxHistoryModal = boxHistoryModalEl ? new bootstrap.Modal(boxHistoryModalEl) : null;
     const deleteConfirmModal = deleteConfirmModalEl ? new bootstrap.Modal(deleteConfirmModalEl) : null;
-    const allParts = Array.isArray(bootstrapData.allParts) ? bootstrapData.allParts : [];
     const masterParts = Array.isArray(bootstrapData.masterParts) ? bootstrapData.masterParts : [];
-    const allPallets = Array.isArray(bootstrapData.allPallets) ? bootstrapData.allPallets : [];
-    const allBoxNumbers = Array.isArray(bootstrapData.allBoxNumbers) ? bootstrapData.allBoxNumbers : [];
-    const allLocations = Array.isArray(bootstrapData.allLocations) ? bootstrapData.allLocations : [];
     const currentSearch = String(bootstrapData.search || '').trim();
     const directBoxTarget = bootstrapData.directBoxTarget && typeof bootstrapData.directBoxTarget === 'object'
         ? bootstrapData.directBoxTarget
@@ -129,17 +126,6 @@
         }
     }
 
-    function sortLabelsAscending(items) {
-        return [...new Set((items || []).filter(Boolean))].sort((left, right) =>
-            String(left).localeCompare(String(right), undefined, {
-                sensitivity: 'base'
-            })
-        );
-    }
-
-    function normalizeSearchKey(value) {
-        return String(value ?? '').trim().toLowerCase();
-    }
 
     function escapeHtml(input) {
         return String(input ?? '')
@@ -206,13 +192,6 @@
         }, duration);
     }
 
-    let sortedSearchTerms;
-    let searchTermTypes;
-
-    function getSearchTermTypes(term) {
-        const key = normalizeSearchKey(term);
-        return searchTermTypes.filter(([, terms]) => terms.has(key)).map(([label]) => label);
-    }
 
     function syncModalA11y(modalEl) {
         if (!modalEl) return;
@@ -420,73 +399,7 @@
         if (editBoxModalEl.classList.contains('show')) alertEl.focus();
     }
 
-    const hasSearchUi = searchInput && searchDropdown && searchForm;
-
-    function loadSearchSuggestions(searchTerm) {
-        if (!hasSearchUi) return;
-        sortedSearchTerms ??= sortLabelsAscending([...allParts, ...allPallets, ...allBoxNumbers, ...allLocations]);
-        searchTermTypes ??= [['No Part', allParts], ['Pallet', allPallets], ['ID Box', allBoxNumbers], ['Lokasi', allLocations]]
-            .map(([label, terms]) => [label, new Set(terms.map(normalizeSearchKey))]);
-        const query = searchTerm.toLowerCase();
-        const filtered = [];
-        for (const item of sortedSearchTerms) {
-            if (!String(item).toLowerCase().includes(query)) continue;
-            filtered.push(item);
-            if (filtered.length === 8) break;
-        }
-        searchDropdown.replaceChildren();
-        if (!filtered.length) {
-            const message = document.createElement('div');
-            message.className = 'stock-toolbar__message';
-            message.textContent = searchTerm.trim()
-                ? 'Tidak ada saran yang cocok. Tekan Terapkan untuk mencari.'
-                : 'Belum ada saran pencarian.';
-            searchDropdown.appendChild(message);
-        }
-        filtered.forEach(item => {
-            const suggestion = document.createElement('button');
-            suggestion.type = 'button';
-            suggestion.className = 'stock-toolbar__suggestion';
-            suggestion.innerHTML = `<span>${escapeHtml(item)}</span><span class="stock-toolbar__types">${
-                getSearchTermTypes(item).map(type => `<span>${escapeHtml(type)}</span>`).join('')
-            }</span>`;
-            suggestion.addEventListener('click', () => {
-                searchInput.value = item;
-                searchDropdown.style.display = 'none';
-                searchInput.setAttribute('aria-expanded', 'false');
-                searchForm.submit();
-            });
-            searchDropdown.appendChild(suggestion);
-        });
-    }
-
-    if (hasSearchUi) {
-        const searchRegion = searchInput.closest('.stock-toolbar__search');
-        const hideSuggestions = () => {
-            searchDropdown.style.display = 'none';
-            searchInput.setAttribute('aria-expanded', 'false');
-        };
-        const showSuggestions = () => {
-            loadSearchSuggestions(searchInput.value);
-            searchDropdown.style.display = 'block';
-            searchInput.setAttribute('aria-expanded', 'true');
-        };
-        searchInput.addEventListener('focus', showSuggestions);
-        searchInput.addEventListener('input', showSuggestions);
-        searchRegion.addEventListener('focusout', event => {
-            if (!searchRegion.contains(event.relatedTarget)) hideSuggestions();
-        });
-        document.addEventListener('pointerdown', event => {
-            if (!searchRegion.contains(event.target)) hideSuggestions();
-        });
-        searchRegion.addEventListener('keydown', event => {
-            if (event.key === 'Escape') {
-                event.preventDefault();
-                searchInput.focus();
-                hideSuggestions();
-            }
-        });
-    }
+    initStockSuggestions({searchInput, searchDropdown, searchForm, suggestionsUrl: bootstrapData.suggestionsUrl, viewMode, fetchRead});
 
     window.viewDetail = function(partNumber) {
         const loadingEl = document.getElementById('detailLoadingSpinner');
@@ -1030,9 +943,6 @@
             sessionStorage.removeItem('stockViewSuccess');
             if (message) showAutoPopup(message, 'success', 3000);
         } catch { /* Storage may be unavailable in private browsing. */ }
-        if (hasSearchUi && searchInput.value) {
-            loadSearchSuggestions(searchInput.value);
-        }
 
         const shouldAutoOpenDirectBox = (
             viewMode === 'part'

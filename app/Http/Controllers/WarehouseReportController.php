@@ -26,11 +26,20 @@ class WarehouseReportController extends Controller
         $filters=$service->filters($request);
         if ($filters['kind'] === 'shipments') return app(ShipmentReportController::class)->index($request, app(\App\Services\ShipmentReportService::class));
         if($route=$this->domesticRoute($filters))return redirect()->route($route, array_filter($filters,fn($v)=>$v!==''));
-        $query=$service->query($filters);
-        [$totals, $rows] = ReportSnapshot::read(function () use ($query) {
-            $totals = (clone $query)->reorder()->selectRaw('COUNT(*) AS records, COALESCE(SUM(box_quantity),0) AS boxes, COALESCE(SUM(pcs_quantity),0) AS pcs')->first();
+        [$totals, $rows, $statusOptions] = ReportSnapshot::read(function () use ($service, $filters) {
+            // One grouped read supplies all status choices and the selected totals.
+            // Let the database apply the same collation as the paginated status filter.
+            $base = $service->query(array_replace($filters, ['status' => '']));
+            $groups = (clone $base)->reorder()->select('status')->groupBy('status')
+                ->selectRaw('COUNT(*) AS records, SUM(box_quantity) AS boxes, SUM(pcs_quantity) AS pcs')
+                ->selectRaw("CASE WHEN ? = '' OR status = ? THEN 1 ELSE 0 END AS included", [$filters['status'], $filters['status']])
+                ->get();
+            $options = $groups->mapWithKeys(fn ($group) => [$group->status => $service::statusLabel($group->status)])->all();
+            $selected = $groups->where('included', 1);
+            $totals = (object) ['records' => $selected->sum('records'), 'boxes' => $selected->sum('boxes'), 'pcs' => $selected->sum('pcs')];
+            if ($filters['status'] !== '') $base->where('status', $filters['status']);
 
-            return [$totals, $query->paginate(25, total: (int) $totals->records)->withQueryString()];
+            return [$totals, $base->paginate(25, total: (int) $totals->records)->withQueryString(), $options];
         });
         $columns=$service->columns($filters);
         $withSupport = $request->boolean('with_support');
@@ -39,7 +48,6 @@ class WarehouseReportController extends Controller
             $filters['user_id'] !== '' => User::query()->whereKey($filters['user_id'])->get(['id', 'name']),
             default => new Collection,
         };
-        $statusOptions=$service->query(array_replace($filters,['status'=>'']))->reorder()->select('status')->distinct()->pluck('status')->mapWithKeys(fn($status)=>[$status=>$service::statusLabel($status)])->all();
         if($filters['status']!=='')$statusOptions[$filters['status']]=$service::statusLabel($filters['status']);
         $hasDetail=$filters['kind']==='fulfillment'||($filters['kind']==='returns'&&$filters['scope']==='export');
         $periodNote=match($filters['kind']){
