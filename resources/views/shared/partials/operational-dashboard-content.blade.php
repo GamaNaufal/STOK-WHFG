@@ -109,6 +109,7 @@
                 @include('shared.partials.operational-dashboard-details')
             @else
                 <div class="od-panel od-body od-detail-placeholder" data-details-url="{{ route('dashboard.details', array_filter($filters, fn ($value) => $value !== '')) }}">
+                    @include('shared.partials.skeleton-rows')
                     <p class="od-muted mb-0" role="status">Lihat data pemenuhan, stok, dan aktivitas gudang.</p>
                     <a class="btn btn-sm btn-outline-secondary" href="{{ $detailLink('od-details') }}" data-details-fallback>Lihat rincian</a>
                 </div>

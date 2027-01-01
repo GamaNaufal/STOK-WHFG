@@ -1,9 +1,6 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import vm from 'node:vm';
-
-const source = readFileSync(new URL('../../public/js/pages/ppc-approval-decision.js', import.meta.url), 'utf8');
+import {initApprovalDecision} from '../../public/js/pages/ppc-approval-decision.js';
 
 function setup() {
     const element = (extra = {}) => ({
@@ -27,7 +24,7 @@ function setup() {
         'statusConfirmationText', 'statusNotes', 'statusNotesLabel',
         'statusNoteHelp', 'statusNoteError', 'statusSubmitButton',
         'impactPanel', 'impactIcon', 'impactTitle', 'impactDescription',
-        'impactList', 'impactRetry',
+        'impactList',
     ];
     const elements = Object.fromEntries(ids.map((id) => [id, element()]));
     const buttons = [];
@@ -53,7 +50,7 @@ function setup() {
         requests.push({ url, options, resolve, reject });
     });
     function start() {
-        vm.runInNewContext(source, {
+        initApprovalDecision({
             document,
             bootstrap: { Modal: { getOrCreateInstance: () => ({ show() { shown += 1; } }) } },
             fetch,
@@ -93,7 +90,7 @@ test('approval waits for impact check and a nonblank PPC note', async () => {
     assert.equal(ui.elements.modalStatusInput.value, 'approved');
 });
 
-test('failed impact check blocks approval, retry shows affected orders as text', async () => {
+test('failed impact check blocks approval, reopening shows affected orders as text', async () => {
     const ui = setup();
     const approve = ui.button(8, 'approved');
     ui.start();
@@ -102,9 +99,9 @@ test('failed impact check blocks approval, retry shows affected orders as text',
     await settle();
     assert.equal(ui.elements.impactPanel.dataset.state, 'error');
     assert.equal(ui.elements.statusSubmitButton.disabled, true);
-    assert.equal(ui.elements.impactRetry.hidden, false);
-
-    ui.elements.impactRetry.events.click();
+    assert.match(ui.elements.impactDescription.textContent, /buka kembali/);
+    ui.elements.statusModal.events['hide.bs.modal']();
+    approve.events.click();
     ui.requests[1].resolve({ ok: true, json: async () => ({ impacted: [{
         id: 9,
         customer_name: '<img src=x onerror=alert(1)>',
@@ -116,6 +113,22 @@ test('failed impact check blocks approval, retry shows affected orders as text',
     assert.equal(ui.elements.impactList.children[0].children[0].textContent,
         'Order #9 · <img src=x onerror=alert(1)>');
     assert.equal(ui.elements.statusSubmitButton.disabled, false);
+});
+
+test('approval stays locked during an automatic impact check and on persistent failure', async () => {
+    const ui = setup();
+    const approve = ui.button(8, 'approved');
+    ui.start();
+    approve.events.click();
+    ui.requests[0].resolve({ok: false, status: 503});
+    await new Promise(resolve => setTimeout(resolve, 850));
+    assert.equal(ui.requests.length, 2);
+    assert.equal(ui.elements.statusSubmitButton.disabled, true);
+    assert.equal(ui.elements.impactPanel.dataset.state, 'checking');
+    ui.requests[1].resolve({ok: false, status: 503});
+    await settle();
+    assert.equal(ui.elements.impactPanel.dataset.state, 'error');
+    assert.equal(ui.elements.statusSubmitButton.disabled, true);
 });
 
 test('a late impact response cannot overwrite another decision', async () => {

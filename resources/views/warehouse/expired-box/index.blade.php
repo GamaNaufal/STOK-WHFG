@@ -8,5 +8,5 @@
 <div class="expired-page" id="expired-workspace">@include('warehouse.expired-box.workspace')</div>
 @endsection
 @section('scripts')
-<script src="{{ asset('js/expired-box-workspace.js') }}?v={{ filemtime(public_path('js/expired-box-workspace.js')) }}" defer></script>
+<script type="module" src="{{ asset('js/expired-box-workspace.js') }}?v={{ filemtime(public_path('js/expired-box-workspace.js')) }}"></script>
 @endsection

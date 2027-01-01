@@ -751,7 +751,6 @@
             @if(request()->routeIs('dashboard'))
                 <div id="audit-feedback" class="dashboard-audit-feedback">
                     <p id="audit-feedback-message" role="status" aria-live="polite" aria-atomic="true"></p>
-                    <button type="button" id="audit-retry" class="btn btn-outline-secondary" hidden>Coba lagi</button>
                 </div>
             @endif
             <div id="audit-report-content" @if(request()->routeIs('dashboard')) tabindex="-1" aria-label="Hasil laporan audit" @endif>
@@ -1065,6 +1064,6 @@
     @endunless
 </script>
 @if(request()->routeIs('dashboard'))
-    <script src="{{ asset('js/pages/dashboard-audit.js') }}?v={{ filemtime(public_path('js/pages/dashboard-audit.js')) }}"></script>
+    <script type="module" src="{{ asset('js/pages/dashboard-audit.js') }}?v={{ filemtime(public_path('js/pages/dashboard-audit.js')) }}"></script>
 @endif
 @endsection

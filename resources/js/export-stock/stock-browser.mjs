@@ -1,3 +1,5 @@
+import {fetchRead} from '../../../public/js/fetch-read.js';
+
 export function createStockLoader({fetcher = (...args) => globalThis.fetch(...args), render, state}) {
     let version = 0, controller;
     const cancel = () => { ++version; controller?.abort(); controller = null; };
@@ -7,10 +9,10 @@ export function createStockLoader({fetcher = (...args) => globalThis.fetch(...ar
         controller = new AbortController();
         state({busy: true});
         try {
-            const response = await fetcher(url, {headers: {'Accept': 'application/json'}, signal: controller.signal});
+            const response = await fetchRead(url, {headers: {'Accept': 'application/json'}, signal: controller.signal}, fetcher);
             if (!response.ok) {
                 let message = response.status === 401 ? 'Sesi berakhir. Muat ulang halaman untuk masuk kembali.'
-                    : response.status === 403 ? 'Anda tidak memiliki akses ke stok ekspor.' : 'Daftar belum dapat dimuat. Coba lagi.';
+                    : response.status === 403 ? 'Anda tidak memiliki akses ke stok ekspor.' : 'Ubah filter atau muat ulang halaman.';
                 if (response.status === 422) {
                     const data = await response.json();
                     message = Object.values(data.errors ?? {}).flat()[0] ?? message;
@@ -25,7 +27,7 @@ export function createStockLoader({fetcher = (...args) => globalThis.fetch(...ar
             return true;
         } catch (error) {
             if (current === version && error.name !== 'AbortError') {
-                state({busy: false, error: error.message || 'Koneksi bermasalah. Coba lagi.'});
+                state({busy: false, error: error.name === 'Error' ? error.message : 'Periksa koneksi lalu ubah filter atau muat ulang halaman.'});
             }
             return false;
         } finally {
@@ -41,7 +43,6 @@ export function initStockBrowser({documentRef = globalThis.document, windowRef =
     if (!form) return;
     const results = documentRef.getElementById('export-stock-results');
     const status = documentRef.getElementById('stock-request-status');
-    const retry = documentRef.getElementById('stock-request-retry');
     const count = documentRef.getElementById('stock-result-count');
     const readiness = documentRef.getElementById('stock-customer-readiness');
     const customer = documentRef.getElementById('stock-customer');
@@ -49,13 +50,12 @@ export function initStockBrowser({documentRef = globalThis.document, windowRef =
     const totals = documentRef.getElementById('stock-customer-totals');
     const reset = documentRef.querySelector('[data-stock-reset]');
     const partFilter = form.querySelector('[data-stock-part-filter]');
-    let timer, lastUrl = windowRef.location.href, historyMode = 'replace', sortTrigger;
+    let timer, historyMode = 'replace', sortTrigger;
     const format = value => Number(value).toLocaleString('id-ID');
     const state = ({busy, error}) => {
         results.setAttribute('aria-busy', String(busy));
         readiness?.setAttribute('aria-busy', String(busy));
         status.textContent = busy ? 'Memperbarui stok…' : error ? 'Daftar belum diperbarui. '+error : count.textContent+' box ditemukan.';
-        retry.hidden = !error;
     };
     const loader = createStockLoader({fetcher, state, render: (data, url) => {
         const focusedSort = documentRef.activeElement === sortTrigger ? sortTrigger?.dataset.stockSort : null;
@@ -100,7 +100,7 @@ export function initStockBrowser({documentRef = globalThis.document, windowRef =
     };
     const load = (url, mode = 'replace', trigger = null) => {
         windowRef.clearTimeout(timer);
-        lastUrl = url; historyMode = mode; sortTrigger = trigger;
+        historyMode = mode; sortTrigger = trigger;
         return loader.load(url);
     };
     const apply = delayed => {
@@ -160,7 +160,6 @@ export function initStockBrowser({documentRef = globalThis.document, windowRef =
         if (event.submitter?.matches('[data-stock-export]')) return;
         event.preventDefault(); apply(false);
     });
-    retry.addEventListener('click', () => load(lastUrl, historyMode));
     reset.addEventListener('click', event => {
         event.preventDefault();
         const url = summaryUrl();

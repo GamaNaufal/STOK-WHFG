@@ -14,7 +14,8 @@ function element(extra = {}) {
 }
 function setup(fetcher, initial = false) {
     const root = element({dataset: {openOnLoad: String(initial)}}), content = element(), search = element(), title = element(), backButton = element({hidden: true});
-    const documentRef = element({getElementById(id) { return {'export-stock-box-modal': root, 'export-stock-box-content': content, 'receiving-stock-search': search, 'export-stock-box-title': title, 'export-stock-modal-back': backButton}[id]; }, createElement() { return element(); }});
+    const skeleton = {content: {cloneNode: () => element({className: 'ui-skeleton-rows'})}};
+    const documentRef = element({getElementById(id) { return {'export-stock-skeleton': skeleton, 'export-stock-box-modal': root, 'export-stock-box-content': content, 'receiving-stock-search': search, 'export-stock-box-title': title, 'export-stock-modal-back': backButton}[id]; }, createElement() { return element(); }});
     const modal = {shows: 0, show() { this.shows++; }};
     const api = initBoxModal({documentRef, fetcher, Modal: {getOrCreateInstance() { return modal; }}});
     return {root, content, search, title, backButton, documentRef, modal, ...api};
@@ -50,19 +51,30 @@ test('closing a loading dialog prevents its response from filling a hidden or ne
     assert.equal(ui.content.innerHTML, ''); assert.deepEqual(ui.content.children, []);
 });
 
-test('a network failure keeps the list usable and offers a retry for the same box', async () => {
+test('a temporary network failure automatically reloads the same box', async () => {
     let calls = 0;
-    const ui = setup(async () => { if (++calls === 1) throw new Error('Koneksi bermasalah'); return reply('RECOVERED'); });
+    const ui = setup(async () => { if (++calls === 1) throw new TypeError('Failed to fetch'); return reply('RECOVERED'); });
     await ui.open('/export/stock/1', element());
-    const alert = ui.content.children[0]; assert.equal(alert.attributes.role, 'alert');
-    assert.equal(alert.children[0].textContent, 'Koneksi bermasalah');
-    await alert.children[1].events.click(); assert.equal(ui.content.innerHTML, 'RECOVERED');
+    assert.equal(calls, 2);
+    assert.equal(ui.content.innerHTML, 'RECOVERED');
+});
+
+test('a persistent failure stops at two reads and shows a message without a retry control', async () => {
+    let calls = 0;
+    const ui = setup(async () => { calls++; return {ok: false, status: 503}; });
+    await ui.open('/export/stock/1', element());
+    assert.equal(calls, 2);
+    const alert = ui.content.children[0];
+    assert.equal(alert.attributes.role, 'alert');
+    assert.equal(alert.children.length, 0);
+    assert.match(alert.textContent, /buka kembali/);
+    assert.equal(ui.content.attributes['aria-busy'], undefined);
 });
 
 test('permission failures show an error, and direct box links open their server-rendered dialog without a fetch', async () => {
     const ui = setup(async () => ({ok: false, status: 403}));
     await ui.open('/export/stock/1', element());
-    assert.match(ui.content.children[0].children[0].textContent, /tidak memiliki akses/);
+    assert.match(ui.content.children[0].textContent, /tidak memiliki akses/);
     let requests = 0; const initial = setup(async () => { requests++; }, true);
     assert.equal(initial.modal.shows, 1); assert.equal(requests, 0);
 });
@@ -104,6 +116,8 @@ test('closing a pending pallet popup cancels rendering and returns focus to the 
     const pending = deferred(), ui = setup(() => pending.promise), trigger = element();
     const loading = ui.open('/stock/pallets/1/boxes', trigger, {kind: 'pallet'});
     assert.equal(ui.content.children[0].textContent, 'Memuat isi pallet...');
+    assert.equal(ui.content.children[0].className, 'visually-hidden');
+    assert.equal(ui.content.children[1].className, 'ui-skeleton-rows');
     ui.root.events['hidden.bs.modal']();
     pending.resolve(reply('STALE PALLET')); await loading;
     assert.equal(ui.content.innerHTML, '');

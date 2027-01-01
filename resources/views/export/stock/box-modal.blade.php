@@ -1,3 +1,6 @@
+<template id="export-stock-skeleton">
+    @include('shared.partials.skeleton-rows')
+</template>
 <div class="modal receiving-page" id="export-stock-box-modal" tabindex="-1" aria-hidden="true" aria-labelledby="export-stock-box-title" data-open-on-load="{{ $selected ? 'true' : 'false' }}">
     <div class="modal-dialog modal-dialog-centered modal-lg modal-dialog-scrollable modal-fullscreen-sm-down">
         <div class="modal-content">

@@ -7,13 +7,14 @@
         @if(in_array($filters['kind'],['shipments','fulfillment','returns']))<div class="col-md-4"><label class="form-label" for="record-customer">Customer</label><input class="form-control" id="record-customer" name="customer_name" maxlength="150" value="{{ $filters['customer_name'] }}"></div>@endif
         <div class="col-md-4">
             <label class="form-label" for="record-user">Operator</label>
-            @include('shared.partials.report-operators', ['id' => 'record-user', 'placeholder' => 'Semua operator', 'deferred' => ! $withSupport])
+            @include('shared.partials.report-operators', ['id' => 'record-user', 'placeholder' => 'Semua operator'])
             @unless($withSupport)
                 @include('shared.partials.report-support', [
                     'target' => 'record-user',
                     'supportUrl' => route('reports.records.operators', array_filter($filters, fn ($value) => $value !== '')),
                     'fallbackUrl' => request()->fullUrlWithQuery(['with_support' => 1]).'#record-user',
-                    'label' => 'Muat pilihan operator',
+                    'label' => 'Lihat semua operator',
+                    'loadOnOpen' => true,
                 ])
             @endunless
         </div>

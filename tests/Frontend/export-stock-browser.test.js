@@ -76,7 +76,6 @@ test('unified search and radio grouping apply filters and restore them through r
         'export-stock-filters': form,
         'export-stock-results': {setAttribute() {}, addEventListener() {}, innerHTML: ''},
         'stock-request-status': {textContent: ''},
-        'stock-request-retry': {addEventListener() {}, hidden: true},
         'stock-result-count': {textContent: '0'},
         'stock-customer': fields.customer,
         'stock-customer-totals': {querySelectorAll: () => totals},

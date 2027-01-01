@@ -98,11 +98,15 @@ tekan–lepas tetap seperti hasil yang telah disukai. Wind-up dan lintasan arcs
 tidak dipilih pada area saat ini karena belum ada gesture/perpindahan objek
 yang memerlukannya.
 
-Untuk pemuatan laporan, acknowledgement tetap langsung. Setelah 1,2 detik
-request berlangsung, beri penjelasan menunggu dan pilihan retry sambil hasil
-sebelumnya tetap terlihat. Retry membatalkan request browser lama, tidak
-dijalankan otomatis. Saat tombol retry disembunyikan, fokus keyboard beralih
-ke status tanpa scroll. Tidak memakai progres buatan atau menjanjikan waktu server.
+Untuk laporan, dashboard dan rincian stok, tampilkan skeleton saat menunggu
+data pertama. Saat filter diperbarui, pertahankan hasil sebelumnya dan beri
+penjelasan setelah 1,2 detik. Sesuai arahan 30 Desember 2026, hindari tombol
+Coba lagi. Jika koneksi atau server terganggu sementara, ulangi permintaan
+baca satu kali secara otomatis. Jika tetap gagal, tampilkan pesan singkat
+dengan cara memulihkan data lewat kontrol yang ada. Jangan ulangi permintaan
+yang dibatalkan, ditolak karena sesi atau izin, atau gagal validasi.
+Aturan ini hanya untuk pembacaan data, tidak berlaku untuk penyimpanan atau
+transaksi. Tidak memakai progres buatan atau menjanjikan waktu server.
 
 Download Excel mendapat feedback persiapan langsung dan indikator yang
 menggantikan ikon tanpa mengubah lebar tombol. Nyatakan file siap setelah

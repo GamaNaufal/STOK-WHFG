@@ -20,7 +20,7 @@ class ReportExportController extends Controller
         return redirect()->route($this->routeName($request, 'status'), $report);
     }
 
-    public function status(Request $request, string $report, ReportExports $exports)
+    public function status(Request $request, string $report)
     {
         $report = $this->ownedReport($request, $report);
         if ($report->expires_at->isPast() && in_array($report->status, ['queued', 'running'], true)) {
@@ -31,9 +31,8 @@ class ReportExportController extends Controller
         abort_if($report->expires_at->isPast(), 410);
 
         return response()->view('shared.report-export-status', [
-            'report' => $report, 'available' => $report->status === 'failed' && $exports->available(),
+            'report' => $report,
             'downloadRoute' => $this->routeName($request, 'file'),
-            'retryRoute' => $this->routeName($request, 'retry'),
         ])->header('Cache-Control', 'private, no-store');
     }
 

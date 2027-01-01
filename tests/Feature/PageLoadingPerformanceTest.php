@@ -62,11 +62,18 @@ class PageLoadingPerformanceTest extends TestCase
             DB::flushQueryLog();
             try {
                 $page = $this->get(route($list))->assertOk()->assertSee('js/report-support.js?v=', false)->assertDontSee($other->name);
+                $page->assertSee('data-report-support-on-open', false)
+                    ->assertSee('data-report-support-autoload', false)
+                    ->assertSee('data-report-support-url', false)
+                    ->assertDontSee('data-report-retry', false)
+                    ->assertDontSee('>Coba lagi<', false)
+                    ->assertSee('with_support=1', false);
                 if ($list === 'audit.index') {
-                    $page->assertSee('data-report-support-on-open', false)
-                        ->assertSee('data-report-support-autoload', false)
-                        ->assertSee('audit-metrics--placeholder', false)
+                    $page->assertSee('audit-metrics--placeholder', false)
                         ->assertDontSee('Seluruh aktivitas tercatat');
+                } else {
+                    $this->assertSame(4, substr_count($page->getContent(), 'class="ui-skeleton"'));
+                    $this->assertMatchesRegularExpression('/<select id="shipment-operator"[^>]*data-search-select/', $page->getContent());
                 }
                 foreach (DB::getQueryLog() as $query) {
                     $sql = strtolower($query['query']);

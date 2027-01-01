@@ -12,6 +12,7 @@
         wrapper.className = 'data-select-picker';
         const input = document.createElement('input');
         input.id = id;
+        if (select.id) input.dataset.selectSource = select.id;
         input.type = 'text';
         input.className = 'form-control';
         input.autocomplete = 'off';
@@ -56,6 +57,7 @@
         }
 
         function render() {
+            const opening = suggestions.hidden;
             const query = editing ? input.value.trim().toLocaleLowerCase('id-ID') : '';
             matches = Array.from(select.options).filter(option => !option.hidden
                 && !option.closest('optgroup')?.hidden
@@ -75,10 +77,11 @@
             list.replaceChildren(rows);
             list.scrollTop = 0;
             active = -1;
-            empty.hidden = matches.length > 0;
+            empty.hidden = matches.length > 0 || select.getAttribute('aria-busy') === 'true';
             suggestions.hidden = false;
             input.setAttribute('aria-expanded', 'true');
             input.removeAttribute('aria-activedescendant');
+            if (opening) select.dispatchEvent(new Event('data-select:open', { bubbles: true }));
         }
 
         function sync() {
@@ -94,7 +97,7 @@
                 if (labelledBy) element.setAttribute('aria-labelledby', labelledBy);
                 else element.removeAttribute('aria-labelledby');
             }
-            for (const attribute of ['aria-describedby', 'aria-invalid', 'form']) {
+            for (const attribute of ['aria-describedby', 'aria-invalid', 'aria-busy', 'form']) {
                 if (select.hasAttribute(attribute)) input.setAttribute(attribute, select.getAttribute(attribute));
                 else input.removeAttribute(attribute);
             }
@@ -128,7 +131,6 @@
                 syncValue();
                 input.select();
                 render();
-                select.dispatchEvent(new Event('data-select:open', { bubbles: true }));
             }
         }
 
@@ -187,13 +189,23 @@
             input.setCustomValidity(select.validationMessage);
         });
         new MutationObserver(sync).observe(select, { attributes: true, childList: true, subtree: true, characterData: true });
-        const picker = { input, sync, open, close };
+        function restoreFocus() {
+            // Restoring focus after an AJAX update must not reopen the list or request options.
+            input.removeEventListener('focus', open);
+            input.focus({preventScroll: true});
+            input.addEventListener('focus', open);
+        }
+
+        const picker = { input, sync, open, close, restoreFocus };
         pickers.set(select, picker);
         sync();
         return picker;
     }
 
     window.WarehouseDataSelect = {
+        restoreFocus(field) {
+            enhance(field)?.restoreFocus();
+        },
         refresh(field) {
             enhance(field)?.sync();
         },

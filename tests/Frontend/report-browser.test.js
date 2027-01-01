@@ -93,7 +93,7 @@ test('report loading acknowledges immediately and explains a slow response witho
     assert.equal(timers.size, 0);
 });
 
-test('retry aborts the slow request and an old wait callback cannot overwrite the retry result', async () => {
+test('a new filter aborts a slow request and its old wait callback cannot overwrite the result', async () => {
     const old = deferred(), states = [], requests = [], rendered = [], timers = new Map();
     let sequence = 0;
     const loader = createReportLoader({
@@ -116,4 +116,44 @@ test('retry aborts the slow request and an old wait callback cannot overwrite th
     assert.deepEqual(states.at(-1), {busy: false});
     assert.deepEqual(rendered, ['RETRY RESULTS']);
     assert.equal(timers.size, 0);
+});
+
+test('a temporary server failure retries the same read without clearing results or announcing an error', async () => {
+    const urls = [], states = [], rendered = [];
+    const loader = createReportLoader({
+        fetcher: async url => urls.push(url) === 1 ? {ok: false, status: 502} : reply('READY'),
+        state: state => states.push(state), render: data => rendered.push(data.html),
+    });
+    assert.equal(await loader.load('/reports?scope=export'), true);
+    assert.deepEqual(urls, ['/reports?scope=export', '/reports?scope=export']);
+    assert.deepEqual(states, [{busy: true}, {busy: false}]);
+    assert.deepEqual(rendered, ['READY']);
+});
+
+test('cancelling during the retry delay prevents another request', async () => {
+    let calls = 0;
+    const loader = createReportLoader({
+        fetcher: async () => { calls++; return {ok: false, status: 503}; },
+        state: () => {}, render: () => assert.fail('Unexpected render'),
+    });
+    const loading = loader.load('/reports');
+    await new Promise(setImmediate);
+    loader.cancel();
+    assert.equal(await loading, false);
+    assert.equal(calls, 1);
+});
+
+test('session, access, validation, rate limits and server retry instructions are respected', async () => {
+    for (const status of [401, 403, 404, 419, 422, 429, 503]) {
+        let calls = 0;
+        const loader = createReportLoader({
+            fetcher: async () => {
+                calls++;
+                return {ok: false, status, headers: new Headers(status === 503 ? {'Retry-After': '30'} : {}), json: async () => ({})};
+            },
+            state: () => {}, render: () => assert.fail('Unexpected render'),
+        });
+        assert.equal(await loader.load('/reports'), false);
+        assert.equal(calls, 1);
+    }
 });

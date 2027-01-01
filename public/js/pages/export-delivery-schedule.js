@@ -1,3 +1,5 @@
+import {fetchRead} from '../fetch-read.js';
+
 (() => {
     const form = document.getElementById('schedule-filters');
     const results = document.getElementById('schedule-results');
@@ -7,7 +9,6 @@
     const month = document.getElementById('schedule-month');
     const status = document.getElementById('schedule-status');
     const reset = document.getElementById('schedule-reset');
-    const retry = document.getElementById('schedule-retry');
     const feedback = document.getElementById('schedule-feedback');
     const list = document.getElementById('schedule-suggestions');
     const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -79,7 +80,6 @@
         list.replaceChildren();
         feedback.textContent = '';
         feedback.classList.add('visually-hidden');
-        retry.hidden = true;
         reset.hidden = !search.value.trim() && !status.value;
         results.removeAttribute('aria-busy');
         return sequence;
@@ -117,7 +117,7 @@
         const timeout = setTimeout(() => request.abort(), 12000);
         results.setAttribute('aria-busy', 'true');
         try {
-            const response = await fetch(url, {headers: {Accept: 'application/json'}, signal: request.signal});
+            const response = await fetchRead(url, {headers: {Accept: 'application/json'}, signal: request.signal});
             if (!response.ok) throw new Error('Calendar request failed');
             const data = await response.json();
             if (version !== sequence) return;
@@ -152,9 +152,8 @@
             feedback.textContent = `${data.total} delivery ditampilkan pada kalender.`;
         } catch {
             if (version !== sequence) return;
-            feedback.textContent = 'Jadwal gagal diperbarui. Kalender sebelumnya masih ditampilkan.';
+            feedback.textContent = 'Kalender sebelumnya masih ditampilkan. Pilih bulan atau ubah filter untuk memperbarui jadwal.';
             feedback.classList.remove('visually-hidden');
-            retry.hidden = false;
         } finally {
             clearTimeout(timeout);
             if (version === sequence) {
@@ -210,7 +209,6 @@
     form.addEventListener('submit', event => { event.preventDefault(); apply(); });
     status.addEventListener('change', () => apply());
     month.addEventListener('change', () => apply());
-    retry.addEventListener('click', () => { search.focus({preventScroll: true}); apply(); });
     reset.addEventListener('click', event => {
         if (!standardClick(event)) return;
         event.preventDefault();

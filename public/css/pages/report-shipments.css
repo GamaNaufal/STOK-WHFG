@@ -4,6 +4,8 @@
 .shipment-metrics dl { margin: 0; padding: 1.125rem; border: 1px solid var(--ui-border,#dfe1e5); border-radius: var(--ui-radius,.875rem); background: var(--ui-surface,#fff); }
 .shipment-metrics dt { color: var(--ui-muted,#595d65); font-size: .8125rem; font-weight: 500; }
 .shipment-metrics dd { margin: .375rem 0 0; font-size: clamp(1.5rem,2.2vw,2rem); line-height: 1.2; font-weight: 700; letter-spacing: -.025em; }
+.shipment-metrics .ui-skeleton { width: min(65%, 3.25em); height: 1.2em; }
+.shipment-metrics dl:nth-child(3n + 1) .ui-skeleton { width: min(45%, 2em); }
 .shipment-metrics dd small { display: block; margin-top: .375rem; font-size: .75rem; line-height: 1.4; font-weight: 400; letter-spacing: normal; color: var(--ui-muted,#595d65); }
 .shipment-history-note { padding: 1rem; border-radius: .75rem; background: var(--ui-soft,#e8f3f1); color: var(--ui-ink,#202124); font-size: .8125rem; line-height: 1.6; }
 .shipment-tabs { display: flex; gap: .375rem; flex-wrap: wrap; margin-block: 1.25rem; }

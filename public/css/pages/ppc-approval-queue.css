@@ -93,7 +93,6 @@
 .ppc-impact-list > li > span { margin-top: .15rem; color: #705337; font-size: .6875rem; }
 .ppc-impact-list ul { margin: .4rem 0 0; padding-left: 1.1rem; color: #7a3c0d; font-size: .6875rem; line-height: 1.45; }
 .ppc-impact-list ul li { overflow-wrap: anywhere; }
-.warehouse-app .ppc-impact-retry { display: inline-flex; align-items: center; gap: .375rem; min-height: 40px; margin-top: .75rem; font-size: .75rem; }
 .warehouse-app .ppc-decision-note .form-label { display: block; margin-bottom: .25rem; color: var(--ui-ink, #202124); font-size: .8125rem; font-weight: 700; }
 .warehouse-app .ppc-decision-note p { margin: 0 0 .5rem; color: var(--ui-muted, #595d65); font-size: .75rem; line-height: 1.45; }
 .warehouse-app .ppc-decision-note textarea { min-height: 6rem; resize: vertical; }

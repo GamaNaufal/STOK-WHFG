@@ -1,4 +1,4 @@
-<select id="{{ $id }}" class="form-select" name="user_id" @if(!($deferred ?? false)) data-search-select @endif>
+<select id="{{ $id }}" class="form-select" name="user_id" data-search-select>
     <option value="">{{ $placeholder }}</option>
     @if($id === 'audit-user')
         <option value="system" @selected($filters['user_id'] === 'system')>Sistem / petugas tidak tercatat</option>

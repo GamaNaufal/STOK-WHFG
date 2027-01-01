@@ -1,3 +1,5 @@
+import {fetchRead} from '../fetch-read.js';
+
 const numberFormat = new Intl.NumberFormat('id-ID');
 export const formatMetric = (value, decimals = 0) => new Intl.NumberFormat('id-ID', {
     minimumFractionDigits: decimals, maximumFractionDigits: decimals,
@@ -86,7 +88,7 @@ export function initOperationalAnalytics({documentRef = globalThis.document, win
         const placeholder = detailBody.querySelector('[data-details-url]');
         const detailFallback = placeholder?.querySelector('[data-details-fallback]');
         let loadingDetails = false, detailsObserver;
-        if (detailFallback) detailFallback.hidden = false;
+        if (detailFallback) detailFallback.hidden = 'IntersectionObserver' in windowRef;
 
         dashboard.querySelector('.od-detail-tabs').setAttribute('role', 'tablist');
         const selectDetail = (key, focus = false, animate = false) => {
@@ -115,12 +117,14 @@ export function initOperationalAnalytics({documentRef = globalThis.document, win
             detailsObserver?.disconnect();
             const message = placeholder.querySelector('[role="status"]');
             loadingDetails = true;
+            message.classList.add('visually-hidden');
+            if (documentRef.activeElement !== detailFallback) detailFallback.hidden = true;
             message.textContent = 'Memuat rincian dashboard…';
             detailBody.setAttribute('aria-busy', 'true');
             try {
-                const response = await windowRef.fetch(placeholder.dataset.detailsUrl, {
+                const response = await fetchRead(placeholder.dataset.detailsUrl, {
                     headers: {Accept: 'application/json'}, signal: abort.signal,
-                });
+                }, windowRef.fetch.bind(windowRef));
                 if (!response.ok) throw new Error('Dashboard details request failed');
                 const data = await response.json();
                 if (typeof data.html !== 'string') throw new Error('Invalid dashboard details');
@@ -137,8 +141,10 @@ export function initOperationalAnalytics({documentRef = globalThis.document, win
                 }
             } catch {
                 if (abort.signal.aborted) return;
-                message.textContent = 'Rincian dashboard belum dapat dimuat.';
-                detailFallback.textContent = 'Coba lagi';
+                message.textContent = 'Rincian belum tersedia. Pilih kembali tab untuk memuat data.';
+                message.classList.remove('visually-hidden');
+                if (documentRef.activeElement === detailFallback) selectDetail(state.detail, true);
+                detailFallback.hidden = true;
             } finally {
                 detailBody.removeAttribute('aria-busy');
                 loadingDetails = false;

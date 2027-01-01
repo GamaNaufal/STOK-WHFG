@@ -155,6 +155,7 @@
 .od-attention-icon.is-warning { color:#a6752c; background:#fcf4e7; }
 .od-details { scroll-margin-top:6rem; }
 .od-detail-placeholder { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:.75rem; min-height:8rem; }
+[data-detail-body]:not([aria-busy="true"]) .od-detail-placeholder .ui-skeleton-rows { display:none; }
 .od-updated { font-size:.65rem; color:#788a7e; }
 .od-detail-tabs { display:flex; overflow-x:auto; gap:.25rem; padding:.3rem; background:#e8eeea; border-radius:.8rem; margin-bottom:1rem; scrollbar-width:thin; }
 .od-detail-tabs a { display:flex; align-items:center; justify-content:center; gap:.4rem; flex:1 0 auto; border-radius:.55rem; color:#6b7e71; text-decoration:none; font-size:.72rem; padding:.65rem .85rem; white-space:nowrap; }
@@ -176,7 +177,7 @@
 .operational-dashboard :is(summary,a,button,input,select,[tabindex]):focus-visible { outline:3px solid #0b8584; outline-offset:3px; }
 .operational-dashboard summary::-webkit-details-marker { display:none; }
 .od-request-feedback { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
-body:has([data-report-browser][aria-busy=true]) .od-request-feedback,.od-request-feedback:has([data-report-retry]:not([hidden])) { display:flex; align-items:center; gap:.75rem; position:fixed; bottom:1.25rem; right:1.25rem; z-index:1200; width:auto; max-width:calc(100% - 2.5rem); height:auto; margin:0; padding:.85rem 1rem; overflow:visible; clip-path:none; white-space:normal; background:#fff; border:1px solid var(--ui-border); border-radius:.85rem; box-shadow:0 5px 30px #183b3b1c; font-size:.78rem; }
+.od-request-feedback:is([data-report-state="loading"],[data-report-state="slow"],[data-report-state="error"]) { display:flex; align-items:center; gap:.75rem; position:fixed; bottom:1.25rem; right:1.25rem; z-index:1200; width:auto; max-width:calc(100% - 2.5rem); height:auto; margin:0; padding:.85rem 1rem; overflow:visible; clip-path:none; white-space:normal; background:#fff; border:1px solid var(--ui-border); border-radius:.85rem; box-shadow:0 5px 30px #183b3b1c; font-size:.78rem; }
 [data-report-browser][aria-busy=true] [data-motion=on] .od-header .bi-arrow-clockwise { animation:od-spin .9s linear infinite; }
 [data-report-browser][aria-busy=true] .od-domain-grid { opacity:.55; pointer-events:none; }
 .operational-dashboard[data-motion=on] :is(.od-segments a,.od-periods a,.od-metric-switch button,.od-detail-tabs a,.od-icon-button,.od-attention-list a) { transition:background-color 180ms ease,color 180ms ease,box-shadow 180ms ease; }

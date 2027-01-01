@@ -90,7 +90,7 @@ class StockOpnameTest extends TestCase
             $session = $this->start($scope);
             $url = route($base.'.scan', $session);
             $this->get(route($base.'.show', $session))->assertOk()->assertSee('Tempel Daftar ID')
-                ->assertSee('data-duplicate="'.asset('audio/Duplikat.mp3').'"', false);
+                ->assertSee('data-duplicate="'.asset('audio/Duplikat.mp3').'?v='.filemtime(public_path('audio/Duplikat.mp3')).'"', false);
             $entries = array_map(fn ($number) => ['box_number' => $number, 'request_token' => (string) Str::uuid()],
                 [$sameScope->box_number, $otherScope->box_number, 'salah', $sameScope->box_number]);
 

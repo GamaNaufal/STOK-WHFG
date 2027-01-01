@@ -1,3 +1,5 @@
+import {fetchRead} from '../../../public/js/fetch-read.js';
+
 export function initBoxModal({documentRef = globalThis.document, Modal = globalThis.bootstrap?.Modal,
     fetcher = (...args) => globalThis.fetch(...args)} = {}) {
     const element = documentRef.getElementById('export-stock-box-modal');
@@ -20,28 +22,27 @@ export function initBoxModal({documentRef = globalThis.document, Modal = globalT
         if (title) title.textContent = kind === 'pallet' ? 'Detail pallet ekspor' : 'Detail box ekspor';
         if (backButton) backButton.hidden = !back;
         const loading = documentRef.createElement('p');
-        loading.className = 'plan-help mb-0'; loading.setAttribute('role', 'status');
+        loading.className = 'visually-hidden'; loading.setAttribute('role', 'status');
         loading.textContent = kind === 'pallet' ? 'Memuat isi pallet...' : 'Memuat detail box...';
-        content.replaceChildren(loading); content.setAttribute('aria-busy', 'true');
+        content.setAttribute('aria-busy', 'true');
+        content.replaceChildren(loading, documentRef.getElementById('export-stock-skeleton').content.cloneNode(true));
         modal.show();
         try {
-            const response = await fetcher(url, {headers: {'Accept': 'application/json'}, signal: controller.signal});
+            const response = await fetchRead(url, {headers: {'Accept': 'application/json'}, signal: controller.signal}, fetcher);
             if (!response.ok) throw new Error(response.status === 401 ? 'Sesi berakhir. Muat ulang halaman untuk masuk kembali.'
                 : response.status === 403 ? 'Anda tidak memiliki akses ke detail '+(kind === 'pallet' ? 'pallet' : 'box')+' ini.'
-                : response.status === 404 ? (kind === 'pallet' ? 'Pallet' : 'Box')+' tidak ditemukan. Muat ulang daftar stok.' : 'Detail belum dapat dimuat. Coba lagi.');
+                : response.status === 404 ? (kind === 'pallet' ? 'Pallet' : 'Box')+' tidak ditemukan. Muat ulang daftar stok.' : 'Detail belum tersedia. Tutup lalu buka kembali detail.');
             const data = await response.json();
-            if (typeof data.html !== 'string') throw new Error('Respons detail box tidak dapat dibaca. Coba lagi.');
+            if (typeof data.html !== 'string') throw new Error('Respons tidak dapat dibaca. Muat ulang halaman.');
             if (current !== version) return;
             content.innerHTML = data.html;
             if (focusSort) content.querySelector('[data-stock-sort="' + focusSort + '"]')?.focus({preventScroll: true});
         } catch (error) {
             if (current !== version || error.name === 'AbortError') return;
-            const alert = documentRef.createElement('div'), message = documentRef.createElement('p'), retry = documentRef.createElement('button');
+            const alert = documentRef.createElement('div');
             alert.className = 'alert alert-danger mb-0'; alert.setAttribute('role', 'alert');
-            message.textContent = error.message || 'Koneksi bermasalah. Coba lagi.';
-            retry.type = 'button'; retry.className = 'btn btn-outline-primary'; retry.textContent = 'Coba lagi';
-            retry.addEventListener('click', () => open(url, trigger, {kind, back, focusSort}));
-            alert.append(message, retry); content.replaceChildren(alert);
+            alert.textContent = error.name === 'Error' ? error.message : 'Detail belum tersedia. Tutup lalu buka kembali detail.';
+            content.replaceChildren(alert);
         } finally {
             if (current === version) { content.removeAttribute('aria-busy'); activeRequest = null; }
         }

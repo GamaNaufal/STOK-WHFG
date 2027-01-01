@@ -72,6 +72,6 @@
 <script src="{{ asset('js/expired-box-bulk.js') }}?v={{ filemtime(public_path('js/expired-box-bulk.js')) }}" defer></script>
 @if($action === 'receive')
 @include('shared.partials.scan-feedback')
-<script src="{{ asset('js/expired-box-receiving.js') }}?v={{ filemtime(public_path('js/expired-box-receiving.js')) }}" defer></script>
+<script type="module" src="{{ asset('js/expired-box-receiving.js') }}?v={{ filemtime(public_path('js/expired-box-receiving.js')) }}"></script>
 @endif
 @endsection

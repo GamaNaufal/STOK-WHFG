@@ -1,5 +1,6 @@
-(() => {
-    'use strict';
+import {retryRead} from './fetch-read.js';
+
+export function initPackingReceipt({document, window, fetch} = globalThis) {
     const form = document.querySelector('[data-packing-receipt]');
     if (!form) return;
     const input = form.querySelector('[data-packing-scan]');
@@ -45,25 +46,27 @@
             }
         }
     };
+    const checks = new WeakMap();
     const validate = row => {
         row.dataset.state = 'checking';
         row.querySelector('[data-box-state]').textContent = 'Memeriksa ID Box…';
-        row.querySelector('[data-retry-box]').hidden = true;
         const groupKey = group.value;
         update();
         chain = chain.then(async () => {
             if (!row.isConnected) return;
             const controller = new AbortController();
+            checks.set(row, controller);
             const timeout = setTimeout(() => controller.abort(), 15000);
             try {
-                const response = await fetch(form.dataset.scanUrl, {
+                // The scan endpoint only checks eligibility. Saving the receipt is a separate submit.
+                const response = await retryRead(() => fetch(form.dataset.scanUrl, {
                     method: 'POST', credentials: 'same-origin', signal: controller.signal,
                     headers: {'Accept': 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': form.elements._token.value},
                     body: JSON.stringify({box_number: row.dataset.stagedBox, group_key: groupKey}),
-                });
+                }), controller.signal);
                 const data = await response.json();
                 if (!response.ok || data.outcome !== 'ok' || data.box_number !== row.dataset.stagedBox) {
-                    throw new Error(Object.values(data.errors || {}).flat()[0] || data.message || 'ID Box belum dapat diperiksa. Coba lagi.');
+                    throw new Error(Object.values(data.errors || {}).flat()[0] || data.message || 'ID Box belum dapat diperiksa.');
                 }
                 if (!row.isConnected) return;
                 row.dataset.state = 'ok';
@@ -72,22 +75,22 @@
             } catch (error) {
                 if (!row.isConnected) return;
                 row.dataset.state = 'ng';
-                const message = error.name === 'AbortError' ? 'Pemeriksaan terlalu lama. Periksa koneksi, lalu coba lagi.'
-                    : error instanceof SyntaxError ? 'Respons tidak valid. Periksa koneksi atau login kembali.' : error.message;
+                const message = error.name === 'AbortError' ? 'Pemeriksaan terlalu lama. Periksa koneksi.'
+                    : error.name === 'Error' ? error.message : 'Periksa koneksi dan sesi login.';
                 row.querySelector('[data-box-state]').textContent = `NG · ${message}`;
-                row.querySelector('[data-retry-box]').hidden = false;
-                inform(`${row.dataset.stagedBox} · belum lolos pemeriksaan. Hapus atau coba periksa ulang.`, 'ng');
+                inform(`${row.dataset.stagedBox} · belum lolos pemeriksaan. Pindai kembali ID ini atau hapus dari daftar.`, 'ng');
             } finally {
                 clearTimeout(timeout);
+                checks.delete(row);
                 update();
             }
         });
     };
     const wire = row => {
         row.querySelector('[data-remove-box]').addEventListener('click', () => {
+            checks.get(row)?.abort();
             row.remove(); update(); input.focus();
         });
-        row.querySelector('[data-retry-box]').addEventListener('click', () => validate(row));
         validate(row);
     };
     const add = () => {
@@ -100,7 +103,14 @@
             return;
         }
         if (!/^[0-9]{8}$/.test(number)) { inform('NG · ID Box harus tepat 8 angka.', 'ng'); input.select(); return; }
-        if (rows().some(row => row.dataset.stagedBox === number)) { inform(`${number} sudah ada di daftar scan.`, 'ng'); input.select(); return; }
+        const existing = rows().find(row => row.dataset.stagedBox === number);
+        if (existing?.dataset.state === 'ng') {
+            validate(existing);
+            input.value = '';
+            input.focus();
+            return;
+        }
+        if (existing) { inform(`${number} sudah ada di daftar scan.`, 'ng'); input.select(); return; }
         if (rows().length >= Math.min(remaining(), 50)) { inform('Jumlah scan sudah mencapai sisa kelompok ini. Periksa daftar atau muat ulang transaksi.', 'ng'); input.select(); return; }
         const row = document.createElement('tr');
         row.dataset.stagedBox = number;
@@ -111,8 +121,7 @@
         const state = document.createElement('td'); state.dataset.boxState = '';
         const actions = document.createElement('td');
         const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'btn btn-sm btn-outline-secondary'; remove.dataset.removeBox = ''; remove.textContent = 'Hapus'; remove.setAttribute('aria-label', `Hapus ID Box ${number}`);
-        const retry = document.createElement('button'); retry.type = 'button'; retry.className = 'btn btn-sm btn-outline-primary ms-2'; retry.dataset.retryBox = ''; retry.textContent = 'Periksa ulang'; retry.setAttribute('aria-label', `Periksa ulang ID Box ${number}`); retry.hidden = true;
-        actions.append(remove, retry); row.append(identity, state, actions); list.append(row);
+        actions.append(remove); row.append(identity, state, actions); list.append(row);
         wire(row); input.value = ''; input.focus();
     };
     input.addEventListener('keydown', event => {
@@ -140,4 +149,6 @@
     window.addEventListener('pageshow', event => { if (event.persisted) { submitting = false; update(); } });
     rows().forEach(wire);
     update(); input.focus();
-})();
+}
+
+if (typeof document !== 'undefined') initPackingReceipt();

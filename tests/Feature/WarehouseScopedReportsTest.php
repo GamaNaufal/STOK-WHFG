@@ -195,7 +195,9 @@ class WarehouseScopedReportsTest extends TestCase
         $html=$this->getJson(route('reports.records',['scope'=>'export','kind'=>'stock','q'=>'NO-MATCH','status'=>'spare','user_id'=>$this->operator->id]))->json('html');
         $this->assertMatchesRegularExpression('/value="spare"\s+selected/',$html);
         $this->assertMatchesRegularExpression('/value="'.$this->operator->id.'"\s+selected/',$html);
-        $this->assertStringContainsString('Muat pilihan operator', $html);
+        $this->assertStringNotContainsString('Muat pilihan operator', $html);
+        $this->assertStringContainsString('data-report-support-on-open', $html);
+        $this->assertMatchesRegularExpression('/<select id="record-user"[^>]*data-search-select/', $html);
         $this->getJson(route('reports.records.operators', ['scope' => 'export', 'kind' => 'stock', 'q' => 'NO-MATCH', 'user_id' => $this->operator->id]))
             ->assertOk()->assertJsonPath('html', fn ($html) => str_contains($html, 'value="'.$this->operator->id.'" selected'));
     }

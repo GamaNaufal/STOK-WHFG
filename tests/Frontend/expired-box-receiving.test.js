@@ -1,9 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
-import vm from 'node:vm';
-
-const script = readFileSync(new URL('../../public/js/expired-box-receiving.js', import.meta.url), 'utf8');
+import {initPackingReceipt} from '../../public/js/expired-box-receiving.js';
 const flush = () => new Promise(setImmediate);
 const key = name => name.slice(5).replace(/-([a-z])/g, (_, letter) => letter.toUpperCase());
 
@@ -34,11 +31,10 @@ function setup({remaining = 3, fetcher = null} = {}) {
     controls['receipt-group'].selectedOptions = [{dataset: {remaining}}];
     const requests = [], sounds = [], events = {};
     const window = {addEventListener(name, callback) { events[name] = callback; }, ScanFeedback: {success() { sounds.push('ok'); }, error() { sounds.push('ng'); }}};
-    const context = vm.createContext({window, AbortController, setTimeout, clearTimeout, document: {querySelector: () => form, createElement: () => new Element()}, fetch: async (url, options) => {
+    initPackingReceipt({window, document: {querySelector: () => form, createElement: () => new Element()}, fetch: async (url, options) => {
         const data = JSON.parse(options.body); requests.push(data);
         return fetcher ? fetcher(data, requests.length) : {ok: true, json: async () => ({outcome: 'ok', box_number: data.box_number})};
     }});
-    vm.runInContext(script, context);
     const scan = number => { controls['packing-scan'].value = number; return controls['packing-scan'].emit('keydown', {key: 'Enter'}); };
     return {form, controls, requests, sounds, events, scan, rows: () => controls['packing-box-list'].children};
 }
@@ -74,7 +70,19 @@ test('malformed, repeated and over-capacity scans do not enter the batch', async
     assert.deepEqual(ui.sounds, ['ng', 'ok', 'ng', 'ng']);
 });
 
-test('NG remains visible and blocks save until retry succeeds or the row is removed', async () => {
+test('a temporary check failure retries in place without double sound or duplicate rows', async () => {
+    const ui = setup({fetcher: async (data, index) => index === 1 ? {ok: false, status: 503}
+        : {ok: true, json: async () => ({outcome: 'ok', box_number: data.box_number})}});
+    ui.scan('00123456'); await flush();
+    assert.equal(ui.controls['save-receipt'].disabled, true);
+    await new Promise(resolve => setTimeout(resolve, 850));
+    assert.equal(ui.requests.length, 2);
+    assert.deepEqual(ui.requests[0], ui.requests[1]);
+    assert.equal(ui.rows().length, 1);
+    assert.deepEqual(ui.sounds, ['ok']);
+});
+
+test('NG remains visible and blocks save until the ID is scanned again or the row is removed', async () => {
     let failing = true;
     const ui = setup({fetcher: async data => failing
         ? {ok: false, json: async () => ({errors: {box_number: ['ID Box sudah pernah digunakan.']}})}
@@ -84,7 +92,9 @@ test('NG remains visible and blocks save until retry succeeds or the row is remo
     assert.equal(row.dataset.state, 'ng');
     assert.match(row.querySelector('[data-box-state]').textContent, /sudah pernah/);
     assert.equal(ui.controls['save-receipt'].disabled, true);
-    failing = false; row.querySelector('[data-retry-box]').emit('click'); await flush();
+    assert.equal(row.querySelector('[data-retry-box]'), null);
+    failing = false; ui.scan('00123456'); await flush();
+    assert.equal(ui.rows().length, 1);
     assert.equal(row.dataset.state, 'ok');
     assert.equal(ui.controls['save-receipt'].disabled, false);
     row.querySelector('[data-remove-box]').emit('click');

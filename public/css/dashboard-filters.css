@@ -24,7 +24,7 @@
 .dashboard-audit-feedback p:empty { display: none; }
 .dashboard-audit-feedback.audit-feedback--error { padding: 1rem; border: 1px solid #e3b6b6; border-radius: .5rem; background: #fff5f5; color: #842029; }
 .dashboard-audit-feedback .btn { margin-top: .75rem; min-height: 44px; }
-.warehouse-app :is(#audit-retry, #audit-report-content):focus-visible { outline: 3px solid var(--ui-accent, #0b7072); outline-offset: 3px; }
+.warehouse-app #audit-report-content:focus-visible { outline: 3px solid var(--ui-accent, #0b7072); outline-offset: 3px; }
 .warehouse-app .dashboard-filters legend { float: none; width: auto; margin: 0 0 .875rem; font-size: .9375rem; font-weight: 600; line-height: 1.4; color: var(--ui-ink, #202124); }
 .dashboard-filters-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; }
 .dashboard-filters-grid > div { min-width: 0; }

@@ -27,7 +27,7 @@
         <div class="expired-receipt-count" data-receipt-count aria-live="polite">0 box siap diterima.</div>
         <div class="table-responsive expired-receipt-boxes" tabindex="0" role="region" aria-label="Daftar ID Box hasil scan"><table class="table expired-page-table"><thead><tr><th>ID Box baru</th><th>Pemeriksaan</th><th>Aksi</th></tr></thead><tbody data-packing-box-list>
         @foreach(old('new_box_numbers', []) as $number)
-        <tr data-staged-box="{{ $number }}"><td><strong>{{ $number }}</strong><input type="hidden" name="new_box_numbers[]" value="{{ $number }}"></td><td data-box-state>Menunggu pemeriksaan</td><td><button type="button" class="btn btn-sm btn-outline-secondary" data-remove-box>Hapus<span class="visually-hidden"> {{ $number }}</span></button><button type="button" class="btn btn-sm btn-outline-primary ms-2" data-retry-box hidden>Periksa ulang<span class="visually-hidden"> {{ $number }}</span></button></td></tr>
+        <tr data-staged-box="{{ $number }}"><td><strong>{{ $number }}</strong><input type="hidden" name="new_box_numbers[]" value="{{ $number }}"></td><td data-box-state>Menunggu pemeriksaan</td><td><button type="button" class="btn btn-sm btn-outline-secondary" data-remove-box>Hapus<span class="visually-hidden"> {{ $number }}</span></button></td></tr>
         @endforeach
         </tbody></table></div>
         <p class="expired-form-feedback">Satu bulan aktif dihitung sejak penerimaan disimpan. Sistem mempertahankan tanggal FIFO asal tertua secara otomatis, hubungan ID lama–baru merupakan acuan data, bukan pencocokan label fisik.</p>

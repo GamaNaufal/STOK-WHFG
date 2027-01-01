@@ -1,5 +1,32 @@
 /* Shared screen presentation. Business state classes and print output stay intact. */
 @media screen {
+    .ui-skeleton {
+        display: block;
+        height: .875rem;
+        border-radius: .3rem;
+        background: var(--ui-border, #dfe1e5);
+    }
+    .ui-skeleton-rows { width: 100%; padding-block: .5rem; }
+    .ui-skeleton-rows > div {
+        display: grid;
+        grid-template-columns: 1.2fr 2fr 1fr 1.4fr;
+        gap: 8%;
+        padding: .95rem .75rem;
+    }
+    .ui-skeleton-rows > div + div { border-top: 1px solid var(--ui-border); }
+    .ui-skeleton-rows > div:nth-child(even) .ui-skeleton:nth-child(2) { width: 70%; }
+    .ui-skeleton-rows > div:nth-child(odd) .ui-skeleton:last-child { width: 60%; }
+    [data-report-support-state="failed"] [data-report-placeholder] { display: none; }
+    @media (scripting: none) {
+        [data-report-placeholder] { display: none; }
+    }
+    @media (prefers-reduced-motion: no-preference) {
+        .ui-skeleton { animation: ui-skeleton-wait 1.25s ease-in-out 3; }
+        @keyframes ui-skeleton-wait { 50% { opacity: .5; } }
+    }
+    @media (forced-colors: active) {
+        .ui-skeleton { border: 1px solid GrayText; }
+    }
     .skip-to-content { position: fixed; left: 1rem; top: -100px; z-index: 1400; background: #fff; color: #075e60; padding: .75rem 1rem; border: 2px solid #0c7779; border-radius: 8px; }
     .skip-to-content:focus { top: .5rem; }
     .warehouse-app {

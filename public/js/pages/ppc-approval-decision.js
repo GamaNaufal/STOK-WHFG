@@ -1,4 +1,6 @@
-document.addEventListener('DOMContentLoaded', () => {
+import {fetchRead} from '../fetch-read.js';
+
+export function initApprovalDecision({document, bootstrap, fetch} = globalThis) {
     const modalElement = document.getElementById('statusModal');
     if (!modalElement) return;
 
@@ -20,7 +22,6 @@ document.addEventListener('DOMContentLoaded', () => {
     const impactTitle = document.getElementById('impactTitle');
     const impactDescription = document.getElementById('impactDescription');
     const impactList = document.getElementById('impactList');
-    const impactRetry = document.getElementById('impactRetry');
     const decisionCopy = {
         approved: {
             title: 'Setujui pesanan',
@@ -58,7 +59,6 @@ document.addEventListener('DOMContentLoaded', () => {
         impactPanel.dataset.state = '';
         impactList.replaceChildren();
         impactList.hidden = true;
-        impactRetry.hidden = true;
     }
 
     function showImpact(state, impacted = []) {
@@ -66,13 +66,12 @@ document.addEventListener('DOMContentLoaded', () => {
         impactPanel.dataset.state = state;
         impactList.replaceChildren();
         impactList.hidden = state !== 'warning';
-        impactRetry.hidden = state !== 'error';
 
         const messages = {
             checking: ['Memeriksa dampak jadwal', 'Mohon tunggu sebelum menyetujui order.', 'bi-arrow-repeat'],
             safe: ['Tidak ada order terdampak', 'Tidak ada order aktif yang sebelumnya cukup stok menjadi kurang.', 'bi-check-circle'],
             warning: [`${impacted.length} order dapat terdampak`, 'Order berikut yang sebelumnya cukup stok dapat menjadi kurang setelah persetujuan ini.', 'bi-exclamation-triangle'],
-            error: ['Dampak belum dapat diperiksa', 'Pemeriksaan gagal. Coba lagi sebelum menyetujui order.', 'bi-exclamation-circle'],
+            error: ['Dampak belum dapat diperiksa', 'Tutup lalu buka kembali persetujuan untuk memeriksa dampak jadwal.', 'bi-exclamation-circle'],
         };
         const [heading, detail, icon] = messages[state];
         impactTitle.textContent = heading;
@@ -110,9 +109,9 @@ document.addEventListener('DOMContentLoaded', () => {
         showImpact('checking');
 
         try {
-            const response = await fetch(`/delivery-stock/${encodeURIComponent(orderId)}/approval-impact`, {
+            const response = await fetchRead(`/delivery-stock/${encodeURIComponent(orderId)}/approval-impact`, {
                 signal: activeController.signal,
-            });
+            }, fetch);
             if (!response.ok) throw new Error('Pemeriksaan dampak gagal');
             const data = await response.json();
             if (!Array.isArray(data?.impacted)) throw new Error('Respons dampak tidak lengkap');
@@ -166,9 +165,6 @@ document.addEventListener('DOMContentLoaded', () => {
     document.querySelectorAll('.js-open-status-modal').forEach((button) => {
         button.addEventListener('click', () => openDecision(button));
     });
-    impactRetry.addEventListener('click', () => {
-        if (statusInput.value === 'approved' && currentOrderId) checkImpact(currentOrderId, activeToken);
-    });
     note.addEventListener('input', () => {
         if (!note.value.trim()) return;
         note.classList.remove('is-invalid');
@@ -200,4 +196,6 @@ document.addEventListener('DOMContentLoaded', () => {
         activeController = null;
         currentOrderId = null;
     });
-});
+}
+
+if (typeof document !== 'undefined') initApprovalDecision();

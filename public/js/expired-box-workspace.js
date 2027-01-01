@@ -1,5 +1,6 @@
-(() => {
-    'use strict';
+import {fetchRead} from './fetch-read.js';
+
+export function initExpiredWorkspace({document, window, location, history, FormData, fetch, setTimeout, clearTimeout} = globalThis) {
     const root = document.getElementById('expired-workspace');
     if (!root) return;
     let controller, version = 0, timer;
@@ -12,7 +13,7 @@
         const focus = field && root.contains(field) ? {id: field.id, start: field.selectionStart, end: field.selectionEnd} : null;
         root.setAttribute('aria-busy', 'true');
         try {
-            const response = await fetch(target.href, {headers: {'Accept': 'application/json'}, signal: controller.signal});
+            const response = await fetchRead(target.href, {headers: {'Accept': 'application/json'}, signal: controller.signal}, fetch);
             const data = await response.json();
             if (!response.ok || typeof data.html !== 'string') throw new Error('Daftar belum dapat diperbarui.');
             if (current !== version) return;
@@ -45,9 +46,7 @@
             }
         } catch (error) {
             if (error.name !== 'AbortError' && current === version) {
-                root.querySelector('[data-expired-feedback]').textContent = 'Daftar belum diperbarui. Periksa koneksi dan coba lagi.';
-                const retry = document.createElement('a'); retry.href = target.href; retry.textContent = ' Coba muat halaman';
-                root.querySelector('[data-expired-feedback]').append(retry);
+                root.querySelector('[data-expired-feedback]').textContent = 'Daftar belum diperbarui. Pilih kembali tab atau ubah filter.';
             }
         } finally {
             if (current === version) { root.removeAttribute('aria-busy'); root.querySelector('.warehouse-scope-switch')?.removeAttribute('data-pending-scope'); }
@@ -70,4 +69,6 @@
     root.addEventListener('change', event => { if (event.target.name === 'location_id') { clearTimeout(timer); filter(); } });
     root.addEventListener('submit', event => { if (event.target.matches('[data-expired-filter]')) { event.preventDefault(); clearTimeout(timer); filter(); } });
     window.addEventListener('popstate', () => { clearTimeout(timer); load(location.href, false); });
-})();
+}
+
+if (typeof document !== 'undefined') initExpiredWorkspace();

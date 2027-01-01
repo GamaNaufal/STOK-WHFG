@@ -617,9 +617,6 @@
                         </div>
                     </div>
                     <ul id="impactList" class="ppc-impact-list" hidden></ul>
-                    <button type="button" id="impactRetry" class="btn btn-outline-secondary ppc-impact-retry" hidden>
-                        <i class="bi bi-arrow-clockwise" aria-hidden="true"></i> Periksa lagi
-                    </button>
                 </section>
                 <div class="ppc-decision-note">
                     <label class="form-label" for="statusNotes" id="statusNotesLabel">Catatan PPC</label>
@@ -639,5 +636,5 @@
 @endsection
 
 @section('scripts')
-    <script src="{{ asset('js/pages/ppc-approval-decision.js') }}"></script>
+    <script type="module" src="{{ asset('js/pages/ppc-approval-decision.js') }}?v={{ filemtime(public_path('js/pages/ppc-approval-decision.js')) }}"></script>
 @endsection

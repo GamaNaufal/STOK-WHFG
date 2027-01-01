@@ -1,6 +1,7 @@
 import {scanToken} from './export-stock/scan-token.mjs';
 import {opnameFeedback} from './stock-opname/feedback.mjs';
 import {createOpnameQueue} from './stock-opname/scan-queue.mjs';
+import {fetchRead} from '../../public/js/fetch-read.js';
 
 const page = document.querySelector('[data-opname-page]');
 if (page) {
@@ -22,11 +23,14 @@ if (page) {
         if (typeof data.html !== 'string' || !data.summary) throw new Error('Respons sesi tidak sesuai. Periksa sesi login sebelum mengirim ulang.');
         return data;
     };
+    let detailRequest;
     const load = async (url, history = true) => {
         const version = ++viewVersion;
+        detailRequest?.abort();
+        detailRequest = new AbortController();
         results.setAttribute('aria-busy', 'true');
         try {
-            const data = await read(await fetch(url, {headers: {'Accept': 'application/json'}}));
+            const data = await read(await fetchRead(url, {headers: {'Accept': 'application/json'}, signal: detailRequest.signal}));
             if (version !== viewVersion) return;
             const focused = document.activeElement;
             const restoreFocus = results.contains(focused);
@@ -40,6 +44,7 @@ if (page) {
             detailUrl = url;
             if (history) window.history.pushState({}, '', url);
         } catch (error) {
+            if (version !== viewVersion || error.name === 'AbortError') return;
             const message = document.createElement('p');
             message.className = 'alert alert-danger';
             message.setAttribute('role', 'alert');
@@ -87,7 +92,7 @@ if (page) {
         const input = form.elements.namedItem('box_number');
         const feedback = page.querySelector('[data-opname-feedback]');
         const queueStatus = page.querySelector('[data-opname-queue]');
-        const retry = page.querySelector('[data-opname-retry]');
+        let queuePaused = false;
         const queue = createOpnameQueue({
             send: async payload => {
                 const version = viewVersion;
@@ -99,7 +104,7 @@ if (page) {
                         tab: filters.get('tab'), q: filters.get('q')}),
                 });
                 const data = await read(response);
-                if (!['ok', 'ng', 'duplicate'].includes(data.outcome)) throw new Error('Hasil scan belum dapat dipastikan. Kirim ulang dengan tombol coba lagi.');
+                if (!['ok', 'ng', 'duplicate'].includes(data.outcome)) throw new Error('Hasil scan belum dapat dipastikan.');
                 return {...data, viewVersion: version};
             },
             acknowledge: (data, paste) => {
@@ -115,9 +120,10 @@ if (page) {
                 window.ScanFeedback?.[result.sound]?.();
             },
             state: ({pending, paused, error}) => {
-                queueStatus.textContent = paused ? error+' '+pending.length+' scan menunggu dikirim ulang, mulai dari '+pending[0]+'.'
+                queuePaused = paused;
+                input.required = !paused;
+                queueStatus.textContent = paused ? error+' '+pending.length+' scan tertunda, mulai dari '+pending[0]+'. Kosongkan kolom ID Box lalu tekan Enter atau Scan untuk melanjutkan.'
                     : pending.length ? pending.length+' scan menunggu tersimpan…' : 'Semua scan sudah tersimpan.';
-                retry.hidden = !paused;
             },
         });
         pendingScanCount = () => queue.size();
@@ -125,6 +131,11 @@ if (page) {
         form.addEventListener('submit', event => {
             event.preventDefault();
             const number = input.value.trim();
+            if (queuePaused && !number) {
+                queue.retry();
+                input.focus();
+                return;
+            }
             if (!number || sessionChanged) return;
             try {
                 const request = scanRequest(number);
@@ -176,7 +187,6 @@ if (page) {
             }
         });
         pasteToggle.hidden = false;
-        retry.addEventListener('click', () => { queue.retry(); input.focus(); });
         page.querySelectorAll('[data-opname-action]').forEach(action => {
             action.addEventListener('submit', event => {
                 if (queue.size()) {

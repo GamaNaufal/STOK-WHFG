@@ -35,7 +35,7 @@
 }
 .export-schedule-suggestions [aria-selected="true"] { background: var(--ui-soft, #e8f3f1); }
 .export-schedule-suggestions small { color: var(--ui-muted, #595d65); }
-.export-schedule-feedback:has(#schedule-retry:not([hidden])) { margin-bottom: .75rem; }
+.export-schedule-feedback p:not(.visually-hidden) { margin-bottom: .75rem; }
 .export-schedule-feedback p { margin: 0 0 .4rem; font-size: .85rem; }
 .export-schedule-filters :is(input, select, .btn),
 .export-schedule-navigation .btn { min-height: 2.75rem; }

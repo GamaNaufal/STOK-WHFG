@@ -4,7 +4,7 @@
 <link rel="stylesheet" href="{{ asset('css/operational-dashboard.css') }}?v={{ filemtime(public_path('css/operational-dashboard.css')) }}">
 @endsection
 @section('content')
-<div class="od-request-feedback" data-report-feedback role="status" aria-live="polite"><span data-report-message>Filter dashboard langsung diterapkan.</span><button type="button" class="btn btn-sm btn-outline-primary" data-report-retry hidden>Coba lagi</button></div>
+<div class="od-request-feedback" data-report-feedback role="status" aria-live="polite"><span data-report-message>Filter dashboard langsung diterapkan.</span></div>
 <div data-report-browser>@include('shared.partials.operational-dashboard-content')</div>
 @endsection
 @section('scripts')

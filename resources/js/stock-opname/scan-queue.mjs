@@ -1,7 +1,7 @@
 function summarizeBatch(paste, result, size, done) {
     const {batch_ng: ng, batch_duplicates: duplicates} = result;
     if (!Number.isInteger(ng) || ng < 0 || !Number.isInteger(duplicates) || duplicates < 0 || ng + duplicates > size) {
-        throw new Error('Hasil daftar ID belum dapat dipastikan. Kirim ulang dengan tombol coba lagi.');
+        throw new Error('Hasil daftar ID belum dapat dipastikan.');
     }
     return {total: paste.total, ng: paste.ng + ng, duplicates: paste.duplicates + duplicates, done};
 }
@@ -54,7 +54,12 @@ export function createOpnameQueue({send, acknowledge, state}) {
             }
             return enqueueJobs(jobs);
         },
-        retry() { paused = false; error = ''; return drain(); },
+        retry() {
+            if (!paused) return;
+            paused = false;
+            error = '';
+            return drain();
+        },
         size() { return pending.length; },
     };
 }

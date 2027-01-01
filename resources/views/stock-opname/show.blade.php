@@ -90,7 +90,6 @@
                             <small data-opname-snapshot></small>
                         </div>
                         <p class="opname-queue-status" data-opname-queue role="status">Semua scan sudah tersimpan.</p>
-                        <button type="button" class="btn btn-outline-primary" data-opname-retry hidden>Coba kirim lagi</button>
                     @endif
                     <form method="POST" action="{{ route($base.'.refresh', $opname) }}" class="mt-3" data-opname-action>
                         @csrf<button type="submit" class="btn btn-outline-primary w-100">Perbarui perbandingan stok</button>
@@ -130,6 +129,6 @@
 @section('scripts')
 <script src="{{ asset('js/scan-feedback.js') }}?v={{ filemtime(public_path('js/scan-feedback.js')) }}"
     data-ok="{{ asset('audio/OK.mp3') }}" data-ng="{{ asset('audio/NG.mp3') }}"
-    data-duplicate="{{ asset('audio/Duplikat.mp3') }}"></script>
+    data-duplicate="{{ asset('audio/Duplikat.mp3') }}?v={{ filemtime(public_path('audio/Duplikat.mp3')) }}"></script>
 @vite('resources/js/stock-opname.js')
 @endsection

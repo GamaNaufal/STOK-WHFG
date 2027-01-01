@@ -4106,12 +4106,14 @@ File utama:
 - `app/Exports/OperationalDashboardExport.php`
 - `app/Services/AuditService.php`
 
-## Audio Scan (diverifikasi 28 Desember 2026)
+## Audio Scan (diverifikasi 1 Januari 2027)
 
 - Stock Opname Lokal dan Ekspor menyiapkan `public/audio/Duplikat.mp3` melalui
-  `data-duplicate` di `resources/views/stock-opname/show.blade.php`. Hasil scan
-  `duplicate` memutar Duplikat dengan penguatan 1× karena volume file sudah
-  tinggi. OK dan NG tetap memakai penguatan 2×. Ketiganya melewati kompresor
+  `data-duplicate` di `resources/views/stock-opname/show.blade.php`. URL memakai
+  `filemtime` agar browser memuat ulang audio saat file diganti. Volume dasar
+  rekaman Duplikat dinaikkan dari -29,9 menjadi -14,1 LUFS dengan pembatasan
+  puncak. Pemutar memakai penguatan 1× untuk Duplikat dan 2× untuk OK dan NG.
+  Ketiganya melewati kompresor
   yang sama. Pemilihan teks dan suara mengikuti `resources/js/stock-opname/feedback.mjs`.
   Halaman scan lain hanya menyiapkan OK dan NG.
 - Stock Input, Picking Verification, dan Scan Final Delivery menggunakan pemutar bersama `public/js/scan-feedback.js`, dimuat melalui `resources/views/shared/partials/scan-feedback.blade.php`.

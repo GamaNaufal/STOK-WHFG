@@ -9,16 +9,11 @@
         'queued' => 'Laporan sedang menunggu antrean.',
         'running' => 'Laporan sedang disiapkan.',
         'ready' => 'File siap diunduh.',
-        default => 'File belum berhasil disiapkan.',
+        default => 'File belum berhasil disiapkan. Kembali ke laporan untuk menyiapkan Excel dengan filter yang sama.',
     } }}</p>
     <div class="d-flex gap-2 flex-wrap">
         @if($report->status === 'ready')
             <a data-excel-download class="btn btn-primary" href="{{ route($downloadRoute, $report) }}">Unduh Excel</a>
-        @elseif($available)
-            <form method="POST" action="{{ route($retryRoute, $report) }}">
-                @csrf
-                <button class="btn btn-primary" type="submit">Coba lagi</button>
-            </form>
         @elseif(in_array($report->status, ['queued', 'running'], true))
             <a class="btn btn-primary" href="{{ request()->url() }}">Perbarui status</a>
         @endif

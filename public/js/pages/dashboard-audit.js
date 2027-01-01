@@ -1,19 +1,18 @@
-(() => {
+import {fetchRead} from '../fetch-read.js';
+
+export function initDashboardAudit({document, window, fetch, FormData, DOMParser, CSS, setTimeout, clearTimeout} = globalThis) {
     const form = document.getElementById('audit-filter-form');
     const content = document.getElementById('audit-report-content');
     const feedback = document.getElementById('audit-feedback');
     const message = document.getElementById('audit-feedback-message');
-    const retry = document.getElementById('audit-retry');
-    if (!form || !content || !feedback || !message || !retry) return;
+    if (!form || !content || !feedback || !message) return;
 
     let sequence = 0;
     let controller;
-    let failedUrl;
 
     const announce = (text, error = false) => {
         message.textContent = text;
         feedback.classList.toggle('audit-feedback--error', error);
-        retry.hidden = !error;
     };
     const busy = (value) => {
         content.setAttribute('aria-busy', String(value));
@@ -22,20 +21,18 @@
         if (button) button.textContent = value ? 'Memuat…' : 'Terapkan';
     };
     const load = async (url) => {
-        const fromRetry = document.activeElement === retry;
         const request = ++sequence;
         controller?.abort();
         const current = new AbortController();
         controller = current;
         let timedOut = false;
         const timeout = setTimeout(() => { timedOut = true; current.abort(); }, 20000);
-        failedUrl = null;
         busy(true);
         announce('Memuat laporan audit… Hasil sebelumnya tetap ditampilkan.');
         try {
-            const response = await fetch(url, {
+            const response = await fetchRead(url, {
                 headers: { 'X-Requested-With': 'XMLHttpRequest' }, signal: current.signal,
-            });
+            }, fetch);
             if (!response.ok) throw new Error('response');
             const html = await response.text();
             if (request !== sequence) return;
@@ -48,13 +45,12 @@
             const active = document.activeElement;
             const inForm = form.contains(active);
             const inContent = content.contains(active);
-            const wasRetry = active === retry || (fromRetry && active === document.body);
             const activeId = active?.id;
             content.innerHTML = nextContent.innerHTML;
             form.innerHTML = nextForm.innerHTML;
             window.history.replaceState({}, '', url);
             announce('Laporan audit diperbarui.');
-            if (inForm || wasRetry) {
+            if (inForm) {
                 const target = (activeId && form.querySelector(`#${CSS.escape(activeId)}`))
                     || form.querySelector('[type="submit"]');
                 target?.focus({ preventScroll: true });
@@ -63,10 +59,9 @@
             }
         } catch (error) {
             if (request !== sequence) return;
-            failedUrl = url;
             announce(timedOut
-                ? 'Permintaan terlalu lama. Hasil sebelumnya tetap ditampilkan. Silakan coba lagi.'
-                : 'Laporan audit gagal dimuat. Hasil dan pilihan filter sebelumnya tetap tersedia. Silakan coba lagi.', true);
+                ? 'Permintaan terlalu lama. Hasil sebelumnya tetap ditampilkan.'
+                : 'Hasil sebelumnya tetap ditampilkan. Terapkan kembali filter untuk memperbarui laporan.', true);
         } finally {
             clearTimeout(timeout);
             if (request === sequence) busy(false);
@@ -92,7 +87,6 @@
     form.addEventListener('change', () => {
         ++sequence;
         controller?.abort();
-        failedUrl = null;
         busy(false);
         announce('Pilihan filter berubah. Tekan Terapkan untuk memperbarui hasil.');
     });
@@ -103,5 +97,6 @@
         event.preventDefault();
         load(link.href);
     });
-    retry.addEventListener('click', () => { if (failedUrl) load(failedUrl); });
-})();
+}
+
+if (typeof document !== 'undefined') initDashboardAudit();

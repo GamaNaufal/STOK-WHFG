@@ -28,16 +28,17 @@ export function excelFormUrl(form, submitter, base, entries) {
     return url;
 }
 
-export function createExcelTracker({token, readCookie, clearCookie, changed, finished,
+export function createExcelTracker({token, readCookie, clearCookie, changed, finished, restart,
     setTimer = (callback, delay) => globalThis.setTimeout(callback, delay),
     clearTimer = id => globalThis.clearTimeout(id),
     setPoll = (callback, delay) => globalThis.setInterval(callback, delay),
     clearPoll = id => globalThis.clearInterval(id)}) {
-    let done = false;
+    let done = false, restarted = false, restartTimer;
     const name = excelCookieName(token);
     const finish = (phase, message) => {
         if (done) return;
         done = true; clearPoll(poll); clearTimer(slow); clearTimer(waiting);
+        if (restartTimer !== undefined) clearTimer(restartTimer);
         clearCookie(name); changed(phase, message); finished(phase);
     };
     const check = () => {
@@ -48,7 +49,15 @@ export function createExcelTracker({token, readCookie, clearCookie, changed, fin
     const slow = setTimer(() => { if (!done) changed('slow'); }, 1800);
     const waiting = setTimer(() => { if (!check()) finish('unconfirmed'); }, 60000);
     changed('preparing');
-    return {check, fail: message => finish('error', message), cancel: () => finish('cancelled')};
+    // Only a confirmed temporary failure of this exact download permits a second GET.
+    const recover = () => {
+        if (done || !restart || restarted || readCookie(name) !== 'temporary') return false;
+        restarted = true;
+        clearCookie(name);
+        restartTimer = setTimer(() => { if (!check()) restart(); }, 800);
+        return true;
+    };
+    return {check, recover, fail: message => finish('error', message), cancel: () => finish('cancelled')};
 }
 
 export function initExcelDownloads({documentRef = globalThis.document, windowRef = globalThis.window} = {}) {
@@ -77,9 +86,9 @@ export function initExcelDownloads({documentRef = globalThis.document, windowRef
         panel.className = 'toast excel-download-feedback';
         if (animateFeedback) panel.setAttribute('data-ui-feedback-motion', 'true');
         panel.setAttribute('role', 'status'); panel.setAttribute('aria-live', 'polite'); panel.setAttribute('aria-atomic', 'true');
-        panel.innerHTML = '<div class="toast-body"><div class="excel-download-heading"><span class="excel-download-symbol" aria-hidden="true"><i class="bi bi-file-earmark-excel excel-download-file"></i><i class="bi bi-check-circle-fill excel-download-ready"></i></span><strong data-excel-title></strong><span class="excel-download-spinner" aria-hidden="true"></span></div><p data-excel-message></p><div class="excel-download-actions"><button type="button" class="btn btn-sm btn-outline-primary" data-excel-retry hidden>Coba lagi</button><a class="btn btn-sm btn-outline-primary" data-excel-direct hidden>Unduh langsung</a><button type="button" class="btn btn-sm btn-outline-secondary" data-excel-close>Tutup</button></div></div>';
+        panel.innerHTML = '<div class="toast-body"><div class="excel-download-heading"><span class="excel-download-symbol" aria-hidden="true"><i class="bi bi-file-earmark-excel excel-download-file"></i><i class="bi bi-check-circle-fill excel-download-ready"></i></span><strong data-excel-title></strong><span class="excel-download-spinner" aria-hidden="true"></span></div><p data-excel-message></p><div class="excel-download-actions"><a class="btn btn-sm btn-outline-primary" data-excel-direct hidden>Unduh langsung</a><button type="button" class="btn btn-sm btn-outline-secondary" data-excel-close>Tutup</button></div></div>';
         const title = panel.querySelector('[data-excel-title]'), message = panel.querySelector('[data-excel-message]');
-        const retry = panel.querySelector('[data-excel-retry]'), direct = panel.querySelector('[data-excel-direct]');
+        const direct = panel.querySelector('[data-excel-direct]');
         const close = panel.querySelector('[data-excel-close]');
         const frame = documentRef.createElement('iframe');
         frame.hidden = true; frame.title = 'Unduhan Excel'; frame.setAttribute('aria-hidden', 'true');
@@ -88,7 +97,7 @@ export function initExcelDownloads({documentRef = globalThis.document, windowRef
         direct.href = key;
         container.appendChild(panel);
         const toast = new windowRef.bootstrap.Toast(panel, {autohide: false});
-        const job = {toast, message, pending: true, dismissTimer: null};
+        const job = {toast, pending: true, dismissTimer: null};
         jobs.set(key, job);
         let removed = false;
         const removePanel = () => {
@@ -102,15 +111,16 @@ export function initExcelDownloads({documentRef = globalThis.document, windowRef
             title.textContent = phase === 'ready' ? 'Excel siap' : phase === 'unconfirmed' ? 'Belum terkonfirmasi'
                 : phase === 'error' ? 'Unduhan belum dimulai' : 'Menyiapkan Excel…';
             message.textContent = phase === 'ready' ? 'File diserahkan ke browser. Periksa daftar unduhan browser.'
-                : phase === 'error' ? error || 'File belum dapat disiapkan. Coba lagi atau gunakan unduhan langsung.'
+                : phase === 'error' ? error || 'File belum dapat disiapkan. Gunakan Unduh langsung.'
                     : phase === 'unconfirmed' ? 'Status file belum dapat dipastikan. Periksa daftar unduhan browser sebelum memakai Unduh langsung.'
                         : phase === 'slow' ? 'Masih menyiapkan Excel. Unduhan akan dimulai setelah file siap.'
                             : 'Permintaan diterima. File mengikuti filter saat tombol ditekan.';
-            retry.hidden = phase !== 'error'; direct.hidden = !['error', 'unconfirmed'].includes(phase);
+            direct.hidden = !['error', 'unconfirmed'].includes(phase);
             if (phase === 'ready' && documentRef.activeElement === close && control.isConnected) control.focus({preventScroll: true});
             close.hidden = phase === 'ready';
         };
         const tracker = createExcelTracker({token,
+            restart: () => { frame.src = url.href; },
             readCookie: name => { try { return readExcelCookie(documentRef.cookie, name); } catch { return undefined; } },
             clearCookie: name => { try { documentRef.cookie = `${name}=; Max-Age=0; Path=/; SameSite=Lax`; } catch {} }, changed,
             finished: phase => {
@@ -126,12 +136,6 @@ export function initExcelDownloads({documentRef = globalThis.document, windowRef
         job.tracker = tracker;
         close.addEventListener('click', () => toast.hide());
         panel.addEventListener('hidden.bs.toast', () => { if (!job.pending) removePanel(); });
-        retry.addEventListener('click', event => {
-            removePanel();
-            // Retry moves keyboard focus to the message immediately.
-            if (begin(key, control, {animateFeedback: event.detail > 0})) jobs.get(key)?.message.focus({preventScroll: true});
-        });
-        message.setAttribute('tabindex', '-1');
         frame.addEventListener('load', () => {
             if (!job.pending || tracker.check()) return;
             try {
@@ -139,12 +143,13 @@ export function initExcelDownloads({documentRef = globalThis.document, windowRef
                 if (new URL(frame.contentWindow.location.href).pathname.endsWith('/login')) {
                     tracker.fail('Sesi berakhir. Masuk kembali lewat unduhan langsung, lalu ulangi.'); return;
                 }
+                if (tracker.recover()) return;
                 const text = frame.contentDocument?.body?.textContent?.trim() || '';
                 let detail;
                 if (text.startsWith('{') && text.length < 16000) {
                     try { const data = JSON.parse(text); detail = Object.values(data.errors || {}).flat().find(value => typeof value === 'string') || (typeof data.message === 'string' ? data.message : undefined); } catch {}
                 }
-                tracker.fail(detail || 'File belum dapat disiapkan. Coba lagi atau gunakan unduhan langsung.');
+                tracker.fail(detail);
             } catch { tracker.fail('Status unduhan tidak dapat dibaca. Gunakan unduhan langsung.'); }
         });
         url.searchParams.set('_excel_token', token);

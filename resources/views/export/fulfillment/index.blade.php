@@ -44,7 +44,6 @@
     </form>
     <div class="export-schedule-feedback">
         <p id="schedule-feedback" class="visually-hidden" role="status"></p>
-        <button type="button" id="schedule-retry" class="btn btn-sm btn-outline-secondary" hidden>Coba lagi</button>
     </div>
 
     <div id="schedule-results" tabindex="-1">
@@ -54,5 +53,5 @@
 @endsection
 
 @section('scripts')
-<script src="{{ asset('js/pages/export-delivery-schedule.js') }}?v={{ filemtime(public_path('js/pages/export-delivery-schedule.js')) }}"></script>
+<script type="module" src="{{ asset('js/pages/export-delivery-schedule.js') }}?v={{ filemtime(public_path('js/pages/export-delivery-schedule.js')) }}"></script>
 @endsection

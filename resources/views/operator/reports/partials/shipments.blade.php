@@ -22,9 +22,11 @@
         <div class="withdrawal-report-overview-heading"><div><span class="withdrawal-report-eyebrow">Ringkasan {{ $scopeLabel }}</span><h2 id="shipment-overview-title">Seluruh histori pengiriman</h2></div><p>Ringkasan seluruh histori, tabel dan Excel mengikuti filter.</p></div>
         @include('shared.partials.report-support', [
             'content' => $summary === null ? null : 'operator.reports.partials.shipment-summary',
+            'autoLoad' => true,
+            'placeholderView' => 'operator.reports.partials.shipment-summary',
             'supportUrl' => route('reports.shipment-support', ['component' => 'summary', 'scope' => $filters['scope']]),
             'fallbackUrl' => request()->fullUrlWithQuery(['with_support' => 1]).'#shipment-overview-title',
-            'label' => 'Muat ringkasan pengiriman',
+            'label' => 'Lihat ringkasan pengiriman',
         ])
     </section>
     <nav class="shipment-tabs" aria-label="Jenis histori pengiriman">
@@ -42,13 +44,14 @@
             <div><label class="form-label" for="shipment-status">Status</label><select class="form-select" id="shipment-status" name="status"><option value="">Semua status</option>@foreach($statuses as $value=>$label)<option value="{{ $value }}" @selected($filters['status']===$value)>{{ $label }}</option>@endforeach</select></div>
             <div>
                 <label class="form-label" for="shipment-operator">Operator tercatat</label>
-                @include('shared.partials.report-operators', ['id' => 'shipment-operator', 'placeholder' => 'Semua operator', 'deferred' => $summary === null])
+                @include('shared.partials.report-operators', ['id' => 'shipment-operator', 'placeholder' => 'Semua operator'])
                 @if($summary === null)
                     @include('shared.partials.report-support', [
                         'target' => 'shipment-operator',
                         'supportUrl' => route('reports.shipment-support', ['component' => 'operators', 'scope' => $filters['scope']] + array_filter(Arr::only($filters, ['user_id']))),
                         'fallbackUrl' => request()->fullUrlWithQuery(['with_support' => 1]).'#shipment-operator',
-                        'label' => 'Muat pilihan operator',
+                        'label' => 'Lihat semua operator',
+                        'loadOnOpen' => true,
                     ])
                 @endif
             </div>

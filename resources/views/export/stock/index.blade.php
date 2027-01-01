@@ -114,7 +114,6 @@
                     <i class="bi bi-lightning-charge" aria-hidden="true"></i>
                     <span id="stock-request-status" role="status">Filter diterapkan otomatis</span>
                     <span id="stock-result-count" hidden>{{ number_format($resultCount, 0, ',', '.') }}</span>
-                    <button type="button" class="btn btn-sm btn-outline-primary" id="stock-request-retry" hidden>Coba lagi</button>
                 </div>
                 <details class="stock-category-guide">
                     <summary><i class="bi bi-info-circle" aria-hidden="true"></i> Arti kategori</summary>

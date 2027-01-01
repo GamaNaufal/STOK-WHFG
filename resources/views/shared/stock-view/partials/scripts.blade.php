@@ -1,4 +1,5 @@
-<script>
+<script type="module">
+    import {fetchRead} from '{{ asset('js/fetch-read.js') }}?v={{ filemtime(public_path('js/fetch-read.js')) }}';
     const bootstrapDataEl = document.getElementById('stockViewBootstrap');
     let bootstrapData = {};
     try {
@@ -77,26 +78,30 @@
         return data;
     }
 
-    function showStockError(container, message, retry) {
+    const detailRequests = new WeakMap();
+    function fetchStockDetail(modal, url) {
+        detailRequests.get(modal)?.abort();
+        const controller = new AbortController();
+        detailRequests.set(modal, controller);
+        return fetchRead(url, {signal: controller.signal});
+    }
+
+    function showStockError(container, error) {
         container.replaceChildren();
         container.style.display = 'block';
         const alert = document.createElement('div');
         alert.className = container.classList.contains('alert') ? 'text-start' : 'alert alert-danger text-start';
         if (container.getAttribute('role') !== 'alert') alert.setAttribute('role', 'alert');
-        alert.textContent = message || 'Gagal memuat data. Silakan coba lagi.';
+        alert.textContent = error.name === 'Error' ? error.message : 'Data belum tersedia. Tutup lalu buka kembali detail.';
         container.appendChild(alert);
-        if (retry) {
-            const button = document.createElement('button');
-            button.type = 'button';
-            button.className = 'btn btn-outline-primary';
-            button.textContent = 'Coba lagi';
-            button.addEventListener('click', retry);
-            container.appendChild(button);
-        }
     }
 
-    function startStockLoading(element) {
-        element.innerHTML = '<div class="spinner-border text-primary" role="status"><span class="visually-hidden">Memuat detail stok...</span></div>';
+    function startStockLoading(element, message = 'Memuat detail stok…') {
+        const status = document.createElement('span');
+        status.className = 'visually-hidden';
+        status.setAttribute('role', 'status');
+        status.textContent = message;
+        element.replaceChildren(status, document.getElementById('stock-detail-skeleton').content.cloneNode(true));
         element.style.display = 'block';
     }
 
@@ -218,6 +223,7 @@
         modalEl.addEventListener('hidden.bs.modal', () => {
             modalEl.setAttribute('inert', '');
             if (suspendedModals.delete(modalEl)) return;
+            detailRequests.get(modalEl)?.abort();
             const parent = modalParents.get(modalEl);
             modalParents.delete(modalEl);
             if (parent) {
@@ -315,7 +321,7 @@
         const requestId = ++deletePreviewRequest;
         renderDeleteConfirmation({ title: 'Memuat detail pallet', summary: 'Sedang memeriksa isi pallet...', items: [] });
         try {
-            const response = await fetch(`/api/stock/pallet-detail/${palletId}`);
+            const response = await fetchStockDetail(deleteConfirmModalEl, `/api/stock/pallet-detail/${palletId}`);
             const data = await readStockResponse(response);
             if (requestId !== deletePreviewRequest || !deleteConfirmModalEl.classList.contains('show')) return;
 
@@ -339,12 +345,12 @@
                 },
             });
         } catch (error) {
-            if (requestId !== deletePreviewRequest) return;
+            if (requestId !== deletePreviewRequest || error.name === 'AbortError') return;
             const alert = document.getElementById('deleteConfirmError');
             alert.classList.remove('d-none');
             document.getElementById('deleteConfirmTitle').textContent = 'Detail pallet belum tersedia';
             document.getElementById('deleteConfirmSummary').textContent = 'Muat ulang detail sebelum menghapus pallet.';
-            showStockError(alert, error.message, () => openDeletePalletConfirm(dataset));
+            showStockError(alert, error);
         }
     }
 
@@ -494,7 +500,7 @@
         startStockLoading(loadingEl);
         contentEl.style.display = 'none';
 
-        fetch(`/api/stock/part-detail/${encodeURIComponent(partNumber)}`)
+        fetchStockDetail(detailModalEl, `/api/stock/part-detail/${encodeURIComponent(partNumber)}`)
             .then(readStockResponse)
             .then(data => {
                 if (requestId !== partRequest) return;
@@ -579,8 +585,8 @@
                 contentEl.style.display = 'block';
             })
             .catch(error => {
-                if (requestId !== partRequest) return;
-                showStockError(loadingEl, error.message, () => window.viewDetail(partNumber));
+                if (requestId !== partRequest || error.name === 'AbortError') return;
+                showStockError(loadingEl, error);
             });
 
         showStockModal(detailModal, detailModalEl);
@@ -599,7 +605,7 @@
         startStockLoading(loadingEl);
         contentEl.style.display = 'none';
 
-        fetch(`/api/stock/pallet-detail/${palletId}`)
+        fetchStockDetail(palletDetailModalEl, `/api/stock/pallet-detail/${palletId}`)
             .then(readStockResponse)
             .then(data => {
                 if (requestId !== palletRequest) return;
@@ -715,8 +721,8 @@
                 loadingEl.style.display = 'none';
             })
             .catch(error => {
-                if (requestId !== palletRequest) return;
-                showStockError(loadingEl, error.message, () => window.viewPalletDetail(palletId));
+                if (requestId !== palletRequest || error.name === 'AbortError') return;
+                showStockError(loadingEl, error);
                 setPalletPrintLinks();
             });
 
@@ -776,15 +782,16 @@
         if (!tableBody || !loading) return;
 
         const requestId = ++historyRequest;
-        loading.textContent = 'Memuat riwayat...';
-        loading.style.display = 'block';
+        startStockLoading(loading, 'Memuat riwayat box…');
+        const table = tableBody.closest('.table-responsive');
+        table.hidden = true;
         tableBody.innerHTML = '';
         if (useField) useField.hidden = true;
         if (historyTitle) historyTitle.textContent = 'Riwayat Aktivitas Box';
         showStockModal(boxHistoryModal, boxHistoryModalEl);
 
         try {
-            const response = await fetch(`/stock-view/boxes/${boxId}/history`);
+            const response = await fetchStockDetail(boxHistoryModalEl, `/stock-view/boxes/${boxId}/history`);
             const data = await readStockResponse(response);
             if (requestId !== historyRequest) return;
 
@@ -846,10 +853,13 @@
                 }).join('');
             }
         } catch (error) {
-            if (requestId !== historyRequest) return;
-            showStockError(loading, error.message, () => openBoxHistoryModal(boxId));
+            if (requestId !== historyRequest || error.name === 'AbortError') return;
+            showStockError(loading, error);
         } finally {
-            if (requestId === historyRequest && tableBody.children.length) loading.style.display = 'none';
+            if (requestId === historyRequest && tableBody.children.length) {
+                loading.style.display = 'none';
+                table.hidden = false;
+            }
         }
     }
 

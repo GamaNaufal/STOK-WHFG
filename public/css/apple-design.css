@@ -167,7 +167,6 @@
     .warehouse-app [data-report-feedback] { flex-wrap: wrap; }
     .warehouse-app [data-report-feedback][data-report-state="slow"] [data-report-message] { color: #80551d; }
     .warehouse-app [data-report-feedback][data-report-state="error"] [data-report-message] { color: #91232d; }
-    .warehouse-app [data-report-retry] { min-height: 44px; }
     .warehouse-app [data-excel-busy="true"] { cursor: progress; }
     .warehouse-app [data-excel-busy="true"] .bi::before,
     .warehouse-app .excel-download-spinner {

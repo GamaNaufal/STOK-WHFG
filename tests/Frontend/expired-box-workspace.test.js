@@ -1,9 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
-import vm from 'node:vm';
-
-const source = readFileSync(new URL('../../public/js/expired-box-workspace.js', import.meta.url), 'utf8');
+import {initExpiredWorkspace} from '../../public/js/expired-box-workspace.js';
 const flush = () => new Promise(setImmediate);
 
 function setup(fetcher = null) {
@@ -20,14 +17,13 @@ function setup(fetcher = null) {
         querySelector(selector) { return selector === '[data-expired-filter]' ? form : selector === '[data-expired-feedback]' ? feedback : scope; },
     };
     const document = {activeElement: field, getElementById(id) { return id === 'expired-workspace' ? root : field; }, createElement() { return {}; }};
-    const context = vm.createContext({document, location, URL, AbortController,
+    initExpiredWorkspace({document, location,
         history: {pushState(state, title, url) { pushes.push(url); location.href = url; }},
         window: {addEventListener(name, callback) { windowEvents[name] = callback; }},
         FormData: class {constructor(input) { this.input = input; } forEach(callback) { Object.entries(this.input.values).forEach(([key, value]) => callback(value, key)); }},
         setTimeout(callback) { timers.set(++tick, callback); return tick; }, clearTimeout(id) { timers.delete(id); },
         fetch: async (url, options) => { requests.push({url, options}); return fetcher ? fetcher(url, options) : {ok: true, json: async () => ({html: 'updated'})}; },
     });
-    vm.runInContext(source, context);
     const click = (url, nextScope = null) => {
         const link = {href: url, dataset: nextScope ? {warehouseScope: nextScope} : {}, closest: () => scope};
         const event = {target: {closest: () => link}, button: 0, preventDefault() { this.prevented = true; }};
@@ -83,12 +79,12 @@ test('browser back refreshes the workspace without creating another history entr
     assert.equal(ui.root.busy, false);
 });
 
-test('failed responses retain current results and provide a normal reload link', async () => {
+test('failed responses retain current results with no extra retry link', async () => {
     const ui = setup(async () => ({ok: false, json: async () => ({message: 'No access'})}));
     ui.click('http://app.test/export/expired-box'); await flush();
     assert.equal(ui.root.innerHTML, 'initial');
     assert.match(ui.feedback.textContent, /belum diperbarui/);
-    assert.equal(ui.feedback.retry.href, 'http://app.test/export/expired-box');
+    assert.equal(ui.feedback.retry, undefined);
     assert.equal(ui.pushes.length, 0);
 });
 

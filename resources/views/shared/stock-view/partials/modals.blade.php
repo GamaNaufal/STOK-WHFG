@@ -1,3 +1,6 @@
+<template id="stock-detail-skeleton">
+    @include('shared.partials.skeleton-rows')
+</template>
 <!-- Detail Modal -->
 <div class="modal stock-detail" id="detailModal" tabindex="-1" aria-hidden="true" aria-labelledby="stockPartDetailTitle">
     <div class="modal-dialog modal-dialog-centered modal-xl modal-dialog-scrollable modal-fullscreen-sm-down">
@@ -9,11 +12,7 @@
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Tutup detail"></button>
             </div>
             <div class="modal-body" style="padding: 24px;">
-                <div id="detailLoadingSpinner" style="text-align: center; padding: 40px;">
-                    <div class="spinner-border text-primary" role="status">
-                        <span class="visually-hidden">Memuat detail stok...</span>
-                    </div>
-                </div>
+                <div id="detailLoadingSpinner"></div>
                 <div id="detailContent" style="display: none;">
                     <div class="row g-3 mb-4">
                         <div class="col-12">
@@ -90,11 +89,7 @@
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Tutup detail"></button>
             </div>
             <div class="modal-body" style="padding: 24px;">
-                <div id="palletDetailLoadingSpinner" style="text-align: center; padding: 40px;">
-                    <div class="spinner-border text-primary" role="status">
-                        <span class="visually-hidden">Memuat detail stok...</span>
-                    </div>
-                </div>
+                <div id="palletDetailLoadingSpinner"></div>
                 <div id="palletDetailContent" style="display: none;">
                     <div class="row g-3 mb-4">
                         <div class="col-6">
@@ -235,7 +230,7 @@
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Tutup dialog"></button>
             </div>
             <div class="modal-body" style="padding: 20px;">
-                <div id="boxHistoryLoading" role="status" class="text-center text-muted py-3">Memuat riwayat...</div>
+                <div id="boxHistoryLoading"></div>
                 <div id="boxHistoryUseField" class="mb-3" hidden>
                     <label class="form-label" for="boxHistoryUse">Pilih riwayat penggunaan ID Box</label>
                     <select data-search-select id="boxHistoryUse" class="form-select" aria-describedby="boxHistoryUseHelp"></select>
