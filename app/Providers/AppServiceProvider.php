@@ -8,8 +8,11 @@ use App\Models\StockLocation;
 use App\Observers\StockLocationObserver;
 use App\Services\ReadCache;
 use App\Services\ReadCacheInvalidation;
+use Illuminate\Cache\RedisStore;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Redis\RedisManager;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\View;
 use Illuminate\Support\ServiceProvider;
@@ -29,6 +32,18 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        Cache::extend('read_redis', function ($app, array $config) {
+            $connection = $config['connection'];
+            if (trim((string) $config['prefix']) === '' || $connection['timeout'] <= 0 || $connection['read_write_timeout'] <= 0) {
+                throw new \InvalidArgumentException('Redis tampilan memerlukan prefix dan batas waktu positif.');
+            }
+
+            $redis = new RedisManager($app, 'predis', ['default' => $connection]);
+            $store = new RedisStore($redis, $config['prefix'], 'default', config('cache.serializable_classes'));
+
+            return Cache::repository($store, $config);
+        });
+
         if (app()->environment('testing')) {
             Model::preventLazyLoading(true);
         } elseif (! app()->isProduction()) {

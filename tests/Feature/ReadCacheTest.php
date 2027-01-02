@@ -18,7 +18,20 @@ class ReadCacheTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        config(['read_cache.enabled' => true, 'read_cache.store' => 'array']);
+        config(['read_cache.enabled' => true]);
+        if (config('read_cache.store') !== 'read_redis') {
+            config(['read_cache.store' => 'array']);
+        }
+    }
+
+    private function waitForExpiry(string $group, int $seconds): void
+    {
+        // Carbon time travel does not advance the Redis server clock.
+        if (config('read_cache.store') === 'read_redis') {
+            usleep((config("read_cache.ttl.$group") * 1000 + 100) * 1000);
+        } else {
+            $this->travel($seconds)->seconds();
+        }
         $this->withoutVite();
     }
 
@@ -94,9 +107,10 @@ class ReadCacheTest extends TestCase
         $actor->role = 'supervisi';
         $this->assertSame(22, $this->queries(fn () => $summary()));
         $this->assertSame(0, $this->queries(fn () => $summary()));
+        if (config('read_cache.store') === 'read_redis') config(['read_cache.ttl.dashboard' => 1]);
         DeliveryOrder::create(['customer_name' => 'A', 'status' => 'pending', 'delivery_date' => today(), 'sales_user_id' => $actor->id]);
         $this->assertSame(22, $this->queries(fn () => $summary()));
-        $this->travel(16)->seconds();
+        $this->waitForExpiry('dashboard', 16);
         $this->assertSame(22, $this->queries(fn () => $summary()));
     }
 
@@ -124,8 +138,9 @@ class ReadCacheTest extends TestCase
         $expiry = app(ExpiredBoxService::class);
         $this->assertGreaterThan(0, $this->queries(fn () => $expiry->syncForDashboard(true)));
         $this->assertSame(0, $this->queries(fn () => $expiry->syncForDashboard()));
+        if (config('read_cache.store') === 'read_redis') config(['read_cache.ttl.expiry' => 1]);
         $this->assertGreaterThan(0, $this->queries(fn () => $expiry->syncForDashboard(true)));
-        $this->travel(61)->seconds();
+        $this->waitForExpiry('expiry', 61);
         $this->assertGreaterThan(0, $this->queries(fn () => $expiry->syncForDashboard()));
     }
 

@@ -3,6 +3,8 @@
 Verifikasi lokal 1 Januari 2027. Konfigurasi berada di
 [config/read_cache.php](../../config/read_cache.php). Nilai bawaan berfungsi
 dengan tabel Laravel cache dan cache_locks yang sudah ada. Tidak ada migrasi baru.
+Mulai tahap 4, tersedia [Redis opsional khusus tampilan](redis-display.md).
+Tanpa Redis, pertahankan pengaturan yang sudah berjalan.
 
 ## Konfigurasi
 

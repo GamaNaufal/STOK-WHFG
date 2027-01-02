@@ -1,6 +1,17 @@
 # Memo Sistem STOK WHFG untuk Agent
 
-Terakhir diverifikasi dari source code: 1 Januari 2027 (pembaruan inkremental).
+Terakhir diverifikasi dari source code: 2 Januari 2027 (pembaruan inkremental).
+
+**Redis tampilan opsional, 2 Januari 2027**
+
+- Jika READ_CACHE_STORE tidak diisi, tampilan tetap mengikuti CACHE_STORE.
+  Store read_redis memakai Predis khusus tampilan dan lock pengisian cache.
+  Konfigurasi READ_REDIS_* terpisah dari sesi, antrean dan lock stok.
+- Perintah `php artisan read-cache:check --redis` menguji Redis sebelum
+  aktivasi. Tanpa opsi, perintah menguji store tampilan yang dikonfigurasi.
+  Bila Redis gagal, ReadCache membaca sumber langsung sepanjang request
+  atau job tersebut. Invalidasi tetap dicoba setelah commit.
+- Lihat [panduan produksi dan pemulihan](performance/redis-display.md).
 
 **Lihat Stok Lokal dan laporan gudang, 1 Januari 2027**
 

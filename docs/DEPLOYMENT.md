@@ -12,6 +12,9 @@ Hasil pemeriksaan rilis terbaru dan prasyarat yang belum selesai tercatat di
 
 Untuk cache tampilan, ikuti [pengaturan dan verifikasi cache](performance/read-cache.md).
 Gunakan pengaturan yang sama pada web, worker dan scheduler.
+Redis opsional. Pada rilis tahap 4, pasang dependensi dari composer.lock
+terbaru di lingkungan aplikasi, termasuk Predis. Lihat [langkah produksi
+dengan dan tanpa Redis](performance/redis-display.md).
 
 Acuan ini memakai checkout host `/home/ygisys/www/fifowhfg/STOK-WHFG` dan
 container aplikasi `fifowhfg_app` dengan direktori aplikasi `/var/www/html`.

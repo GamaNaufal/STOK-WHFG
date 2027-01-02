@@ -72,6 +72,22 @@ return [
             ],
         ],
 
+        // The read model and its fill locks use their own client. Keep the
+        // application's default Redis, session and queue connections unchanged.
+        'read_redis' => [
+            'driver' => 'read_redis',
+            'prefix' => env('READ_REDIS_PREFIX', Str::slug((string) env('APP_NAME', 'whfg')).'-'.env('APP_ENV', 'production').'-display:'),
+            'connection' => [
+                'host' => env('READ_REDIS_HOST', '127.0.0.1'),
+                'port' => (int) env('READ_REDIS_PORT', 6379),
+                'username' => env('READ_REDIS_USERNAME'),
+                'password' => env('READ_REDIS_PASSWORD'),
+                'database' => (int) env('READ_REDIS_DB', 2),
+                'timeout' => (float) env('READ_REDIS_CONNECT_TIMEOUT', 0.25),
+                'read_write_timeout' => (float) env('READ_REDIS_IO_TIMEOUT', 0.5),
+            ],
+        ],
+
         'redis' => [
             'driver' => 'redis',
             'connection' => env('REDIS_CACHE_CONNECTION', 'cache'),

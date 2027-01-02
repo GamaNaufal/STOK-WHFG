@@ -3,7 +3,7 @@
 return [
     // Display data only. Never change the session or inventory lock store here.
     'enabled' => env('READ_CACHE_ENABLED', true),
-    'store' => env('READ_CACHE_STORE'),
+    'store' => env('READ_CACHE_STORE') ?: null,
     'ttl' => [
         'parts' => (int) env('READ_CACHE_PARTS', 3600),
         'customers' => (int) env('READ_CACHE_CUSTOMERS', 1800),
