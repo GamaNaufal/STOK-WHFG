@@ -11,6 +11,7 @@ use App\Services\ExportDeliveryPlanImportService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
+use PhpOffice\PhpSpreadsheet\Writer\Xls;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 use Tests\TestCase;
 
@@ -39,17 +40,18 @@ class ExportDeliveryPlanTest extends TestCase
         ], $changes);
     }
 
-    private function workbook(array $grid): UploadedFile
+    private function workbook(array $grid, string $extension = 'xlsx'): UploadedFile
     {
         $book = new Spreadsheet;
         $book->getActiveSheet()->fromArray($grid, null, 'A1', true);
         $path = tempnam(sys_get_temp_dir(), 'plan-test-');
-        (new Xlsx($book))->save($path);
+        $writer = $extension === 'xls' ? new Xls($book) : new Xlsx($book);
+        $writer->save($path);
         $bytes = file_get_contents($path);
         unlink($path);
         $book->disconnectWorksheets();
 
-        return UploadedFile::fake()->createWithContent('rencana.xlsx', $bytes);
+        return UploadedFile::fake()->createWithContent('rencana.'.$extension, $bytes);
     }
 
     public function test_repeated_save_with_same_token_creates_one_plan_and_one_audit(): void
@@ -316,6 +318,28 @@ class ExportDeliveryPlanTest extends TestCase
             ->assertJsonPath('delivery_deadline', '2026-11-15')
             ->assertJsonPath('source_name', $file->getClientOriginalName())
             ->assertJsonPath('items.0.part_number', 'EXP-001')->assertJsonPath('items.0.pcs_quantity', 100);
+        $this->assertDatabaseCount('export_delivery_plans', 0);
+        $this->assertDatabaseCount('part_settings', 0);
+    }
+
+    public function test_excel_preview_preserves_leading_zero_part_numbers_in_both_formats(): void
+    {
+        $this->actingAs($this->operator());
+        foreach (['xls', 'xlsx'] as $extension) {
+            $file = $this->workbook([
+                ['Customer', 'Customer A'], ['Batas Tanggal Pengiriman', '2026-11-15'], [],
+                ['Nomor Part', 'Jumlah PCS', 'Qty/Box', 'Box'],
+                ['00000123', 100, 25, 4], ['EXP-001', 50, 25, 2],
+            ], $extension);
+
+            $this->postJson(route('export.delivery-plans.import-excel'), ['file' => $file])
+                ->assertOk()->assertJsonPath('customer_name', 'Customer A')
+                ->assertJsonPath('delivery_deadline', '2026-11-15')
+                ->assertJsonPath('items', [
+                    ['part_number' => '00000123', 'pcs_quantity' => 100],
+                    ['part_number' => 'EXP-001', 'pcs_quantity' => 50],
+                ]);
+        }
         $this->assertDatabaseCount('export_delivery_plans', 0);
         $this->assertDatabaseCount('part_settings', 0);
     }

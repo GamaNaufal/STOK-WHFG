@@ -32,6 +32,20 @@ git status --short
 
 ### 2. Backup, pasang rilis, dan periksa status migrasi
 
+Jika `composer.lock` berubah, siapkan dependensi dari lockfile rilis pada
+lingkungan build dengan PHP dan ekstensi yang sama dengan container aplikasi.
+Jalankan `composer install --no-dev --prefer-dist --optimize-autoloader --no-interaction`
+dan `composer check-platform-reqs --no-dev`. Sertakan hasil instalasi
+`vendor/` bersama kode rilis. Simpan kode dan dependensi versi sebelumnya
+sebagai satu unit untuk pemulihan. Jangan menjalankan `composer update` di
+produksi. Jika instalasi dilakukan langsung pada volume aplikasi, jalankan
+langkah Composer setelah checkout saat aplikasi dalam mode pemeliharaan.
+
+Pemeriksaan setelah checkout mencocokkan versi paket produksi pada
+lockfile dengan autoloader container. Jika ada perbedaan, perbaiki instalasi
+atau kembalikan kode beserta dependensi versi sebelumnya sebelum mengaktifkan
+aplikasi. Pembaruan keamanan Excel dan Laravel ini tidak menambah migrasi.
+
 Isi SHA rilis dan parameter MySQL yang dipakai container aplikasi sebelum
 menjalankan blok ini. MySQL meminta kata sandi secara interaktif. Jalankan dari
 terminal Bash agar subshell bisa berhenti saat satu perintah gagal dan sesi SSH
@@ -78,6 +92,20 @@ tetap terbuka. `test -s` memeriksa autoloader, file backup, dan manifest build.
 
   git switch --detach "$RELEASE"
   git --no-pager log -1 --oneline
+
+  # Pastikan vendor dari rilis ini sudah terpasang sebelum melanjutkan.
+  docker exec -w /var/www/html fifowhfg_app php -r '
+    require "vendor/autoload.php";
+    $lock = json_decode(file_get_contents("composer.lock"), true, 512, JSON_THROW_ON_ERROR);
+    foreach ($lock["packages"] as $package) {
+        $name = $package["name"];
+        if (!Composer\InstalledVersions::isInstalled($name)
+            || Composer\InstalledVersions::getPrettyVersion($name) !== $package["version"]) {
+            fwrite(STDERR, "Versi paket tidak sesuai untuk ".$name.PHP_EOL);
+            exit(1);
+        }
+    }
+  '
 
   npm ci
   npm run build
